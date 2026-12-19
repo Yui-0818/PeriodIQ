@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PeriodIQ — launch animation</title>
+<style>
+:root{--bg:#ececef;--ink:#0b0b0d;--mute:#6b6b73;--line:rgba(0,0,0,.16);--btn:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b0b0d;--ink:#f2f2f4;--mute:#9a9aa3;--line:rgba(255,255,255,.18);--btn:#17171a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0b0b0d;--ink:#f2f2f4;--mute:#9a9aa3;--line:rgba(255,255,255,.18);--btn:#17171a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:420px;margin:0 auto;padding:20px 18px 28px;display:flex;flex-direction:column;gap:14px}
+h1{font-size:19px;font-weight:600;margin:0;letter-spacing:-.01em}
+.sub,.tl{margin:0;color:var(--mute);font-size:13px}
+.stage{position:relative;width:min(100%,330px);aspect-ratio:9/19;margin:0 auto;background:#000;border-radius:44px;overflow:hidden;border:1px solid var(--line)}
+.sky{position:absolute;inset:0}.sky i{position:absolute;border-radius:50%;background:#fff;opacity:0}
+.mark{position:absolute;left:50%;top:48%;width:118%;transform:translate(-50%,-50%)}
+.today{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#fff;opacity:0}
+.today b{font-size:30px;font-weight:300;letter-spacing:.01em}.today span{font-size:12px;opacity:.5}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#clock{font-variant-numeric:tabular-nums;color:var(--mute);font-size:13px;min-width:5ch}
+.tgl{display:flex;flex-wrap:wrap;gap:8px}
+.b{font:inherit;font-size:13px;color:var(--ink);background:var(--btn);border:1px solid var(--line);border-radius:999px;padding:9px 14px;cursor:pointer}
+.b[aria-pressed="true"],.b.p{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.b.p{font-weight:600;padding:10px 22px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1>PeriodIQ launch animation</h1>
+  <p class="sub">About 1.3 s on cold launch. Use slow-mo to review the timing.</p>
+  <div class="stage" id="stage">
+    <div class="sky" id="sky"></div>
+    <svg class="mark" viewBox="0 0 1024 1024" role="img" aria-label="PeriodIQ icon mark">
+      <g id="all" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" style="transform-origin:512px 512px;transform-box:view-box">
+        <path id="ring" d="M 435.47 234.76 A 285.00 285.00 0 1 0 789.74 589.03 A 70.00 70.00 0 0 0 738.18 500.88 A 285.00 285.00 0 0 1 523.62 286.32 A 70.00 70.00 0 0 0 435.47 234.76 Z" stroke-width="52" pathLength="1" stroke-dasharray="1 2"/>
+    <line class="tk" x1="577.69" y1="242.97" x2="583.54" y2="217.64" stroke-width="22" pathLength="1" stroke-dasharray="1 2"/>
+    <line class="tk" x1="648.37" y1="270.10" x2="660.97" y2="247.36" stroke-width="22" pathLength="1" stroke-dasharray="1 2"/>
+    <line class="tk" x1="754.40" y1="376.13" x2="777.14" y2="363.53" stroke-width="22" pathLength="1" stroke-dasharray="1 2"/>
+    <line class="tk" x1="781.53" y1="446.81" x2="806.86" y2="440.96" stroke-width="22" pathLength="1" stroke-dasharray="1 2"/>
+        <g id="star" style="transform-origin:718.03px 306.47px;transform-box:view-box"><path d="M 718.03 264.47 A 58.57 58.57 0 0 0 760.03 306.47 A 58.57 58.57 0 0 0 718.03 348.47 A 58.57 58.57 0 0 0 676.03 306.47 A 58.57 58.57 0 0 0 718.03 264.47 Z" fill="#fff" stroke-width="8"/></g>
+        <line id="hs" x1="516.50" y1="508.00" x2="421.24" y2="453.00" stroke-width="30" style="transform-origin:516.50px 508.00px;transform-box:view-box"/>
+        <line id="hl" x1="516.50" y1="508.00" x2="516.50" y2="708.00" stroke-width="30" style="transform-origin:516.50px 508.00px;transform-box:view-box"/>
+      </g>
+    </svg>
+    <div class="today" id="today"><b>Today</b><span>app UI loads here</span></div>
+  </div>
+  <div class="bar"><span id="clock">0.00 s</span><button class="b p" id="replay">Replay</button></div>
+  <div class="tgl">
+    <button class="b" data-k="slow">Slow-mo ¼×</button>
+    <button class="b" data-k="hand">Hand-off</button>
+    <button class="b" data-k="stars">Splash stars</button>
+    <button class="b" data-k="reduce">Reduce Motion</button>
+  </div>
+  <p class="tl">0–550 ring draws · 300–900 hands sweep · 650–1000 scale builds · 790–1240 star pulses · 1200–1300 hand-off. Haptics aren’t simulated.</p>
+</main>
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const st=$('#stage'),E={ring:$('#ring'),hl:$('#hl'),hs:$('#hs'),star:$('#star'),all:$('#all'),today:$('#today'),sky:$('#sky'),clock:$('#clock')},tk=$$('.tk');
+const S={slow:false,hand:false,stars:true,reduce:matchMedia('(prefers-reduced-motion: reduce)').matches};
+let anims=[],raf=0;
+const A=(el,kf,o)=>{const a=el.animate(kf,{fill:'both',easing:'linear',...o});anims.push(a);return a};
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function sky(){E.sky.innerHTML='';const out=[];if(!S.stars||S.reduce)return out;const r=rng(7);
+  while(out.length<26){const x=r(),y=r();if(((x-.5)/.4)**2+((y-.5)/.2)**2<1)continue;
+    const d=document.createElement('i'),s=1.5+r()*1.5;d.style.cssText=`left:${x*100}%;top:${y*100}%;width:${s}px;height:${s}px`;E.sky.append(d);
+    out.push([d,.18+r()*.27,(r()-.5)*8,(r()-.5)*8,r()*500])}
+  return out}
+function build(){
+  cancelAnimationFrame(raf);anims.forEach(a=>a.cancel());anims=[];
+  const dots=sky(),m=A(st,{opacity:[1,1]},{duration:1300});
+  if(S.reduce){A(E.all,{opacity:[0,1]},{duration:250})}
+  else{
+    A(E.ring,{strokeDashoffset:[1,0]},{duration:550,easing:'cubic-bezier(.65,0,.35,1)'});
+    const hand=(el,delay,from,over)=>{
+      A(el,[{transform:`rotate(${from}deg)`,easing:'cubic-bezier(.4,0,.2,1)'},{transform:`rotate(${over}deg)`,offset:.74,easing:'ease-out'},{transform:'rotate(0deg)'}],{duration:600,delay});
+      A(el,{opacity:[0,1]},{duration:120,delay})};
+    hand(E.hl,300,-180,3);hand(E.hs,380,60,-2);
+    tk.forEach((t,i)=>{const d=[650,720,860,930][i];
+      A(t,{strokeDashoffset:[1,0]},{duration:220,delay:d,easing:'cubic-bezier(.2,.8,.2,1)'});
+      A(t,{opacity:[0,1]},{duration:60,delay:d})});
+    A(E.star,[{transform:'scale(0)',opacity:0,easing:'cubic-bezier(.2,.8,.2,1)'},{transform:'scale(1.18)',opacity:1,offset:.45,easing:'ease-in-out'},{transform:'scale(1)',opacity:1}],{duration:450,delay:790});
+    dots.forEach(([d,op,dx,dy,del])=>{A(d,{opacity:[0,op]},{duration:600,delay:300+del});A(d,{transform:['translate(0,0)',`translate(${dx}px,${dy}px)`]},{duration:1300})});
+    if(S.hand){A(E.all,{transform:['scale(1)','scale(.92)'],opacity:[1,0]},{duration:100,delay:1200,easing:'ease-in'});A(E.today,{opacity:[0,1]},{duration:150,delay:1200})}
+  }
+  anims.forEach(a=>a.playbackRate=S.slow?.25:1);
+  const tick=()=>{E.clock.textContent=(Math.min(m.currentTime||0,1300)/1000).toFixed(2)+' s';if(m.playState==='running')raf=requestAnimationFrame(tick)};tick()}
+$$('[data-k]').forEach(b=>{b.setAttribute('aria-pressed',S[b.dataset.k]);b.onclick=()=>{S[b.dataset.k]=!S[b.dataset.k];b.setAttribute('aria-pressed',S[b.dataset.k]);build()}});
+$('#replay').onclick=build;build();
+</script>
+</body>
+</html>

@@ -1,0 +1,787 @@
+/* ===== app.js =====
+ * Event bus & commit, lazy page boot/pause, dock/tab navigation, multi-theme switch,
+ * visibilitychange lifecycle sync, and synchronous 1-frame scrubOnLock on vault:locked.
+ */
+// ================= tiny event bus + commit =================
+const pages = [],
+  byId = {};
+let cur = 0,
+  trans = null;
+const ev = {};
+const on = (n, f) => (ev[n] || (ev[n] = [])).push(f),
+  emit = (n, a) => (ev[n] || []).forEach(f => f(a));
+const dock = document.getElementById('dock'),
+  tabs = dock ? [...dock.querySelectorAll('.tb')] : [],
+  pill = dock ? dock.querySelector('.pill') : null;
+const badge = (i, v) =>
+  tabs[i] && (v ? tabs[i].setAttribute('data-new', '') : tabs[i].removeAttribute('data-new'));
+
+const commit = function commit(src) {
+  if (src !== 'cal' && src !== 'today' && src !== 'api') adopt();
+  recompute();
+  pages.forEach((p, i) => {
+    if (p.id !== src) {
+      p.dirty = true;
+      if (i !== cur && p.id !== 'you' && p.id !== 'cal') badge(i, true);
+    }
+  });
+  emit('model', { src });
+};
+
+const resetData = function resetData() {
+  if (resetHook) resetHook();
+  for (const k in JOURNAL) delete JOURNAL[k];
+  juid = 1;
+  profile.name = '';
+  profile.birthday = null;
+  profile.weightKg = null;
+  recompute();
+  pages.forEach(p => {
+    if (p.id !== 'you') p.dirty = true;
+  });
+  [0, 2, 3].forEach(i => badge(i, true));
+  emit('profile');
+};
+
+// ================= synchronous 1-frame vault:locked scrub =================
+const scrubOnLock = function scrubOnLock(reason) {
+  const lockReason = typeof reason === 'string' && reason ? reason : 'manual';
+  // 1) Bump HYDRATE_SEQ so any in-flight hydrate cannot write back after lock.
+  try {
+    if (typeof core !== 'undefined' && core._data && core._data.bumpHydrateSeq) {
+      core._data.bumpHydrateSeq();
+    } else if (_data && _data.bumpHydrateSeq) {
+      _data.bumpHydrateSeq();
+    }
+  } catch (_) {}
+
+  // 2) Wipe all sensitive in-memory cycle/daily/journal/prediction/profile state.
+  try {
+    if (typeof core !== 'undefined' && core._data && core._data.clearAllSensitiveState) {
+      core._data.clearAllSensitiveState();
+    } else {
+      clearAllSensitiveState();
+    }
+  } catch (_) {}
+
+  // 3) Reset A._settings and auth state synchronously.
+  try {
+    if (typeof core !== 'undefined' && core.api) {
+      if (typeof core.api._resetSettings === 'function') core.api._resetSettings();
+      if (typeof core.api._syncLockedState === 'function') core.api._syncLockedState(lockReason);
+    }
+  } catch (_) {}
+
+  // 4) Close all open sheets, dialogs, and import overlays synchronously.
+  try {
+    const dpw = document.getElementById('dpw');
+    if (dpw) dpw.classList.remove('open');
+    const cf = document.getElementById('cf');
+    if (cf) {
+      cf.hidden = true;
+      cf.setAttribute('aria-hidden', 'true');
+    }
+    const ed = document.getElementById('ed');
+    if (ed) ed.classList.remove('open');
+    document.querySelectorAll('#pg-you .sat.open, #pg-you .sat.closing').forEach(sat => {
+      sat.classList.remove('open', 'closing');
+      const face = sat.querySelector('.face');
+      const bd = sat.querySelector('.bd');
+      if (face) {
+        face.inert = false;
+        face.setAttribute('aria-expanded', 'false');
+      }
+      if (bd) {
+        bd.inert = true;
+        bd.style.transform = '';
+      }
+    });
+    const youStage = document.querySelector('#pg-you #stage');
+    if (youStage) youStage.classList.remove('has-open', 'ed-on', 'morphing');
+    const dlg = document.getElementById('dlg');
+    if (dlg) {
+      dlg.classList.remove('on');
+      dlg.inert = true;
+      dlg.setAttribute('aria-hidden', 'true');
+    }
+    document.querySelectorAll('#pg-you .sat, #pg-you #pf').forEach(el => {
+      el.inert = false;
+    });
+    const imp = document.getElementById('imp');
+    if (imp) {
+      imp.dataset.st = '0';
+      const ip0 = document.getElementById('ip0');
+      if (ip0) ip0.classList.add('on');
+      ['ip1', 'ip2', 'ipa', 'ipr'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove('on');
+      });
+    }
+    pages.forEach(p => {
+      if (p && p.booted && p.api && typeof p.api.resetView === 'function') {
+        try {
+          p.api.resetView();
+        } catch (_) {}
+      }
+    });
+  } catch (_) {}
+
+  // 5) Clear all input/textarea values & sensitive DOM nodes synchronously.
+  try {
+    document
+      .querySelectorAll('#app input, #app textarea, #pg-auth input, #pg-auth textarea')
+      .forEach(el => {
+        if (el.type === 'checkbox' || el.type === 'radio') el.checked = false;
+        else el.value = '';
+      });
+    ['dmsg', 'dano', 'derr', 'imano', 'fline', 'ims', 'exs', 'jtoday', 'jlist', 'jmeta'].forEach(
+      id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = '';
+      }
+    );
+  } catch (_) {}
+
+  // 6) Make #app inert + aria-hidden='true' and show #pg-auth immediately.
+  try {
+    root.classList.add('x-gated');
+    const appEl = document.getElementById('app');
+    if (appEl) {
+      appEl.setAttribute('inert', '');
+      appEl.setAttribute('aria-hidden', 'true');
+    }
+    const pgAuth = document.getElementById('pg-auth');
+    if (pgAuth) {
+      pgAuth.removeAttribute('inert');
+      pgAuth.setAttribute('aria-hidden', 'false');
+      pgAuth.classList.remove('x-out');
+      pgAuth.classList.add('x-on');
+    }
+  } catch (_) {}
+
+  // 7) Notify subscribers and commit empty model.
+  try {
+    emit('profile');
+  } catch (_) {}
+  try {
+    const authSnapshot =
+      typeof core !== 'undefined' && core.api && core.api.auth && core.api.auth.state
+        ? core.api.auth.state()
+        : {
+            authed: false,
+            vaultState: lockReason === 'wipe' ? 'uninitialized' : 'locked',
+            lockedByAutoTimeout: lockReason === 'auto_timeout'
+          };
+    emit('auth', authSnapshot);
+  } catch (_) {}
+  commit('api');
+};
+
+if (typeof PIQCore !== 'undefined' && PIQCore && typeof PIQCore.onEvent === 'function') {
+  PIQCore.onEvent('vault:locked', payload => {
+    scrubOnLock(payload && payload.reason);
+  });
+}
+
+// ================= pages: lazy boot, run/pause, scrolling, staggered prewarm =================
+let pwTm = 0,
+  lastW = innerWidth,
+  imeHost = false,
+  imeFocus = false,
+  imeNative = false;
+const syncIme = () =>
+  document.body.classList.toggle('piq-ime', imeNative ? imeHost : imeHost || imeFocus);
+window.__piqIme = onFlag => {
+  const was = imeHost;
+  imeNative = true;
+  imeHost = !!onFlag;
+  if (was && !imeHost) {
+    imeFocus = false;
+    if (isTxt(document.activeElement)) {
+      try {
+        document.activeElement.blur();
+      } catch (_) {}
+    }
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const maxY = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+        if (window.scrollY > maxY) window.scrollTo(0, maxY);
+      })
+    );
+  }
+  syncIme();
+};
+const isTxt = el =>
+  !!el &&
+  (el.tagName === 'TEXTAREA' ||
+    el.isContentEditable ||
+    (el.tagName === 'INPUT' &&
+      !/^(button|checkbox|radio|submit|reset|file|range|color|image|hidden)$/i.test(el.type)));
+document.addEventListener('focusin', e => {
+  if (isTxt(e.target)) {
+    imeFocus = true;
+    syncIme();
+  }
+});
+document.addEventListener('focusout', () =>
+  setTimeout(() => {
+    imeFocus = isTxt(document.activeElement);
+    syncIme();
+  }, 60)
+);
+
+const canPrewarm = () => {
+  if (document.hidden || trans || document.documentElement.classList.contains('piq-boot')) {
+    return false;
+  }
+  const g = document.getElementById('pg-auth');
+  return !(g && g.classList.contains('x-on'));
+};
+const schedulePrewarm = (delay = 400) => {
+  clearTimeout(pwTm);
+  pwTm = setTimeout(() => {
+    const idle = window.requestIdleCallback
+      ? cb => requestIdleCallback(cb, { timeout: 300 })
+      : cb => setTimeout(cb, 16);
+    const step = () => {
+      if (!canPrewarm()) {
+        if (pages.some(p => !p.booted)) schedulePrewarm(450);
+        return;
+      }
+      const p = pages.find(q => !q.booted);
+      if (!p) return;
+      const prev = {
+        disp: p.el.style.display,
+        vis: p.el.style.position,
+        pe: p.el.style.pointerEvents,
+        z: p.el.style.zIndex,
+        v: p.el.style.visibility
+      };
+      p.el.style.visibility = 'hidden';
+      p.el.style.position = 'fixed';
+      p.el.style.inset = '0';
+      p.el.style.pointerEvents = 'none';
+      p.el.style.zIndex = '-1';
+      p.el.style.display = 'block';
+      try {
+        boot(p);
+        p.api && p.api.size && p.api.size();
+        p._visSized = false;
+        p._sw = 0;
+        p._sh = 0;
+      } finally {
+        setRun(p, false);
+        p.el.style.display = prev.disp;
+        p.el.style.visibility = prev.v;
+        p.el.style.position = prev.vis;
+        p.el.style.inset = '';
+        p.el.style.pointerEvents = prev.pe;
+        p.el.style.zIndex = prev.z;
+      }
+      if (pages.some(q => !q.booted)) pwTm = setTimeout(() => idle(step), 180);
+    };
+    idle(step);
+  }, delay);
+};
+
+on('auth', a => {
+  if (a && a.authed) {
+    const p = pages[cur];
+    if (p && p.booted && p.api) {
+      try {
+        if (typeof p.api.size === 'function') p.api.size();
+        if (typeof p.api.refresh === 'function') {
+          p.dirty = false;
+          p.api.refresh();
+        }
+      } catch (_) {}
+    }
+    schedulePrewarm(400);
+  }
+});
+on('model', () => schedulePrewarm(400));
+window.__piqTilt = function (x, y) {
+  if (!reduce && !document.hidden) emit('tilt', { x, y });
+};
+
+const register = function register(defs) {
+  defs.forEach(d => {
+    const el = document.getElementById('pg-' + d.id),
+      p = {
+        id: d.id,
+        el,
+        pgi: el.querySelector('.pgi'),
+        factory: d.factory,
+        scroll: 0,
+        run: false,
+        pend: [],
+        booted: false,
+        dirty: false,
+        _needsReset: false,
+        api: null,
+        _visSized: false,
+        _sw: 0,
+        _sh: 0
+      };
+    pages.push(p);
+    byId[d.id] = p;
+  });
+  pages[0].el.classList.add('cur');
+  boot(pages[0]);
+  pages[0]._needsReset = true;
+  pages[0]._sw = innerWidth;
+  pages[0]._sh = innerHeight;
+  pages[0]._visSized = pages[0].el.offsetWidth > 0 && pages[0].el.offsetHeight > 0;
+  tabs.forEach((b, i) =>
+    b.addEventListener('click', () => {
+      const r = b.getBoundingClientRect();
+      nav(i, { origin: { x: r.left + r.width / 2, y: r.top + r.height / 2 } });
+    })
+  );
+  addEventListener(
+    'scroll',
+    () => {
+      const p = pages[cur];
+      if (p && p.api && !trans) p.api.setSY(window.scrollY);
+    },
+    { passive: true }
+  );
+  addEventListener('resize', () => {
+    if ((imeHost || imeFocus) && innerWidth === lastW) return;
+    lastW = innerWidth;
+    pages.forEach(p => {
+      p._visSized = false;
+      p._sw = 0;
+      p._sh = 0;
+    });
+    const p = pages[cur];
+    if (p && p.api && p.api.size) {
+      p.api.size();
+      p._sw = innerWidth;
+      p._sh = innerHeight;
+      p._visSized = p.el.offsetWidth > 0 && p.el.offsetHeight > 0;
+    }
+  });
+  schedulePrewarm(400);
+};
+
+const boot = function boot(p) {
+  p.run = true;
+  p.api = p.factory(core, p.el);
+  p.booted = true;
+};
+const runFrame = (p, f) =>
+    requestAnimationFrame(ts => {
+      if (p.run && !document.hidden) {
+        if (typeof PIQPerf !== 'undefined') {
+          PIQPerf.tick(ts);
+          if (p === pages[cur]) PIQPerf.markNavFirstFrame();
+        }
+        f(ts);
+      } else {
+        p.pend.push(f);
+      }
+    }),
+  raf = (id, f) => {
+    const p = byId[id];
+    if (!p) return;
+    if (p.run && !document.hidden) runFrame(p, f);
+    else p.pend.push(f);
+  },
+  setRun = (p, onFlag) => {
+    p.run = onFlag;
+    if (onFlag && !document.hidden && p.pend.length) {
+      const q = p.pend.splice(0);
+      q.forEach(f => runFrame(p, f));
+    }
+  },
+  isCur = id => pages[cur] && pages[cur].id === id;
+
+document.addEventListener('visibilitychange', () => {
+  const p = pages[cur];
+  if (document.hidden) {
+    if (trans) trans.finish();
+    if (p && p.booted) setRun(p, false);
+    if (typeof PIQPerf !== 'undefined') {
+      PIQPerf.setTransitioning(false);
+      PIQPerf.resetClock();
+    }
+    if (typeof PIQCore !== 'undefined') PIQCore.invoke('vault.onAppPaused');
+  } else {
+    if (p && p.booted) setRun(p, true);
+    if (typeof PIQCore !== 'undefined') {
+      PIQCore.invoke('vault.onAppResumed').then(res => {
+        if (
+          res &&
+          res.ok &&
+          res.result &&
+          res.result.locked &&
+          typeof core !== 'undefined' &&
+          core.api &&
+          core.api.auth &&
+          core.api.auth.state().authed
+        ) {
+          scrubOnLock(res.result.lockedByAutoTimeout ? 'auto_timeout' : 'manual');
+        }
+      });
+    }
+    if (m && typeof m.syncToday === 'function' && m.syncToday()) {
+      commit('api');
+    }
+  }
+});
+
+const setDock = function setDock(to) {
+  if (!dock) return;
+  dock.style.setProperty('--i', to);
+  tabs.forEach((b, i) =>
+    i === to ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')
+  );
+  if (pill) {
+    pill.classList.remove('mv');
+    if (!reduce) requestAnimationFrame(() => pill.classList.add('mv'));
+  }
+};
+
+// ================= the transition: a liquid bloom from the touched point, the old world recedes =================
+const nav = function nav(to, opt = {}) {
+  if (trans) trans.finish();
+  if (to === cur) {
+    window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+    const p =
+      opt.origin ||
+      (tabs[to]
+        ? (() => {
+            const r = tabs[to].getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          })()
+        : null);
+    if (p) {
+      fxAdd({ type: 'ring', x: p.x, y: p.y, dur: 680 });
+      fxAdd({ type: 'bloom', x: p.x, y: p.y, dur: 520 });
+      wave(p.x, p.y);
+    }
+    buzz(5);
+    return;
+  }
+  if (typeof PIQPerf !== 'undefined') {
+    PIQPerf.markNavStart();
+    PIQPerf.setTransitioning(true);
+  }
+  if (isTxt(document.activeElement)) {
+    try {
+      document.activeElement.blur();
+    } catch (_) {}
+  }
+  const out = pages[cur],
+    inn = pages[to],
+    mob = !document.body.classList.contains('piq-shell'),
+    o =
+      opt.origin ||
+      (() => {
+        if (!tabs[to]) return { x: innerWidth / 2, y: innerHeight / 2 };
+        const r = tabs[to].getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })();
+  out.scroll = window.scrollY;
+  inn.scroll = 0;
+  setRun(out, false);
+  out.api.setSY(out.scroll);
+  out.pgi.style.transform = `translate3d(0,${-out.scroll}px,0)`;
+  out.el.classList.remove('cur');
+  out.el.classList.add('leaving');
+  inn.el.classList.add('entering');
+  inn.pgi.style.transform = '';
+  if (mob && !reduce) inn.el.style.opacity = '0';
+  if (!inn.booted) {
+    boot(inn);
+    inn._visSized = false;
+  } else setRun(inn, true);
+  if (opt.date == null && inn._needsReset && inn.api && inn.api.resetView) {
+    inn.api.resetView();
+    inn._needsReset = false;
+  }
+  if (!inn._visSized || inn._sw !== innerWidth || inn._sh !== innerHeight) {
+    inn.api.size();
+    if (inn.el.offsetWidth > 0 && inn.el.offsetHeight > 0) {
+      inn._visSized = true;
+      inn._sw = innerWidth;
+      inn._sh = innerHeight;
+    }
+  }
+  inn.api.setSY(0);
+  if (inn.dirty) {
+    inn.dirty = false;
+    inn.api.refresh();
+  }
+  let tg = null;
+  if (opt.date != null && inn.api.focusDate) {
+    inn.api.focusDate(opt.date);
+    tg = inn.api.cellCenter && inn.api.cellCenter(opt.date);
+  }
+  cur = to;
+  setDock(to);
+  badge(to, false);
+  document.body.classList.add('busy');
+  const D = reduce ? 1 : mob ? 440 : 560,
+    S1 = -inn.scroll,
+    S0 = -out.scroll;
+  let done = false,
+    anims = [],
+    tm = 0;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(tm);
+    anims.forEach(a => {
+      try {
+        a.onfinish = null;
+        a.cancel();
+      } catch (_) {}
+    });
+    setRun(out, false);
+    out.pgi.style.transform = '';
+    out.el.classList.remove('leaving');
+    out.scroll = 0;
+    inn.el.classList.remove('entering');
+    inn.el.classList.add('cur');
+    inn.el.style.opacity = '';
+    inn.pgi.style.transform = '';
+    inn._needsReset = true;
+    window.scrollTo(0, inn.scroll);
+    setRun(inn, true);
+    inn.api.setSY(window.scrollY);
+    document.body.classList.remove('busy');
+    if (typeof PIQPerf !== 'undefined') PIQPerf.setTransitioning(false);
+    trans = null;
+    setTimeout(() => {
+      if (!isCur(out.id) && out._needsReset && out.api && out.api.resetView) {
+        out.api.resetView();
+        out._needsReset = false;
+      }
+    }, 220);
+  };
+  trans = { finish };
+  tm = setTimeout(finish, D + 80);
+  if (inn.api && inn.api.prepareEnter) inn.api.prepareEnter();
+  const startAnims = () => {
+    if (done) return;
+    if (mob) {
+      const E_IN = 'cubic-bezier(.22,1,.36,1)',
+        E_OUT = 'cubic-bezier(.4,0,.2,1)';
+      anims = [
+        inn.el.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: D,
+          easing: E_IN,
+          fill: 'both'
+        }),
+        inn.pgi.animate(
+          [
+            { transform: `translate3d(6%,${S1}px,0) scale(1.03)` },
+            { transform: `translate3d(0,${S1}px,0) scale(1)` }
+          ],
+          { duration: D, easing: E_IN, fill: 'both' }
+        ),
+        out.pgi.animate(
+          [
+            { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
+            { transform: `translate3d(-6%,${S0}px,0) scale(.97)`, opacity: 0 }
+          ],
+          { duration: reduce ? 1 : 360, easing: E_OUT, fill: 'both' }
+        )
+      ];
+      anims[0].onfinish = finish;
+      inn.el.style.opacity = '';
+      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 680 });
+      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 760 });
+      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 620 });
+      if (tg)
+        fxAdd({
+          type: 'orb',
+          from: o,
+          to: tg,
+          dur: 680,
+          done: () => {
+            inn.api.selectDay && inn.api.selectDay(opt.date);
+            fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 620 });
+            wave(tg.x, tg.y);
+          }
+        });
+    } else {
+      const EASE = 'cubic-bezier(.2,.8,.15,1)',
+        topOff = inn.el.offsetTop || (document.body.classList.contains('piq-shell') ? 44 : 0),
+        clipY = o.y - topOff,
+        R = Math.hypot(Math.max(o.x, innerWidth - o.x), Math.max(o.y, innerHeight - o.y)) + 80;
+      anims = [
+        inn.el.animate(
+          [
+            { clipPath: `circle(0px at ${o.x}px ${clipY}px)` },
+            { clipPath: `circle(${R}px at ${o.x}px ${clipY}px)` }
+          ],
+          { duration: D, easing: EASE, fill: 'both' }
+        ),
+        inn.pgi.animate(
+          [
+            { transform: `translate3d(8%,${S1}px,0) scale(1.08)`, opacity: 0 },
+            { transform: `translate3d(0,${S1}px,0) scale(1)`, opacity: 1 }
+          ],
+          { duration: D * 0.92, easing: EASE, fill: 'both' }
+        ),
+        out.pgi.animate(
+          [
+            { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
+            { transform: `translate3d(-10%,${S0}px,0) scale(.9)`, opacity: 0 }
+          ],
+          { duration: D * 0.78, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'both' }
+        )
+      ];
+      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 760 });
+      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 920 });
+      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 680 });
+      if (tg)
+        fxAdd({
+          type: 'orb',
+          from: o,
+          to: tg,
+          dur: 650,
+          done: () => {
+            inn.api.selectDay && inn.api.selectDay(opt.date);
+            fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 600 });
+            wave(tg.x, tg.y);
+          }
+        });
+    }
+    wave(o.x, o.y);
+    buzz(8);
+  };
+  try {
+    startAnims();
+  } catch (_) {
+    finish();
+  }
+};
+
+const wave = (x, y) =>
+  pages.forEach(p => p.booted && p.api && p.api.wave && p.api.wave(x, y));
+
+// shared element: a day star on Today becomes that day on Calendar
+const warpToDate = (n, origin) => nav(1, { origin, date: n });
+
+// ================= theme: one switch for the whole universe =================
+function resolveThemeToken(themeOrDark) {
+  if (typeof themeOrDark === 'boolean') {
+    return themeOrDark ? 'astral_night' : 'astral_day';
+  }
+  if (typeof themeOrDark === 'string') {
+    const t = themeOrDark.trim();
+    if (t === 'dark' || t === 'astral_night') return 'astral_night';
+    if (t === 'light' || t === 'astral_day') return 'astral_day';
+    if (/^[a-z0-9_-]{1,32}$/.test(t)) return t;
+  }
+  return 'astral_night';
+}
+
+const setTheme = function setTheme(themeOrDark, x, y) {
+  const t = resolveThemeToken(themeOrDark);
+  const isDark =
+    typeof themeOrDark === 'boolean' ? themeOrDark : t !== 'astral_day';
+  if (typeof PIQCore !== 'undefined') {
+    PIQCore.invoke('window.setDarkAppearance', { isDark });
+  }
+  if (root.dataset.theme === t) return;
+  const cx = typeof x === 'number' && isFinite(x) ? x : innerWidth / 2;
+  const cy = typeof y === 'number' && isFinite(y) ? y : innerHeight / 2;
+  const mob = !document.body.classList.contains('piq-shell');
+  const ap = () => {
+    root.dataset.theme = t;
+    readInk();
+    pages.forEach(p => p.booted && p.api.cacheInk && p.api.cacheInk());
+  };
+  fxAdd({ type: 'ring', x: cx, y: cy, dur: mob ? 1050 : 1500 });
+  fxAdd({ type: 'warp', x: cx, y: cy, dur: mob ? 860 : 1100 });
+  wave(cx, cy);
+  if (!document.startViewTransition || reduce) {
+    ap();
+    return;
+  }
+  const R =
+      Math.hypot(Math.max(cx, innerWidth - cx), Math.max(cy, innerHeight - cy)) + 60,
+    vt = document.startViewTransition(ap);
+  vt.ready.then(() =>
+    root.animate(
+      { clipPath: [`circle(0px at ${cx}px ${cy}px)`, `circle(${R}px at ${cx}px ${cy}px)`] },
+      {
+        duration: mob ? 920 : 1250,
+        easing: 'cubic-bezier(.2,.8,.15,1)',
+        pseudoElement: '::view-transition-new(root)'
+      }
+    )
+  );
+};
+
+// ================= hardware back: close the topmost layer, never quit under an open sheet =================
+(function () {
+  const click = el => {
+    if (!el) return false;
+    el.click();
+    return true;
+  };
+  function topLayer() {
+    // 0) Auth portal sub-layers (migration, emergency wipe, etc.)
+    const gate = document.getElementById('pg-auth');
+    if (gate && gate.classList.contains('x-on')) {
+      if (typeof boot_auth === 'function' && boot_auth.ctl && typeof boot_auth.ctl.handleBack === 'function') {
+        return !!boot_auth.ctl.handleBack();
+      }
+      return false;
+    }
+    // 1) event-horizon dialog (no-passphrase / change passphrase / wipe vault / import overwrite)
+    const dlg = document.querySelector('#pg-you.cur #dlg.on');
+    if (dlg) return click(document.getElementById('dno'));
+    // 2) Calendar period-delete confirmation (Cancel keeps the data)
+    const cf = document.querySelector('#pg-cal.cur #cf:not([hidden])');
+    if (cf) return click(document.getElementById('cfno'));
+    // 3) Journal is the sixth page: back returns to Calendar (same as its #jback button)
+    if (document.querySelector('#pg-journal.cur')) return click(document.getElementById('jback'));
+    // 4) Calendar day sheet
+    if (document.querySelector('#pg-cal.cur #dpw.open')) return click(document.getElementById('dx'));
+    // 5) You zone sheets (Appearance / Notifications / Data / Privacy / About)
+    const zone = document.querySelector('#pg-you.cur .sat.open');
+    if (zone) {
+      const imp = document.getElementById('imp'),
+        ipa = document.getElementById('ipa');
+      if (imp && ipa && ipa.classList.contains('on')) return click(document.getElementById('imp-x2'));
+      if (imp && imp.dataset.st === '2') return click(document.getElementById('imp-back'));
+      if (imp && imp.dataset.st === '1') return click(document.getElementById('imp-x1'));
+      return click(zone.querySelector('.bh .x'));
+    }
+    // 6) Edit Profile panel
+    const ebtn = document.getElementById('ebtn');
+    const ed = document.getElementById('ed');
+    const youStage = document.querySelector('#pg-you #stage');
+    if (
+      ebtn &&
+      (ebtn.getAttribute('aria-expanded') === 'true' ||
+        (ed && ed.classList.contains('open')) ||
+        (youStage && youStage.classList.contains('ed-on')))
+    ) {
+      return click(ebtn);
+    }
+    return false;
+  }
+  window.__piqHandleBack = function () {
+    try {
+      return topLayer();
+    } catch (_) {
+      return false;
+    }
+  };
+})();
+
+document.addEventListener('piq-system-theme', e => {
+  const d = !!(e.detail && e.detail.dark);
+  window.__piqSystemDark = d;
+  if (window.__piqThemeMode === 'system') {
+    setTheme(d ? 'astral_night' : 'astral_day', innerWidth / 2, innerHeight / 2);
+  }
+});

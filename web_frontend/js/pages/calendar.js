@@ -1,0 +1,777 @@
+/* ===== calendar.js =====
+ * Calendar page assembly, month swipe gesture, 5-item de-gendered legend,
+ * starfield & gate canvas, and 120Hz rAF loop. Dynamic core.m.TODAY reading.
+ */
+function boot_cal(core, PG) {
+  const PGID = 'cal';
+  const $ = s => PG.querySelector(s) || core.dummy(),
+    $$ = s => [...PG.querySelectorAll(s)],
+    root = document.documentElement;
+  let scrollY = 0;
+  const scrollBy = (...a) => core.isCur(PGID) && window.scrollBy(...a);
+  const requestAnimationFrame = f => core.raf(PGID, f);
+  const addEventListener = (t, f, o) => {
+    window.addEventListener(
+      t,
+      e => {
+        if (core.isCur(PGID)) f(e);
+      },
+      o
+    );
+  };
+
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches,
+    clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
+    lerp = (a, b, t) => a + (b - a) * t,
+    rnd = (i, k = 1) => {
+      const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    },
+    gauss = (d, s) => Math.exp((-d * d) / (2 * s * s)),
+    sp = (c, x, y, r, f) => {
+      c.beginPath();
+      c.moveTo(x, y - r);
+      c.quadraticCurveTo(x, y, x + r, y);
+      c.quadraticCurveTo(x, y, x, y + r);
+      c.quadraticCurveTo(x, y, x - r, y);
+      c.quadraticCurveTo(x, y, x, y - r);
+      f ? c.fill() : c.stroke();
+    };
+  const isMob =
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+    !document.body.classList.contains('piq-shell');
+  let dm;
+  const state = {
+    ink: '255,255,255',
+    dpr: 1,
+    skyDpr: 1,
+    SW: 0,
+    SH: 0,
+    now: 0,
+    px: 0.5,
+    py: 0.4,
+    spx: 0.5,
+    spy: 0.4,
+    lastMove: -9,
+    waves: [],
+    motes: [],
+    W: 394,
+    cw: 56,
+    off: 0,
+    offV: 0,
+    tgt: 0,
+    drift: 0,
+    warpV: 0,
+    dragging: false,
+    suppress: false,
+    L3: [],
+    view: { y: 0, m: 0 },
+    sel: null,
+    pOpen: false,
+    edgeFade: 0,
+    edgeSet: -1,
+    gateR: 'notperiod',
+    cutDay: null,
+    cal: null,
+    TDY: 0,
+    TDM: 0,
+    T0: null
+  };
+  const buzz = p => {
+      try {
+        navigator.userActivation &&
+          navigator.userActivation.hasBeenActive &&
+          navigator.vibrate &&
+          navigator.vibrate(p);
+      } catch (_) {}
+    },
+    cacheInk = () => {
+      state.ink = getComputedStyle(root).getPropertyValue('--ink').trim();
+    },
+    ik = a => `rgba(${state.ink},${clamp(a)})`,
+    wave = (x, y, d = 0) => reduce || state.waves.push({ x, y, t: state.now + d });
+
+  function roll(el, html, dir = 1) {
+    if (el._h === html) return;
+    el._h = html;
+    const t0 = performance.now(),
+      had = el.children.length > 0,
+      n = document.createElement('span');
+    n.className = 'r';
+    n.innerHTML = html;
+    n._t = t0;
+    [...el.children].forEach(o => {
+      if (o.classList.contains('out') || reduce) {
+        o.remove();
+        return;
+      }
+      const young = t0 - (o._t || 0) < 260;
+      o.classList.add('out');
+      o.setAttribute('aria-hidden', 'true');
+      o.getAnimations().forEach(a => a.cancel());
+      let done = 0;
+      const kill = () => {
+          if (!done) {
+            done = 1;
+            o.remove();
+          }
+        },
+        du = young ? 140 : 480;
+      o.animate(
+        [
+          { transform: 'none', opacity: 1, filter: 'blur(0)' },
+          { transform: `translateY(${-dir * 34}%) scale(.94)`, opacity: 0, filter: 'blur(9px)' }
+        ],
+        { duration: du, easing: 'cubic-bezier(.5,0,.2,1)', fill: 'forwards' }
+      ).onfinish = kill;
+      setTimeout(kill, du + 120);
+    });
+    el.append(n);
+    if (had && !reduce) {
+      n.animate(
+        [
+          { transform: `translateY(${dir * 34}%) scale(1.06)`, opacity: 0, filter: 'blur(12px)' },
+          { transform: 'none', opacity: 1, filter: 'blur(0)' }
+        ],
+        { duration: 700, easing: 'cubic-bezier(.2,.9,.1,1)' }
+      );
+    }
+  }
+
+  const { toN, dOf } = core.m;
+  const eio = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+  const sky = $('#sky'),
+    sc = sky.getContext('2d'),
+    S = Array.from({ length: 230 }, (_, i) => ({
+      x: rnd(i, 1),
+      y: rnd(i, 2),
+      z: 0.15 + rnd(i, 3) * 0.85,
+      p: rnd(i, 4) * 6.28,
+      k: rnd(i, 5) > 0.93,
+      bt: null
+    }));
+  const SPX = new Float32Array(S.length),
+    SPY = new Float32Array(S.length);
+  function drawSky(t) {
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null,
+      trans = !!(perf && ((perf.isTransitioning && perf.isTransitioning()) || (perf.isExpanding && perf.isExpanding()))),
+      occ = !trans && perf ? perf.getOcclusion('cal') : null,
+      sdpr = state.skyDpr || state.dpr;
+    sc.setTransform(sdpr, 0, 0, sdpr, 0, 0);
+    sc.clearRect(0, 0, state.SW, state.SH);
+    sc.lineCap = 'round';
+    const lt = root.dataset.theme === 'astral_day' || root.dataset.theme === 'light',
+      lb = lt ? 1.3 : 1,
+      sl = clamp(Math.abs(state.warpV) * 0.03, 0, 110),
+      sg = Math.sign(state.warpV);
+    for (let i = 0; i < S.length; i++) {
+      const s = S[i],
+        x = ((((s.x * state.SW + state.drift * s.z * 0.35 - (state.spx - 0.5) * 24 * s.z) % state.SW) + state.SW) % state.SW),
+        y =
+          (((s.y * state.SH - scrollY * (0.05 + 0.22 * s.z)) % state.SH) + state.SH) % state.SH -
+          (state.spy - 0.5) * 24 * s.z;
+      SPX[i] = x;
+      SPY[i] = y;
+      const tw = 0.55 + 0.45 * Math.sin(t * (0.6 + s.z) + s.p);
+      let a = (0.2 + 0.7 * s.z) * tw * lb,
+        b = 0;
+      if (trans || (perf && perf.isOccluded(occ, x, y, 6))) {
+        const sz = (s.k ? 1.4 + 1.5 * s.z : 0.55 + s.z * 0.85) * (lt ? 1.2 : 1);
+        sc.fillStyle = ik(a);
+        sc.fillRect(x - sz, y - sz, sz * 2, sz * 2);
+        continue;
+      }
+      for (let wi = 0; wi < state.waves.length; wi++) {
+        const w = state.waves[wi],
+          age = t - w.t;
+        if (age < 0) continue;
+        const f =
+          Math.max(0, 1 - Math.abs(Math.hypot(x - w.x, y - w.y) - age * 430) / 50) *
+          Math.max(0, 1 - age / 1.5);
+        a += f * 0.9;
+        b += f * 2;
+      }
+      if (s.bt != null) {
+        const g = Math.max(0, 1 - (t - s.bt) / 1.3);
+        a += g;
+        b += g * 3;
+      }
+      sc.fillStyle = sc.strokeStyle = ik(a);
+      const l = sl * s.z;
+      if (l > 2) {
+        sc.lineWidth = 0.6 + s.z;
+        sc.beginPath();
+        sc.moveTo(x, y);
+        sc.lineTo(x - sg * l, y);
+        sc.stroke();
+      } else if (s.k) sp(sc, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, 1);
+      else {
+        sc.beginPath();
+        sc.arc(x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, 0, 7);
+        sc.fill();
+      }
+    }
+    if (!trans) {
+      let ww = 0;
+      for (let i = 0; i < state.waves.length; i++) {
+        const w = state.waves[i],
+          age = t - w.t;
+        if (age >= 1.5) continue;
+        state.waves[ww++] = w;
+        if (age < 0) continue;
+        sc.strokeStyle = ik(0.22 * (1 - age / 1.5));
+        sc.lineWidth = 1;
+        sc.beginPath();
+        sc.arc(w.x, w.y, age * 430, 0, 7);
+        sc.stroke();
+      }
+      state.waves.length = ww;
+      let mw = 0;
+      for (let i = 0; i < state.motes.length; i++) {
+        const q = state.motes[i];
+        if (t < q.t0) {
+          state.motes[mw++] = q;
+          continue;
+        }
+        const u = clamp((t - q.t0) / q.dur),
+          tgX = S[q.ti] ? SPX[q.ti] : q.x,
+          tgY = S[q.ti] ? SPY[q.ti] : q.y;
+        for (let j = 5; j >= 0; j--) {
+          const e2 = eio(clamp(u - j * 0.035)),
+            px_ = lerp(q.x, tgX, e2) + Math.sin(e2 * Math.PI) * q.cx,
+            py_ = lerp(q.y, tgY, e2) - Math.sin(e2 * Math.PI) * 34;
+          sc.fillStyle = ik((1 - j / 6) * 0.8 * (1 - u * 0.4));
+          sc.beginPath();
+          sc.arc(px_, py_, 1.8 * (1 - j / 8), 0, 7);
+          sc.fill();
+        }
+        if (u >= 1) {
+          if (S[q.ti]) S[q.ti].bt = t;
+        } else {
+          state.motes[mw++] = q;
+        }
+      }
+      state.motes.length = mw;
+      const u = (t % 9) / 1.2;
+      if (u < 1) {
+        const mi = Math.floor(t / 9),
+          ma = (152 + (rnd(mi, 31) - 0.5) * 14) * (Math.PI / 180),
+          vx = Math.cos(ma),
+          vy = Math.sin(ma),
+          span = Math.min(state.SW * 0.84, Math.hypot(state.SW, state.SH) * 0.48),
+          tail = Math.max(68, Math.min(132, span * 0.34)),
+          x0 = state.SW * (0.84 + rnd(mi, 32) * 0.14),
+          y0 = state.SH * (0.05 + rnd(mi, 33) * 0.11),
+          eu = 1 - Math.pow(1 - u, 1.5),
+          x = x0 + vx * span * eu,
+          y = y0 + vy * span * eu,
+          tx = x - vx * tail,
+          ty = y - vy * tail,
+          al = Math.sin(Math.PI * u) * 0.92,
+          g = sc.createLinearGradient(x, y, tx, ty);
+        g.addColorStop(0, ik(al));
+        g.addColorStop(1, ik(0));
+        sc.strokeStyle = g;
+        sc.lineWidth = 1.2;
+        sc.beginPath();
+        sc.moveTo(x, y);
+        sc.lineTo(tx, ty);
+        sc.stroke();
+        sc.fillStyle = ik(al);
+        sc.beginPath();
+        sc.arc(x, y, 1.35, 0, 7);
+        sc.fill();
+      }
+    }
+  }
+
+  function syncTodayAnchor() {
+    const t0 = dOf(core.m.TODAY);
+    state.T0 = t0;
+    state.TDY = t0.getUTCFullYear();
+    state.TDM = t0.getUTCMonth();
+  }
+
+  const cal = $('#cal');
+  state.cal = cal;
+  syncTodayAnchor();
+  state.view = { y: state.TDY, m: state.TDM };
+  state.reduce = reduce;
+  state.ik = ik;
+  state.sp = sp;
+  state.clamp = clamp;
+  state.lerp = lerp;
+  state.gauss = gauss;
+  state.eio = eio;
+  state.rnd = rnd;
+  state.buzz = buzz;
+  state.wave = wave;
+  state.roll = roll;
+  state.gsize = gsize;
+  state.legend = legend;
+  state.unm = unm;
+  state.scrollBy = scrollBy;
+  state.addEventListener = addEventListener;
+  state.S = S;
+  state.$ = $;
+  state.$$ = $$;
+
+  const grid = CalendarGrid(core, PG, state);
+  state.grid = grid;
+
+  let pd = null,
+    lx0 = 0,
+    lt0 = 0,
+    vx = 0;
+  state.cal.addEventListener('pointerdown', e => {
+    state.detail && state.detail.cancelQlTimer && state.detail.cancelQlTimer();
+    pd = { x: e.clientX, y: e.clientY, o: state.off, id: e.pointerId };
+    lx0 = e.clientX;
+    lt0 = e.timeStamp;
+    vx = 0;
+  });
+  state.cal.addEventListener('pointermove', e => {
+    if (!pd) return;
+    const dx = e.clientX - pd.x,
+      dy = e.clientY - pd.y;
+    if (!state.dragging) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        state.dragging = true;
+        state.tgt = 0;
+        try {
+          state.cal.setPointerCapture(pd.id);
+        } catch (_) {}
+      } else return;
+    }
+    let o = pd.o + dx;
+    if ((o > 0 && !state.grid.canGo(-1)) || (o < 0 && !state.grid.canGo(1))) o *= 0.28;
+    state.off = o;
+    const dtm = Math.max(1, e.timeStamp - lt0);
+    vx = lerp(vx, ((e.clientX - lx0) / dtm) * 1000, 0.5);
+    lx0 = e.clientX;
+    lt0 = e.timeStamp;
+    state.offV = vx;
+  });
+  const endDrag = () => {
+    if (!pd) return;
+    if (state.dragging) {
+      state.dragging = false;
+      state.suppress = true;
+      setTimeout(() => (state.suppress = false), 80);
+      if ((state.off < -state.W * 0.22 || (vx < -450 && state.off < 0)) && state.grid.canGo(1)) {
+        state.tgt = -state.W;
+      } else if ((state.off > state.W * 0.22 || (vx > 450 && state.off > 0)) && state.grid.canGo(-1)) {
+        state.tgt = state.W;
+      } else state.tgt = 0;
+    }
+    pd = null;
+  };
+  ['pointerup', 'pointercancel'].forEach(k => state.cal.addEventListener(k, endDrag));
+
+  const detail = CalendarDetail(core, PG, state);
+  state.detail = detail;
+  let gw = 0;
+
+  function legend() {
+    const S = core.m.seg,
+      has = {
+        p: core.m.CYC.length > 0,
+        d: S.pred.length > 0,
+        o: S.ov != null,
+        ow: !!S.ovWin,
+        l: S.lc.length > 0
+      };
+    $$('#lgd span[data-k]').forEach(e => e.classList.toggle('off', !has[e.dataset.k]));
+  }
+
+  function unm() {
+    const S = core.m.seg,
+      hz = Math.max(-1, ...[S.ov, S.ovWin && S.ovWin.e, ...S.pred.map(w => w.e), ...S.lc.map(w => w.e)].filter(x => x != null)),
+      t = hz < 0 ? core.i18n.t('cal.unmNoModel') : toN(state.view.y, state.view.m, 1) > hz ? core.i18n.t('cal.unmBeyond') : '',
+      el = $('#unm');
+    if (el._h !== t) {
+      el._h = t;
+      if (t) el.textContent = t;
+      el.classList.toggle('on', !!t);
+    }
+  }
+
+  const gt = $('#gt');
+  function gsize() {
+    gw = gt.clientWidth;
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null,
+      w = Math.round(gw * state.dpr),
+      h = Math.round(112 * state.dpr);
+    if (perf) perf.resizeCanvas(gt, w, h);
+    else {
+      gt.width = w;
+      gt.height = h;
+    }
+  }
+  function drawGate(t) {
+    if (!gw || !$('#gate').classList.contains('on')) return;
+    const c = gt.getContext('2d'),
+      w = gw,
+      h = 112,
+      T = reduce ? 1.5 : t,
+      br = 0.5 + 0.5 * Math.sin(T * 1.7);
+    c.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    c.lineCap = 'round';
+    if (state.gateR == 'future') {
+      const sx = w * 0.84,
+        sy = 30,
+        ex = w * 0.16,
+        ey = 80,
+        bz = u => {
+          const v = 1 - u;
+          return [v * v * (sx - 14) + 2 * v * u * w * 0.5 + u * u * (ex + 10), v * v * (sy + 6) + 2 * v * u * (sy + 46) + u * u * ey];
+        };
+      c.strokeStyle = ik(0.4 + 0.2 * br);
+      c.lineWidth = 1;
+      sp(c, sx + Math.sin(T * 0.7) * 1.5, sy + Math.cos(T * 0.6) * 1.5, 9 + 2 * br, 0);
+      c.strokeStyle = ik(0.2);
+      c.setLineDash([1.5, 5]);
+      c.beginPath();
+      for (let i = 0; i <= 30; i++) {
+        const q = bz(i / 30);
+        i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]);
+      }
+      c.stroke();
+      c.setLineDash([]);
+      for (let i = 0; i < 6; i++) {
+        const u = (T * 0.1 + i / 6) % 1,
+          q = bz(u);
+        c.fillStyle = ik(0.12 + 0.8 * u);
+        c.beginPath();
+        c.arc(q[0], q[1], 1 + 1.7 * u, 0, 7);
+        c.fill();
+      }
+      c.strokeStyle = ik(0.55);
+      c.setLineDash([2, 3]);
+      c.beginPath();
+      c.arc(ex, ey, 10 + 2 * br, 0, 7);
+      c.stroke();
+      c.setLineDash([]);
+    } else if (state.gateR == 'old') {
+      const cx = w / 2,
+        cy = 56;
+      c.strokeStyle = ik(0.28);
+      c.lineWidth = 0.8;
+      c.beginPath();
+      c.arc(cx, cy, 34, 0, 7);
+      c.stroke();
+      c.strokeStyle = ik(0.14);
+      c.beginPath();
+      c.arc(cx, cy, 22, 0, 7);
+      c.stroke();
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * 6.2832,
+          r2 = i % 3 == 0 ? 46 : 42;
+        c.strokeStyle = ik(i % 3 == 0 ? 0.6 : 0.35);
+        c.lineWidth = i % 3 == 0 ? 1.2 : 0.8;
+        c.beginPath();
+        c.moveTo(cx + Math.cos(a) * 38, cy + Math.sin(a) * 38);
+        c.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+        c.stroke();
+      }
+      const ga = ((T % 12) / 12) * 6.2832;
+      c.strokeStyle = ik(0.85);
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.arc(cx, cy, 34, ga, ga + 0.3);
+      c.stroke();
+      const g = c.createRadialGradient(cx, cy, 0, cx, cy, 20);
+      g.addColorStop(0, ik(0.5));
+      g.addColorStop(1, ik(0));
+      c.fillStyle = g;
+      c.fillRect(cx - 20, cy - 20, 40, 40);
+      c.fillStyle = ik(0.95);
+      sp(c, cx, cy, 8, 1);
+    } else {
+      const cx = w / 2,
+        cy = 56,
+        gp = 28;
+      c.setLineDash([2, 6]);
+      c.strokeStyle = ik(0.25);
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(w * 0.1, cy + 10);
+      c.lineTo(cx - gp, cy);
+      c.moveTo(cx + gp, cy);
+      c.lineTo(w * 0.9, cy + 10);
+      c.stroke();
+      c.setLineDash([]);
+      const g = c.createRadialGradient(cx, cy, 0, cx, cy, 30);
+      g.addColorStop(0, ik(0.08 + 0.14 * br));
+      g.addColorStop(1, ik(0));
+      c.fillStyle = g;
+      c.fillRect(cx - 30, cy - 30, 60, 60);
+      c.strokeStyle = ik(0.5);
+      c.lineWidth = 1;
+      c.beginPath();
+      c.arc(cx, cy, 3.4, 0, 7);
+      c.stroke();
+      for (const sd of [-1, 1]) {
+        const u = (T * 0.18 + (sd > 0 ? 0.5 : 0)) % 1,
+          x = sd < 0 ? lerp(w * 0.1, cx - gp, u) : lerp(w * 0.9, cx + gp, u),
+          y = lerp(cy + 10, cy, u);
+        c.fillStyle = ik(0.12 + 0.5 * u);
+        c.beginPath();
+        c.arc(x, y, 1.4, 0, 7);
+        c.fill();
+      }
+    }
+  }
+
+  dm = core.dm();
+  addEventListener('pointermove', e => {
+    state.px = e.clientX / innerWidth;
+    state.py = e.clientY / innerHeight;
+    state.lastMove = state.now;
+  });
+
+  let rectDirty = true,
+    rectUntil = 0,
+    nextRectAt = 0,
+    glassRects = [],
+    lastPOpen = false,
+    lastCfOpen = false;
+  const cfEl = PG.querySelector('#cf');
+  core.on('tilt', ({ x, y }) => {
+    if (core.isCur(PGID)) {
+      state.px = x;
+      state.py = y;
+      state.lastMove = state.now;
+    }
+  });
+
+  function size() {
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+    state.dpr = Math.min(devicePixelRatio || 1, 2);
+    state.skyDpr = isMob ? 1 : state.dpr;
+    state.SW = innerWidth;
+    state.SH = innerHeight;
+    const sw = Math.round(state.SW * state.skyDpr),
+      sh = Math.round(state.SH * state.skyDpr);
+    if (perf) perf.resizeCanvas(sky, sw, sh);
+    else {
+      sky.width = sw;
+      sky.height = sh;
+    }
+    const cw_ = state.cal.clientWidth || state.cal.getBoundingClientRect().width;
+    if (cw_ > 0) {
+      state.W = cw_;
+      state.cw = (state.W - 36) / 7;
+      state.L3.forEach(state.grid.sizeLayer);
+    }
+    state.detail.RF.size();
+    state.detail.RP.size();
+    state.detail.RM.size();
+    gsize();
+    state.detail.nsize();
+    rectDirty = true;
+  }
+
+  function syncCalRects() {
+    glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
+    rectDirty = false;
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+    if (!perf) return;
+    if (cfEl && !cfEl.hidden) {
+      perf.setOcclusion('cal', 0, 0, state.SW, state.SH);
+      return;
+    }
+    if (state.pOpen) {
+      const dpEntry = glassRects.find(g => g.el && g.el.id === 'dp');
+      if (dpEntry && dpEntry.r.width > 10 && dpEntry.r.height > 10) {
+        perf.setOcclusion('cal', dpEntry.r.left, dpEntry.r.top, dpEntry.r.right, dpEntry.r.bottom);
+        return;
+      }
+    }
+    perf.clearOcclusion('cal');
+  }
+
+  let last = 0,
+    lastDpSubMs = 0,
+    dpSubDt = 0;
+  function loop(ts) {
+    const t = ts / 1000,
+      rdt = Math.min(0.25, t - last || 0.016),
+      dt = Math.min(0.033, rdt);
+    last = t;
+    state.now = t;
+    if (!reduce && t - state.lastMove > 2.5) {
+      state.px = 0.5 + 0.3 * Math.sin(t * 0.35);
+      state.py = 0.4 + 0.25 * Math.cos(t * 0.27);
+    }
+    state.spx += (state.px - state.spx) * 0.07;
+    state.spy += (state.py - state.spy) * 0.07;
+    if (!state.dragging) {
+      state.offV += ((state.tgt - state.off) * 150 - state.offV * 19) * dt;
+      state.off += state.offV * dt;
+      if (Math.abs(state.off - state.tgt) < 0.6 && Math.abs(state.offV) < 10) {
+        state.off = state.tgt;
+        state.offV = 0;
+        if (state.tgt !== 0) state.grid.commit(state.tgt < 0 ? 1 : -1);
+      }
+    }
+    const edgeTgt = clamp(Math.abs(state.offV) / 800 + (state.dragging ? 0.55 : 0), 0, 1) * 32;
+    state.edgeFade += (edgeTgt - state.edgeFade) * (1 - Math.exp(-dt * 13));
+    if (Math.abs(state.edgeFade - state.edgeSet) > 0.2) {
+      state.edgeSet = state.edgeFade;
+      state.cal.style.setProperty('--cf', state.edgeFade.toFixed(1) + 'px');
+    }
+    state.warpV += (state.offV - state.warpV) * 0.2;
+    state.drift += -state.warpV * dt * 1;
+    state.grid.layout();
+    const gx = state.spx * state.SW,
+      gy = state.spy * state.SH,
+      cfOpen = !!(cfEl && !cfEl.hidden);
+    if (state.pOpen !== lastPOpen || cfOpen !== lastCfOpen) {
+      lastPOpen = state.pOpen;
+      lastCfOpen = cfOpen;
+      rectDirty = true;
+      rectUntil = t + 0.85;
+      nextRectAt = 0;
+    }
+    const moving = state.dragging || Math.abs(state.offV) > 1;
+    if (rectDirty || (t < rectUntil && t >= nextRectAt) || (moving && t >= nextRectAt)) {
+      syncCalRects();
+      nextRectAt = t + 0.11;
+    } else if (rectUntil > 0 && t >= rectUntil) {
+      rectUntil = 0;
+      syncCalRects();
+    }
+    for (let i = 0; i < glassRects.length; i++) {
+      const { el, r } = glassRects[i];
+      if (r.width < 2 || r.height < 2) continue;
+      if (r.bottom < 0 || r.top > state.SH) continue;
+      core.glassLight(
+        el,
+        gx - r.left,
+        gy - r.top,
+        Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
+        r.width,
+        r.height
+      );
+    }
+    if (dm) dm.setAttribute('scale', (30 + 14 * Math.min(1, Math.abs(state.warpV) / 900)).toFixed(1));
+    state.L3.forEach(L => {
+      if (L.el.style.visibility !== 'hidden') {
+        if (Math.abs(L.x) < state.W * 1.05) state.grid.drawLayer(L, t);
+        state.grid.lens(L, dt);
+      }
+    });
+    if (state.pOpen) {
+      const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+      const mobExpanding =
+        !document.body.classList.contains('piq-shell') &&
+        !!(perf && perf.isExpanding && perf.isExpanding());
+      dpSubDt += dt;
+      if (!mobExpanding || !lastDpSubMs || ts - lastDpSubMs >= 32) {
+        const subDt = Math.min(0.05, dpSubDt || dt);
+        dpSubDt = 0;
+        lastDpSubMs = ts;
+        state.detail.RF.draw(t, subDt);
+        state.detail.RP.draw(t, subDt);
+        state.detail.RM.draw(t, subDt);
+        drawGate(t);
+        state.detail.drawNote(t, subDt);
+      }
+    } else {
+      dpSubDt = 0;
+      lastDpSubMs = 0;
+    }
+    drawSky(t);
+    requestAnimationFrame(loop);
+  }
+
+  cacheInk();
+  size();
+  state.grid.mount();
+  size();
+  state.grid.setMonthTitle(1);
+  legend();
+  requestAnimationFrame(loop);
+  document.fonts && document.fonts.ready.then(size);
+
+  const syncAll = () => {
+    syncTodayAnchor();
+    state.L3.forEach(L => state.grid.refresh(L));
+    state.grid.setMonthTitle(0);
+    legend();
+    unm();
+    if (state.pOpen) state.detail.fill(0);
+  };
+  core.on('model', e => {
+    if (e && e.src === 'api' && core.isCur(PGID)) syncAll();
+  });
+  core.on('lang', () => {
+    state.grid.setMonthTitle(0);
+    state.L3.forEach(L => state.grid.refresh(L));
+    unm();
+    if (state.detail && state.detail.retxt) state.detail.retxt();
+  });
+
+  function resetView() {
+    state.detail && state.detail.cancelQlTimer && state.detail.cancelQlTimer();
+    syncTodayAnchor();
+    if (state.pOpen) state.detail.closeP();
+    const cf = $('#cf');
+    if (cf && !cf.hidden) {
+      cf.hidden = true;
+      cf.setAttribute('aria-hidden', 'true');
+    }
+    if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('cal');
+    state.off = 0;
+    state.offV = 0;
+    state.tgt = 0;
+    state.dragging = false;
+    state.edgeFade = 0;
+    if (state.edgeSet !== 0) {
+      state.edgeSet = 0;
+      state.cal.style.setProperty('--cf', '0px');
+    }
+    if (state.view.y !== state.TDY || state.view.m !== state.TDM) {
+      state.view = { y: state.TDY, m: state.TDM };
+      state.grid.mount();
+      state.grid.setMonthTitle(0);
+    } else state.grid.layout();
+    scrollY = 0;
+    rectDirty = true;
+  }
+
+  return {
+    size,
+    cacheInk,
+    setSY: v => {
+      scrollY = v;
+      rectDirty = true;
+    },
+    wave,
+    refresh: syncAll,
+    resetView,
+    focusDate: n => {
+      const d = dOf(n);
+      state.view = { y: d.getUTCFullYear(), m: d.getUTCMonth() };
+      if (state.pOpen) state.detail.closeP();
+      state.grid.mount();
+      state.off = 0;
+      state.offV = 0;
+      state.tgt = 0;
+      size();
+      state.grid.setMonthTitle(1);
+    },
+    cellCenter: n => {
+      const b = state.L3[1].el.querySelector('.c[data-n="' + n + '"]');
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    },
+    selectDay: n => {
+      if (!(state.pOpen && state.sel === n)) state.detail.selectDay(n);
+    }
+  };
+}

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PeriodIQ monochrome status-bar notification icon derived from
+  design/logos/periodiq-icon-small-dark.svg (V4-I01).
+  Pure white vector on transparent canvas; 100% privacy-neutral timepiece mark.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M428.25,231.24 A290,290 0 1,0 793.26,596.25 A76,76 0 0,0 738.85,499.07 A290,290 0 0,1 525.43,285.65 A76,76 0 0,0 428.25,231.24 Z"
+        android:strokeWidth="64"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M610.28,251.65 L622.59,217.82"
+        android:strokeWidth="38"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M772.85,414.22 L806.68,401.91"
+        android:strokeWidth="38"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M722.31,250.19 A72.52,72.52 0 0,0 774.31,302.19 A72.52,72.52 0 0,0 722.31,354.19 A72.52,72.52 0 0,0 670.31,302.19 A72.52,72.52 0 0,0 722.31,250.19 Z"
+        android:strokeWidth="12"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M420.26,451.25 L517.25,507.25 L517.25,712.25"
+        android:strokeWidth="40"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

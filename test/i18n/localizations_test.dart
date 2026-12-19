@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Yui_0818 (aaaj6719@gmail.com)
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+// Commercial use is prohibited without separate written authorization.
+// See LICENSE and COMMERCIAL.md in the repository root.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:periodiq/app/i18n/app_locale.dart';
+import 'package:periodiq/app/i18n/app_localizations.dart';
+import 'package:periodiq/app/i18n/i18n_keys.dart';
+import 'package:periodiq/core/calendar_date.dart';
+
+void main() {
+  group('AppLocale resolution & CLDR plurals', () {
+    test('resolves pure-Dart system locale tags with zh*, es*, and en fallback', () {
+      expect(
+        AppLocale.resolveSystemLocaleTags(const <String>['zh-TW']),
+        equals(AppLocale.zhCn),
+      );
+      expect(
+        AppLocale.resolveSystemLocaleTags(const <String>['zh_Hans_CN']),
+        equals(AppLocale.zhCn),
+      );
+      expect(
+        AppLocale.resolveSystemLocaleTags(const <String>['es-419']),
+        equals(AppLocale.es),
+      );
+      expect(
+        AppLocale.resolveSystemLocaleTags(const <String>['en-GB']),
+        equals(AppLocale.en),
+      );
+      expect(
+        AppLocale.resolveSystemLocaleTags(const <String>['fr-FR']),
+        equals(AppLocale.en),
+      );
+      expect(
+        AppLocale.resolveSystemLocaleTags(const <String>['fr-FR', 'zh-CN']),
+        equals(AppLocale.zhCn),
+      );
+      expect(
+        AppLocale.resolveSystemLocaleTags(const <String>[]),
+        equals(AppLocale.en),
+      );
+    });
+
+    test('invalid preferredCode falls back to system locale tag chain', () {
+      expect(
+        AppLocale.resolveFromTags(
+          preferredCode: 'en-US',
+          systemLocaleTags: const <String>['es-ES'],
+        ),
+        equals(AppLocale.es),
+      );
+      expect(
+        AppLocale.resolveFromTags(
+          preferredCode: 'zh-CN',
+          systemLocaleTags: const <String>['en'],
+        ),
+        equals(AppLocale.zhCn),
+      );
+      expect(
+        AppLocale.resolveFromTags(
+          preferredCode: 'fr-FR',
+          systemLocaleTags: const <String>['zh-HK'],
+        ),
+        equals(AppLocale.zhCn),
+      );
+    });
+
+    test('applies CLDR plural rules per locale', () {
+      const zh = AppLocalizations(AppLocale.zhCn);
+      const en = AppLocalizations(AppLocale.en);
+      const es = AppLocalizations(AppLocale.es);
+
+      expect(zh.plural(1, I18nKeys.uiDayBase), equals('1 天'));
+      expect(zh.plural(5, I18nKeys.uiDayBase), equals('5 天'));
+
+      expect(en.plural(1, I18nKeys.uiDayBase), equals('1 day'));
+      expect(en.plural(0, I18nKeys.uiDayBase), equals('0 days'));
+      expect(en.plural(2, I18nKeys.uiDayBase), equals('2 days'));
+
+      expect(es.plural(1, I18nKeys.uiDayBase), equals('1 día'));
+      expect(es.plural(0, I18nKeys.uiDayBase), equals('0 días'));
+      expect(es.plural(2, I18nKeys.uiDayBase), equals('2 días'));
+    });
+  });
+
+  group('English-only date formatting (V4-I02)', () {
+    test('formats Dec 11, Friday, December 11, and Dec 2026 in all 3 locales', () {
+      final dateTime = DateTime.utc(2026, 12, 11);
+      final calDate = CalendarDate(2026, 12, 11);
+
+      for (final locale in AppLocale.values) {
+        final l10n = AppLocalizations(locale);
+        expect(l10n.formatShortDate(dateTime), equals('Dec 11'));
+        expect(l10n.formatShortCalendarDate(calDate), equals('Dec 11'));
+        expect(l10n.formatFullDate(dateTime), equals('Friday, December 11'));
+        expect(
+          l10n.formatFullCalendarDate(calDate),
+          equals('Friday, December 11'),
+        );
+        expect(l10n.formatMonthYear(dateTime), equals('Dec 2026'));
+        expect(l10n.formatMonthYearCalendarDate(calDate), equals('Dec 2026'));
+        expect(
+          l10n.formatDateRange(
+            CalendarDate(2026, 12, 3),
+            CalendarDate(2026, 12, 7),
+          ),
+          equals('Dec 3 – 7'),
+        );
+        expect(
+          l10n.formatDateRange(
+            CalendarDate(2026, 11, 29),
+            CalendarDate(2026, 12, 3),
+          ),
+          equals('Nov 29 – Dec 3'),
+        );
+      }
+    });
+  });
+
+  group('AppLocalizations interpolation & fallback chain', () {
+    test('interpolates variables and falls back gracefully on unknown keys', () {
+      const l10n = AppLocalizations(AppLocale.zhCn);
+      expect(
+        l10n.t(I18nKeys.youSince, const <String, Object?>{'d': 'Dec 11'}),
+        equals('Recording since Dec 11'),
+      );
+      expect(
+        l10n.t(
+          I18nKeys.vaultWipeStepProgress,
+          const <String, Object?>{'a': 2, 'b': 4},
+        ),
+        equals('已完成 2 / 4 项确认'),
+      );
+      expect(l10n.t('missing.key'), equals('missing.key'));
+      expect(l10n.has('missing.key'), isFalse);
+
+      expect(const AppLocalizations(AppLocale.zhCn).t(I18nKeys.dockHist), '记录');
+      expect(const AppLocalizations(AppLocale.es).t(I18nKeys.dockHist), 'Memoria');
+      expect(const AppLocalizations(AppLocale.en).t(I18nKeys.dockHist), 'Memory');
+    });
+  });
+}

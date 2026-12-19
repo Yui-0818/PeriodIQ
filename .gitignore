@@ -1,0 +1,77 @@
+# Flutter / Dart / FVM / IDE (keep .fvmrc tracked)
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+.pub-cache/
+.pub/
+coverage/
+/.fvm/
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/captures/
+android/app/debug/
+android/app/profile/
+android/app/release/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+.cxx/
+
+# Windows / Packaging
+windows/flutter/ephemeral/
+windows/third_party/webview2/
+*.exe
+*.msi
+*.msix
+*.zip
+*.7z
+*.pdb
+*.ilk
+*.obj
+*.suo
+*.user
+
+# Privacy & Key Red Lines
+*.db
+*.db-*
+*.sqlite*
+*.bak
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+pre-import-*.json
+periodiq-backup*.json
+keys/
+keys-Android/
+setup_out/
+个人数据/
+
+# Local Tools (gitignored)
+/tools/
+
+# Editor / OS Clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
+*.swp
+.screenshots/
+.zcode/
+.qoder/
+.mimocode/
+.opencode/
+.dsh/
+.acl-diagnostics/
