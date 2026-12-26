@@ -431,7 +431,7 @@ body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
 
 /* ---- #5 inline Body Observation inside Daily Details (#dtl / #rg) ---- */
 #pg-cal .mucus-box{padding-top:16px;border-top:1px solid rgba(var(--ink),.12)}
-#pg-cal .dtl.x-no-per .mucus-box{margin-top:4px;padding-top:0;border-top:0}
+#pg-cal .dtl.x-no-per .mucus-box{margin-top:14px;padding-top:14px;border-top:1px solid rgba(var(--ink),.12)}
 #pg-cal .mucus-hd{display:flex;align-items:center;gap:4px}
 #pg-cal .mucus-hd .info-btn{flex:none;width:44px;height:44px;margin:-14px -8px -14px 0;border:0;border-radius:50%;background:none;color:inherit;font-size:14px;line-height:1;opacity:.55;cursor:pointer;display:grid;place-items:center;transition:opacity .3s var(--e),background .3s var(--e)}
 #pg-cal .mucus-hd .info-btn:hover,#pg-cal .mucus-hd .info-btn[aria-expanded=true]{opacity:1;background:rgba(var(--ink),.08)}

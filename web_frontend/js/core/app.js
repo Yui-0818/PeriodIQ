@@ -234,6 +234,8 @@ if (typeof PIQCore !== 'undefined' && PIQCore && typeof PIQCore.onEvent === 'fun
 
 // ================= pages: lazy boot, run/pause, scrolling, staggered prewarm =================
 let pwTm = 0,
+  pwIdle = 0,
+  lastNavAt = 0,
   lastW = innerWidth,
   imeHost = false,
   imeFocus = false,
@@ -283,18 +285,34 @@ const canPrewarm = () => {
   if (document.hidden || trans || document.documentElement.classList.contains('piq-boot')) {
     return false;
   }
+  if (performance.now() - lastNavAt < 850) return false;
   const g = document.getElementById('pg-auth');
   return !(g && g.classList.contains('x-on'));
 };
-const schedulePrewarm = (delay = 400) => {
+const cancelPrewarm = () => {
   clearTimeout(pwTm);
+  pwTm = 0;
+  if (pwIdle && typeof window.cancelIdleCallback === 'function') {
+    window.cancelIdleCallback(pwIdle);
+  }
+  pwIdle = 0;
+};
+const schedulePrewarm = (delay = 650) => {
+  cancelPrewarm();
+  if (!pages.some(p => !p.booted)) return;
   pwTm = setTimeout(() => {
+    pwTm = 0;
     const idle = window.requestIdleCallback
-      ? cb => requestIdleCallback(cb, { timeout: 300 })
-      : cb => setTimeout(cb, 16);
+      ? cb => {
+          pwIdle = requestIdleCallback(cb, { timeout: 600 });
+        }
+      : cb => {
+          pwTm = setTimeout(cb, 32);
+        };
     const step = () => {
+      pwIdle = 0;
       if (!canPrewarm()) {
-        if (pages.some(p => !p.booted)) schedulePrewarm(450);
+        if (pages.some(p => !p.booted)) schedulePrewarm(700);
         return;
       }
       const p = pages.find(q => !q.booted);
@@ -327,7 +345,7 @@ const schedulePrewarm = (delay = 400) => {
         p.el.style.pointerEvents = prev.pe;
         p.el.style.zIndex = prev.z;
       }
-      if (pages.some(q => !q.booted)) pwTm = setTimeout(() => idle(step), 140);
+      if (pages.some(q => !q.booted)) pwTm = setTimeout(() => idle(step), 320);
     };
     idle(step);
   }, delay);
@@ -549,6 +567,8 @@ const nav = function nav(to, opt = {}) {
     PIQPerf.markNavStart();
     PIQPerf.setTransitioning(true);
   }
+  lastNavAt = performance.now();
+  cancelPrewarm();
   if (isTxt(document.activeElement)) {
     try {
       document.activeElement.blur();
@@ -635,12 +655,14 @@ const nav = function nav(to, opt = {}) {
     document.body.classList.remove('busy');
     if (typeof PIQPerf !== 'undefined') PIQPerf.setTransitioning(false);
     trans = null;
+    lastNavAt = performance.now();
     setTimeout(() => {
       if (!isCur(out.id) && out._needsReset && out.api && out.api.resetView) {
         out.api.resetView();
         out._needsReset = false;
       }
     }, 220);
+    if (pages.some(p => !p.booted)) schedulePrewarm(900);
   };
   trans = { finish };
   tm = setTimeout(finish, D + 80);
