@@ -654,18 +654,21 @@ const nav = function nav(to, opt = {}) {
       fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 680 });
       fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 760 });
       fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 620 });
-      if (tg)
-        fxAdd({
-          type: 'orb',
-          from: o,
-          to: tg,
-          dur: 680,
-          done: () => {
-            inn.api.selectDay && inn.api.selectDay(opt.date);
-            fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 620 });
-            wave(tg.x, tg.y);
-          }
-        });
+      if (opt.date != null) {
+        if (tg && !reduce)
+          fxAdd({
+            type: 'orb',
+            from: o,
+            to: tg,
+            dur: 680,
+            done: () => {
+              inn.api.selectDay && inn.api.selectDay(opt.date);
+              fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 620 });
+              wave(tg.x, tg.y);
+            }
+          });
+        else inn.api.selectDay && inn.api.selectDay(opt.date);
+      }
     } else {
       const EASE = 'cubic-bezier(.2,.8,.15,1)',
         topOff = inn.el.offsetTop || (document.body.classList.contains('piq-shell') ? 44 : 0),
@@ -697,18 +700,21 @@ const nav = function nav(to, opt = {}) {
       fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 760 });
       fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 920 });
       fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 680 });
-      if (tg)
-        fxAdd({
-          type: 'orb',
-          from: o,
-          to: tg,
-          dur: 650,
-          done: () => {
-            inn.api.selectDay && inn.api.selectDay(opt.date);
-            fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 600 });
-            wave(tg.x, tg.y);
-          }
-        });
+      if (opt.date != null) {
+        if (tg && !reduce)
+          fxAdd({
+            type: 'orb',
+            from: o,
+            to: tg,
+            dur: 650,
+            done: () => {
+              inn.api.selectDay && inn.api.selectDay(opt.date);
+              fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 600 });
+              wave(tg.x, tg.y);
+            }
+          });
+        else inn.api.selectDay && inn.api.selectDay(opt.date);
+      }
     }
     wave(o.x, o.y);
     buzz(8);

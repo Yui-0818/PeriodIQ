@@ -184,5 +184,23 @@ void main() {
       expect(todayJs, contains('const c = curCycle(core.m);'));
       expect(todayJs, contains('core.warpToDate(c ? c.s : core.m.TODAY'));
     });
+
+    test('v4.1.0 Round 2 fixes: in-flow desktop tz-banner, mucus-box outside #rg, reduced-motion warpToDate', () {
+      final String todayCss = readRepoFile('web_frontend/css/today.css');
+      expect(todayCss, contains('grid-area:tz'));
+      expect(todayCss, isNot(contains('.tz-banner{position:fixed')));
+
+      final String html = readRepoFile('web_frontend/index.html');
+      final int mucusIdx = html.indexOf('id="mucus-box"');
+      final int dtlIdx = html.indexOf('id="dtl"');
+      final int rgIdx = html.indexOf('id="rg"');
+      expect(mucusIdx, greaterThan(0));
+      expect(mucusIdx, lessThan(dtlIdx), reason: '#mucus-box must sit outside #rg / #dtl');
+      expect(mucusIdx, lessThan(rgIdx));
+
+      final String appJs = readRepoFile('web_frontend/js/core/app.js');
+      expect(appJs, contains('if (tg && !reduce)'));
+      expect(appJs, contains('else inn.api.selectDay && inn.api.selectDay(opt.date);'));
+    });
   });
 }
