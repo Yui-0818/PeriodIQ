@@ -383,8 +383,39 @@ on('auth', a => {
 });
 on('model', () => schedulePrewarm(400));
 window.__piqTilt = function (x, y) {
-  if (!reduce && !document.hidden) emit('tilt', { x, y });
+  if (!reduce && !document.hidden && !trans) emit('tilt', { x, y });
 };
+let tiltPort = null;
+const isTrustedTiltOrigin = o => {
+  if (!o || o === 'null' || o === window.location.origin) return true;
+  try {
+    const u = new URL(o);
+    return u.protocol === 'https:' && u.hostname === 'appassets.androidplatform.net';
+  } catch (_) {
+    return false;
+  }
+};
+window.addEventListener('message', e => {
+  if (!e || e.data !== 'piq:tilt-port' || !e.ports || !e.ports[0]) return;
+  if (!isTrustedTiltOrigin(e.origin)) return;
+  if (tiltPort) {
+    try {
+      tiltPort.onmessage = null;
+      tiltPort.close();
+    } catch (_) {}
+  }
+  tiltPort = e.ports[0];
+  tiltPort.onmessage = msg => {
+    const raw = msg && msg.data;
+    if (typeof raw !== 'string') return;
+    const sep = raw.indexOf(',');
+    if (sep <= 0 || sep >= raw.length - 1) return;
+    const x = Number(raw.slice(0, sep));
+    const y = Number(raw.slice(sep + 1));
+    if (Number.isFinite(x) && Number.isFinite(y)) window.__piqTilt(x, y);
+  };
+  if (typeof tiltPort.start === 'function') tiltPort.start();
+});
 
 const register = function register(defs) {
   defs.forEach(d => {
@@ -587,33 +618,46 @@ const nav = function nav(to, opt = {}) {
   out.scroll = window.scrollY;
   inn.scroll = 0;
   setRun(out, false);
-  out.api.setSY(out.scroll);
-  out.pgi.style.transform = `translate3d(0,${-out.scroll}px,0)`;
-  out.el.classList.remove('cur');
-  out.el.classList.add('leaving');
-  inn.el.classList.add('entering');
-  inn.pgi.style.transform = '';
-  if (mob && !reduce) inn.el.style.opacity = '0';
-  if (!inn.booted) {
-    boot(inn);
-    inn._visSized = false;
-  } else setRun(inn, true);
-  if (opt.date == null && inn._needsReset && inn.api && inn.api.resetView) {
-    inn.api.resetView();
-    inn._needsReset = false;
-  }
-  if (!inn._visSized || inn._sw !== innerWidth || inn._sh !== innerHeight) {
-    inn.api.size();
-    if (inn.el.offsetWidth > 0 && inn.el.offsetHeight > 0) {
-      inn._visSized = true;
-      inn._sw = innerWidth;
-      inn._sh = innerHeight;
+  try {
+    out.api.setSY(out.scroll);
+    out.pgi.style.transform = `translate3d(0,${-out.scroll}px,0)`;
+    out.el.classList.remove('cur');
+    out.el.classList.add('leaving');
+    inn.el.classList.add('entering');
+    inn.pgi.style.transform = '';
+    if (mob && !reduce) inn.el.style.opacity = '0';
+    if (!inn.booted) {
+      boot(inn);
+      inn._visSized = false;
+    } else setRun(inn, true);
+    if (opt.date == null && inn._needsReset && inn.api && inn.api.resetView) {
+      inn.api.resetView();
+      inn._needsReset = false;
     }
-  }
-  inn.api.setSY(0);
-  if (inn.dirty) {
-    inn.dirty = false;
-    inn.api.refresh();
+    if (!inn._visSized || inn._sw !== innerWidth || inn._sh !== innerHeight) {
+      inn.api.size();
+      if (inn.el.offsetWidth > 0 && inn.el.offsetHeight > 0) {
+        inn._visSized = true;
+        inn._sw = innerWidth;
+        inn._sh = innerHeight;
+      }
+    }
+    inn.api.setSY(0);
+    if (inn.dirty) {
+      inn.dirty = false;
+      inn.api.refresh();
+    }
+  } catch (err) {
+    out.pgi.style.transform = '';
+    out.el.classList.remove('leaving');
+    out.el.classList.add('cur');
+    inn.el.classList.remove('entering');
+    inn.el.style.opacity = '';
+    setRun(out, true);
+    document.body.classList.remove('busy');
+    if (typeof PIQPerf !== 'undefined') PIQPerf.setTransitioning(false);
+    trans = null;
+    throw err;
   }
   let tg = null;
   if (opt.date != null && inn.api.focusDate) {

@@ -249,5 +249,59 @@ void main() {
       expect(appJs, contains("getElementById('mucus-info-pop')"));
       expect(appJs, contains("getElementById('x-trace-body')"));
     });
+
+    test('v4.1.0 Monochrome Optical PPG Viewfinder (A1), Today Companion Star-Pill (A2), and Mobile Glass Perf Parity', () {
+      final String html = readRepoFile('web_frontend/index.html');
+
+      // A2: #ppg-trigger is removed from #pg-today header and sits after #chips before .grid.
+      final int todayIdx = html.indexOf('id="pg-today"');
+      final int headerEndIdx = html.indexOf('</header>', todayIdx);
+      final int chipsIdx = html.indexOf('id="chips"', todayIdx);
+      final int gridIdx = html.indexOf('<section class="grid">', todayIdx);
+      final int ppgTriggerIdx = html.indexOf('id="ppg-trigger"');
+      expect(todayIdx, greaterThan(0));
+      expect(headerEndIdx, greaterThan(todayIdx));
+      expect(ppgTriggerIdx, greaterThan(headerEndIdx),
+          reason: '#ppg-trigger must NOT live inside #pg-today header');
+      expect(ppgTriggerIdx, greaterThan(chipsIdx),
+          reason: '#ppg-trigger companion star-pill must sit after #chips');
+      expect(ppgTriggerIdx, lessThan(gridIdx),
+          reason: '#ppg-trigger companion star-pill must sit before .grid');
+      expect(html, contains('id="ppg-entry-wrap"'));
+
+      // A1: #ppg-finder and #ppg-fx canvases live inside #ppg-sheet.
+      final int sheetIdx = html.indexOf('id="ppg-sheet"');
+      final int finderIdx = html.indexOf('id="ppg-finder"');
+      final int fxIdx = html.indexOf('id="ppg-fx"');
+      expect(sheetIdx, greaterThan(0));
+      expect(finderIdx, greaterThan(sheetIdx));
+      expect(fxIdx, greaterThan(sheetIdx));
+
+      // ppg.js decodes lumaFrame, renders real wave, and synchronously wipes buffers & canvases on close/scrub.
+      final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
+      expect(ppgJs, contains('lumaFrame'));
+      expect(ppgJs, contains('decodeLumaFrame'));
+      expect(ppgJs, contains('p.wave'));
+      expect(ppgJs, contains('lumaImgData.data.fill(0)'));
+      expect(ppgJs, contains('finderCtx.clearRect('));
+      expect(ppgJs, contains('fxCtx.clearRect('));
+      expect(ppgJs, contains('offCtx.clearRect('));
+      expect(ppgJs, contains('wipeOpticalBuffers()'));
+
+      // Mobile perf parity in base.css: .page.entering must NOT carry will-change:opacity,transform.
+      final String baseCss = readRepoFile('web_frontend/css/base.css');
+      expect(baseCss, isNot(contains('.page.entering{will-change:opacity,transform}')));
+      expect(baseCss, contains('.page.entering{will-change:opacity}'));
+      expect(baseCss, contains('.page.entering .pgi{will-change:transform'));
+      expect(baseCss, contains('body:not(.piq-shell) .glass{isolation:isolate;box-shadow:'));
+
+      // Strict monochrome gate on entire #ppg-sheet CSS section.
+      final int ppgStart = baseCss.indexOf('#ppg-sheet');
+      expect(ppgStart, greaterThanOrEqualTo(0));
+      final String ppgCss = baseCss.substring(ppgStart);
+      expect(RegExp(r'#[0-9a-fA-F]{3,8}\b').hasMatch(ppgCss), isFalse);
+      expect(RegExp(r'\b(red|green|amber|orange|yellow|lime|emerald)\b', caseSensitive: false)
+          .hasMatch(ppgCss), isFalse);
+    });
   });
 }

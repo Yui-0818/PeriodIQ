@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -205,6 +206,7 @@ _Harness _createHarness({
   DateTime? initialNow,
   String versionName = '9.9.9-test',
   ReminderPermissionStatus reminderPermission = ReminderPermissionStatus.granted,
+  PpgCaptureService ppgCaptureService = const NoopPpgCaptureService(),
 }) {
   final Directory tempDir =
       Directory.systemTemp.createTempSync('periodiq_bridge_test_');
@@ -245,7 +247,7 @@ _Harness _createHarness({
       reminderServiceProvider.overrideWithValue(reminderService),
       fileIoServiceProvider.overrideWithValue(fileIoService),
       tiltSensorServiceProvider.overrideWithValue(const NoopTiltSensorService()),
-      ppgCaptureServiceProvider.overrideWithValue(const NoopPpgCaptureService()),
+      ppgCaptureServiceProvider.overrideWithValue(ppgCaptureService),
       appInfoProvider.overrideWithValue(FixedAppInfoProvider(versionName)),
     ],
   );
@@ -1610,6 +1612,136 @@ void main() {
         'uninitialized',
       );
       expect(legacySkipFile.existsSync(), isTrue);
+    });
+  });
+
+  group('PPG live waveform & luma viewfinder bridge events', () {
+    test(
+        'emits wave, redMean, lumaFrame/lumaSize on ppg:sample, clears wave when !fingerDetected, throttles luma when good, and scrubs RAM on ppg.stop/vault.lock',
+        () async {
+      final FakePpgCaptureService fakePpg = FakePpgCaptureService(
+        isAvailable: true,
+        hardwareAvailable: true,
+        permissionResult: PpgPermissionStatus.granted,
+      );
+      final _Harness h = _createHarness(ppgCaptureService: fakePpg);
+      addTearDown(h.dispose);
+
+      final List<BridgeEvent> events = <BridgeEvent>[];
+      final StreamSubscription<BridgeEvent> sub =
+          h.dispatcher.events.listen(events.add);
+      addTearDown(sub.cancel);
+
+      await h.setupAndUnlock();
+      final BridgeResponse startRes = await h.call('ppg.start', <String, Object?>{
+        'durationSec': 15,
+      });
+      expect(startRes.ok, isTrue);
+      expect((startRes.result! as Map<String, Object?>)['started'], isTrue);
+
+      // First sample (< 4 samples): wave is empty, luma forwarded immediately (!good).
+      fakePpg.emit(const PpgRawSample(
+        timestampMs: 1000,
+        redMean: 180.0,
+        saturatedRatio: 0.0,
+        elapsedMs: 0,
+        lumaFrame: 'LUMA0',
+        lumaSize: 32,
+      ));
+      await pumpEventQueue();
+      final Map<String, Object?> p0 =
+          events.where((e) => e.event == 'ppg:sample').last.payload;
+      expect(p0['redMean'], 180.0);
+      expect(p0['fingerDetected'], isTrue);
+      expect(p0['wave'], isEmpty);
+      expect(p0['lumaFrame'], 'LUMA0');
+      expect(p0['lumaSize'], 32);
+
+      // Emit enough samples (>= 4) with finger detected at ~90ms cadence -> non-empty detrended wave in [-1, 1].
+      for (int i = 1; i <= 6; i++) {
+        final int tMs = i * 30;
+        fakePpg.emit(PpgRawSample(
+          timestampMs: 1000 + tMs,
+          redMean: 180.0 + 4.0 * math.sin(i * 0.6),
+          saturatedRatio: 0.0,
+          elapsedMs: tMs,
+          lumaFrame: i == 3 ? 'LUMA90' : null,
+          lumaSize: i == 3 ? 32 : 0,
+        ));
+      }
+      await pumpEventQueue();
+      final List<BridgeEvent> sampleEvents =
+          events.where((e) => e.event == 'ppg:sample').toList();
+      expect(sampleEvents.length, greaterThanOrEqualTo(2));
+      final Map<String, Object?> pWave = sampleEvents.last.payload;
+      expect(pWave['redMean'], isA<double>());
+      final List<double> wave = (pWave['wave']! as List<Object?>).cast<double>();
+      expect(wave, isNotEmpty);
+      expect(wave.length, lessThanOrEqualTo(48));
+      for (final double v in wave) {
+        expect(v, inInclusiveRange(-1.0, 1.0));
+      }
+      expect(sampleEvents[1].payload['lumaFrame'], 'LUMA90');
+      expect(sampleEvents[1].payload['lumaSize'], 32);
+
+      // Finger removed (!fingerDetected) -> wave must be empty [], luma forwarded immediately.
+      fakePpg.emit(const PpgRawSample(
+        timestampMs: 1300,
+        redMean: 30.0,
+        saturatedRatio: 0.0,
+        elapsedMs: 300,
+        lumaFrame: 'LUMA_NO_FINGER',
+        lumaSize: 32,
+      ));
+      await pumpEventQueue();
+      final Map<String, Object?> pNoFinger =
+          events.where((e) => e.event == 'ppg:sample').last.payload;
+      expect(pNoFinger['fingerDetected'], isFalse);
+      expect(pNoFinger['redMean'], 30.0);
+      expect(pNoFinger['wave'], isEmpty);
+      expect(pNoFinger['lumaFrame'], 'LUMA_NO_FINGER');
+
+      // Stop via ppg.stop -> scrubs RAM; restart and verify clean 170+ sample good-SQI luma throttle (>=300ms).
+      await h.call('ppg.stop');
+      await pumpEventQueue();
+      events.clear();
+
+      await h.call('ppg.start', <String, Object?>{'durationSec': 20});
+      const double fs = 30.0;
+      const double freqHz = 68.0 / 60.0;
+      for (int i = 0; i < 190; i++) {
+        final int elapsed = (i * 1000 / fs).round();
+        final bool hasLuma = i % 3 == 0;
+        fakePpg.emit(PpgRawSample(
+          timestampMs: 5000 + elapsed,
+          redMean: 185.0 + 4.0 * math.sin(2.0 * math.pi * freqHz * (i / fs)),
+          saturatedRatio: 0.0,
+          elapsedMs: elapsed,
+          lumaFrame: hasLuma ? 'FRAME_$elapsed' : null,
+          lumaSize: hasLuma ? 32 : 0,
+        ));
+      }
+      await pumpEventQueue();
+
+      final List<BridgeEvent> goodLumaSamples = events
+          .where((e) =>
+              e.event == 'ppg:sample' &&
+              e.payload['sqiState'] == 'good' &&
+              e.payload.containsKey('lumaFrame'))
+          .toList();
+      expect(goodLumaSamples.length, greaterThanOrEqualTo(2));
+      for (int i = 1; i < goodLumaSamples.length; i++) {
+        final int prevMs = goodLumaSamples[i - 1].payload['elapsedMs']! as int;
+        final int curMs = goodLumaSamples[i].payload['elapsedMs']! as int;
+        expect(curMs - prevMs, greaterThanOrEqualTo(300));
+      }
+
+      // Lock mid-stream scrubs RAM cleanly and emits vault:locked without ppg:result.
+      events.clear();
+      await h.call('vault.lock');
+      await pumpEventQueue();
+      expect(events.any((e) => e.event == 'vault:locked'), isTrue);
+      expect(events.any((e) => e.event == 'ppg:result'), isFalse);
     });
   });
 }

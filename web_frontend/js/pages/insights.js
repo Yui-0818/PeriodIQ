@@ -95,10 +95,11 @@ function boot_ins(core, PG) {
       state.reduce = reduce = mq.matches;
     });
   const cacheInk = () => {
-      ink = getComputedStyle(root).getPropertyValue('--ink').trim();
+      ink = getComputedStyle(root).getPropertyValue('--ink').trim() || '255,255,255';
       state.ink = ink;
+      PIQStarAtlas.sync(ink);
     },
-    ik = a => `rgba(${ink},${clamp(a)})`,
+    ik = a => PIQStarAtlas.ik(ink, a),
     wave = (x, y) => reduce || waves.push({ x, y, t: state.now });
 
   const fd = (n, o = { month: 'short', day: 'numeric' }) => {
@@ -542,7 +543,9 @@ function boot_ins(core, PG) {
     sc.lineCap = 'round';
     const sy = scrollY * 0.08,
       sl = reduce ? 0 : clamp(Math.abs(sv) * 0.035, 0, 70),
-      tt = reduce ? 0 : t;
+      tt = reduce ? 0 : t,
+      nWaves = trans || expanding ? 0 : waves.length;
+    PIQStarAtlas.sync(ink);
     for (let si = 0; si < S.length; si++) {
       const s = S[si],
         x = s.x * SW - (spx - 0.5) * 52 * s.z,
@@ -561,28 +564,33 @@ function boot_ins(core, PG) {
         sc.fillRect(x - sz, y - sz, sz * 2, sz * 2);
         continue;
       }
-      for (let wi = 0; wi < waves.length; wi++) {
+      for (let wi = 0; wi < nWaves; wi++) {
         const w = waves[wi],
-          age = t - w.t,
-          f = Math.max(0, 1 - Math.abs(Math.hypot(x - w.x, y - w.y) - age * 430) / 50) * Math.max(0, 1 - age / 1.5);
+          age = t - w.t;
+        if (age < 0 || age >= 1.5) continue;
+        const rad = age * 430,
+          dx = x - w.x,
+          dy = y - w.y;
+        if (Math.abs(dx) > rad + 50 || Math.abs(dy) > rad + 50) continue;
+        const f = Math.max(0, 1 - Math.abs(Math.hypot(dx, dy) - rad) / 50) * Math.max(0, 1 - age / 1.5);
         a += f * 0.9;
         b += f * 2;
       }
-      sc.fillStyle = sc.strokeStyle = ik(a);
       const l = sl * s.z;
       if (l > 1.5) {
+        sc.strokeStyle = ik(a);
         sc.lineWidth = 0.6 + s.z;
         sc.beginPath();
         sc.moveTo(x, y);
         sc.lineTo(x, y - Math.sign(sv) * l);
         sc.stroke();
-      } else if (s.k) sp(sc, x, y, 2.4 + 3.6 * s.z + b, 1);
-      else {
-        sc.beginPath();
-        sc.arc(x, y, 0.4 + s.z * 1.1 + b * 0.5, 0, 7);
-        sc.fill();
+      } else if (s.k) {
+        PIQStarAtlas.drawFlare(sc, ink, x, y, 2.4 + 3.6 * s.z + b, a);
+      } else {
+        PIQStarAtlas.drawDot(sc, ink, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
       }
     }
+    sc.globalAlpha = 1;
     if (!trans && !expanding) {
       let ww = 0;
       for (let i = 0; i < waves.length; i++) {
@@ -724,11 +732,7 @@ function boot_ins(core, PG) {
         c.arc(q[0], q[1], sz, 0, 7);
         on ? c.fill() : c.stroke();
         if (live && i == RG.cd - 1) {
-          const g = c.createRadialGradient(q[0], q[1], 0, q[0], q[1], 24);
-          g.addColorStop(0, ik(0.8));
-          g.addColorStop(1, ik(0));
-          c.fillStyle = g;
-          c.fillRect(q[0] - 24, q[1] - 24, 48, 48);
+          PIQStarAtlas.drawGlow(c, ink, q[0], q[1], 24, 0.8);
           c.fillStyle = ik(1);
           c.beginPath();
           c.arc(q[0], q[1], 4.2, 0, 7);

@@ -29,6 +29,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Range
 import android.util.Size
 import io.flutter.plugin.common.BinaryMessenger
@@ -62,6 +63,8 @@ class PpgCameraHandler(
         private const val DEFAULT_DURATION_SEC = 30
         private const val ROI_SIZE = 64
         private const val SATURATION_THRESHOLD = 254.0
+        private const val LUMA_SIZE = 32
+        private const val LUMA_PREVIEW_INTERVAL_MS = 90L
     }
 
     private val appContext: Context = activity.applicationContext
@@ -72,12 +75,17 @@ class PpgCameraHandler(
     private val mainHandler: Handler = Handler(Looper.getMainLooper())
     private val lock = Any()
     private val permissionLock = Any()
+    private val lumaLock = Any()
+    private val lumaScratch = ByteArray(LUMA_SIZE * LUMA_SIZE)
 
     @Volatile
     private var disposed: Boolean = false
     private var capturing: Boolean = false
     private var captureSessionId: Long = 0L
     private var captureStartMs: Long = 0L
+    @Volatile
+    private var sensorOrientationDeg: Int = 90
+    private var lastLumaEmitMs: Long = 0L
 
     private var eventSink: EventChannel.EventSink? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
@@ -166,6 +174,10 @@ class PpgCameraHandler(
     fun shutdown() {
         disposed = true
         stopCaptureInternal(emitCode = null, emitMessage = null, endStream = true)
+        synchronized(lumaLock) {
+            lumaScratch.fill(0)
+            lastLumaEmitMs = 0L
+        }
         synchronized(lock) {
             eventSink = null
         }
@@ -254,6 +266,12 @@ class PpgCameraHandler(
             return
         }
         val fpsRange = selectFpsRange(characteristics)
+        val rawOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val normalizedOrientation = ((rawOrientation % 360) + 360) % 360
+        sensorOrientationDeg = when (normalizedOrientation) {
+            0, 90, 180, 270 -> normalizedOrientation
+            else -> 90
+        }
 
         // Ensure any prior session is torn down completely before opening a new one.
         stopCaptureInternal(emitCode = null, emitMessage = null, endStream = false)
@@ -302,11 +320,31 @@ class PpgCameraHandler(
                     val stats = computeCenterRoiRedStats(image) ?: return@setOnImageAvailableListener
                     val nowMs = SystemClock.elapsedRealtime()
                     val elapsedMs = (nowMs - captureStartMs).coerceAtLeast(0L)
-                    val payload = HashMap<String, Any>(4).apply {
+                    var lumaB64: String? = null
+                    if (nowMs - lastLumaEmitMs >= LUMA_PREVIEW_INTERVAL_MS) {
+                        if (sampleCenterLuma32x32(image, sensorOrientationDeg)) {
+                            lastLumaEmitMs = nowMs
+                            lumaB64 = synchronized(lumaLock) {
+                                val stillActive = synchronized(lock) {
+                                    !disposed && capturing && sessionId == captureSessionId
+                                }
+                                if (stillActive) {
+                                    Base64.encodeToString(lumaScratch, Base64.NO_WRAP)
+                                } else {
+                                    null
+                                }
+                            }
+                        }
+                    }
+                    val payload = HashMap<String, Any>(if (lumaB64 != null) 6 else 4).apply {
                         put("timestampMs", nowMs)
                         put("redMean", stats.first)
                         put("saturatedRatio", stats.second)
                         put("elapsedMs", elapsedMs)
+                        if (lumaB64 != null) {
+                            put("lumaFrame", lumaB64)
+                            put("lumaSize", LUMA_SIZE)
+                        }
                     }
                     mainHandler.post {
                         synchronized(lock) {
@@ -591,7 +629,17 @@ class PpgCameraHandler(
             runCatching { oldReader.close() }
         }
         if (oldThread != null) {
-            runCatching { oldThread.quitSafely() }
+            val posted = oldHandler?.postDelayed(
+                { runCatching { oldThread.quitSafely() } },
+                120L,
+            ) ?: false
+            if (!posted) {
+                runCatching { oldThread.quitSafely() }
+            }
+        }
+        synchronized(lumaLock) {
+            lumaScratch.fill(0)
+            lastLumaEmitMs = 0L
         }
 
         if (emitCode != null && sink != null) {
@@ -730,5 +778,61 @@ class PpgCameraHandler(
             redSum / pixelCount.toDouble(),
             saturatedCount.toDouble() / pixelCount.toDouble(),
         )
+    }
+
+    /**
+     * Samples a center-cropped square from the Y-plane ONLY (monochrome luma,
+     * zero U/V chroma), downsampled to `32x32` and rotated upright according to
+     * [orientationDeg] into [lumaScratch] in RAM.
+     */
+    private fun sampleCenterLuma32x32(image: Image, orientationDeg: Int): Boolean {
+        val planes = image.planes
+        if (planes.isEmpty()) return false
+        val width = image.width
+        val height = image.height
+        val side = minOf(width, height)
+        if (side <= 0) return false
+
+        val cropX = (width - side) / 2
+        val cropY = (height - side) / 2
+        val yPlane = planes[0]
+        val yBuf = yPlane.buffer
+        val yRowStride = yPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
+        val yLimit = yBuf.limit()
+        if (yRowStride <= 0 || yPixelStride <= 0 || yLimit <= 0) return false
+
+        synchronized(lumaLock) {
+            for (dy in 0 until LUMA_SIZE) {
+                for (dx in 0 until LUMA_SIZE) {
+                    val sxNorm: Int
+                    val syNorm: Int
+                    when (orientationDeg) {
+                        0 -> {
+                            sxNorm = dx
+                            syNorm = dy
+                        }
+                        180 -> {
+                            sxNorm = (LUMA_SIZE - 1) - dx
+                            syNorm = (LUMA_SIZE - 1) - dy
+                        }
+                        270 -> {
+                            sxNorm = (LUMA_SIZE - 1) - dy
+                            syNorm = dx
+                        }
+                        else -> {
+                            sxNorm = dy
+                            syNorm = (LUMA_SIZE - 1) - dx
+                        }
+                    }
+                    val srcX = (cropX + (sxNorm * side) / LUMA_SIZE).coerceIn(0, width - 1)
+                    val srcY = (cropY + (syNorm * side) / LUMA_SIZE).coerceIn(0, height - 1)
+                    val yIdx = srcY * yRowStride + srcX * yPixelStride
+                    lumaScratch[dy * LUMA_SIZE + dx] =
+                        if (yIdx in 0 until yLimit) yBuf.get(yIdx) else 0
+                }
+            }
+        }
+        return true
     }
 }

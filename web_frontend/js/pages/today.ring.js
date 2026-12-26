@@ -23,26 +23,20 @@ const TodayRing = (core, PG, state) => {
   }));
   let qs = 1,
     ema = 0.0167,
-    lastR = 0;
+    lastR = 0,
+    predTxKey = '',
+    predTxW = 0,
+    selTxKey = '',
+    selTxW = 0;
+  const DUST_CAP = 420,
+    dHead = new Int16Array(16),
+    dNext = new Int16Array(DUST_CAP),
+    dX = new Float32Array(DUST_CAP),
+    dY = new Float32Array(DUST_CAP),
+    dS = new Float32Array(DUST_CAP);
   const nwEl = PG.querySelector('#nw');
-  const glowSp = document.createElement('canvas');
-  glowSp.width = glowSp.height = 64;
-  let gInk = '';
   const stampGlow = (c, x, y, r, a) => {
-    if (a <= 0.002 || r <= 0.01) return;
-    if (gInk !== state.ink) {
-      gInk = state.ink;
-      const gx = glowSp.getContext('2d'),
-        gr = gx.createRadialGradient(32, 32, 0, 32, 32, 32);
-      gx.clearRect(0, 0, 64, 64);
-      gr.addColorStop(0, `rgba(${gInk},1)`);
-      gr.addColorStop(1, `rgba(${gInk},0)`);
-      gx.fillStyle = gr;
-      gx.fillRect(0, 0, 64, 64);
-    }
-    c.globalAlpha = Math.max(0, Math.min(1, a));
-    c.drawImage(glowSp, x - r, y - r, r * 2, r * 2);
-    c.globalAlpha = 1;
+    PIQStarAtlas.drawGlow(c, state.ink, x, y, r, a);
   };
 
   function drawSky(t) {
@@ -55,10 +49,13 @@ const TodayRing = (core, PG, state) => {
       cy = r.top + r.height / 2,
       sy = state.scrollY * 0.08,
       sdpr = state.skyDpr || state.dpr;
+    const ik = a => PIQStarAtlas.ik(state.ink, a),
+      nRips = lightMode ? 0 : state.rips.length;
     state.sc.setTransform(sdpr, 0, 0, sdpr, 0, 0);
     state.sc.clearRect(0, 0, state.SW, state.SH);
     state.sc.lineCap = 'round';
-    for (let si = 0, sn = Math.round(S.length * qs); si < sn; si++) {
+    PIQStarAtlas.sync(state.ink);
+    for (let si = 0, sn = S.length; si < sn; si++) {
       const s = S[si],
         x = s.x * state.SW - (state.spx - 0.5) * 54 * s.z,
         y =
@@ -69,16 +66,20 @@ const TodayRing = (core, PG, state) => {
         b = 0;
       if (lightMode) {
         const sz = s.k ? 1.4 + 1.5 * s.z * tw : 0.55 + s.z * 0.85;
-        state.sc.fillStyle = `rgba(${state.ink},${a})`;
+        state.sc.fillStyle = ik(a);
         state.sc.fillRect(x - sz, y - sz, sz * 2, sz * 2);
         continue;
       }
-      for (let wi = 0; wi < state.rips.length; wi++) {
+      for (let wi = 0; wi < nRips; wi++) {
         const w = state.rips[wi],
           age = t - w.t;
-        if (age < 0) continue;
+        if (age < 0 || age >= 1.5) continue;
+        const rad = age * 430,
+          dx = x - w.x,
+          dy = y - w.y;
+        if (Math.abs(dx) > rad + 50 || Math.abs(dy) > rad + 50) continue;
         const f =
-          Math.max(0, 1 - Math.abs(Math.hypot(x - w.x, y - w.y) - age * 430) / 50) *
+          Math.max(0, 1 - Math.abs(Math.hypot(dx, dy) - rad) / 50) *
           Math.max(0, 1 - age / 1.5);
         a += f * 0.9;
         b += f * 2;
@@ -88,7 +89,7 @@ const TodayRing = (core, PG, state) => {
           dy = y - cy,
           L = Math.hypot(dx, dy) || 1,
           len = state.warp * (30 + 170 * s.z) * state.wdir;
-        state.sc.strokeStyle = `rgba(${state.ink},${a})`;
+        state.sc.strokeStyle = ik(a);
         state.sc.lineWidth = 0.6 + s.z;
         state.sc.beginPath();
         state.sc.moveTo(x, y);
@@ -96,14 +97,10 @@ const TodayRing = (core, PG, state) => {
         state.sc.stroke();
         continue;
       }
-      state.sc.fillStyle = `rgba(${state.ink},${a})`;
-      if (s.k) sp(state.sc, x, y, 2.5 + 4 * s.z * tw + b, 1);
-      else {
-        state.sc.beginPath();
-        state.sc.arc(x, y, 0.4 + s.z * 1.1 + b * 0.5, 0, 7);
-        state.sc.fill();
-      }
+      if (s.k) PIQStarAtlas.drawFlare(state.sc, state.ink, x, y, 2.5 + 4 * s.z * tw + b, a);
+      else PIQStarAtlas.drawDot(state.sc, state.ink, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
     }
+    state.sc.globalAlpha = 1;
     if (!lightMode) {
       let rw = 0;
       for (let i = 0; i < state.rips.length; i++) {
@@ -112,7 +109,7 @@ const TodayRing = (core, PG, state) => {
         if (age >= 1.5) continue;
         state.rips[rw++] = w;
         if (age < 0) continue;
-        state.sc.strokeStyle = `rgba(${state.ink},${0.22 * (1 - age / 1.5)})`;
+        state.sc.strokeStyle = ik(0.22 * (1 - age / 1.5));
         state.sc.lineWidth = 1;
         state.sc.beginPath();
         state.sc.arc(w.x, w.y, age * 430, 0, 7);
@@ -127,7 +124,7 @@ const TodayRing = (core, PG, state) => {
         state.sparks[sw++] = p;
         if (age < 0) continue;
         const u = age / 2.2;
-        state.sc.fillStyle = `rgba(${state.ink},${0.9 * (1 - u)})`;
+        state.sc.fillStyle = ik(0.9 * (1 - u));
         state.sc.beginPath();
         state.sc.arc(p.x + p.vx * age, p.y + p.vy * age + 8 * age * age, 1.1 + 1.3 * (1 - u), 0, 7);
         state.sc.fill();
@@ -150,15 +147,15 @@ const TodayRing = (core, PG, state) => {
           ty = y - vy * tail,
           al = Math.sin(Math.PI * u) * 0.92,
           g = state.sc.createLinearGradient(x, y, tx, ty);
-        g.addColorStop(0, `rgba(${state.ink},${al})`);
-        g.addColorStop(1, `rgba(${state.ink},0)`);
+        g.addColorStop(0, ik(al));
+        g.addColorStop(1, ik(0));
         state.sc.strokeStyle = g;
         state.sc.lineWidth = 1.2;
         state.sc.beginPath();
         state.sc.moveTo(x, y);
         state.sc.lineTo(tx, ty);
         state.sc.stroke();
-        state.sc.fillStyle = `rgba(${state.ink},${al})`;
+        state.sc.fillStyle = ik(al);
         state.sc.beginPath();
         state.sc.arc(x, y, 1.35, 0, 7);
         state.sc.fill();
@@ -168,7 +165,7 @@ const TodayRing = (core, PG, state) => {
 
   function drawRing(t, dt_) {
     ema += (dt_ - ema) * 0.04;
-    qs = Math.max(0.55, Math.min(1, qs + (ema > 0.026 ? -0.008 : ema < 0.02 ? 0.002 : 0)));
+    qs = Math.max(0.85, Math.min(1, qs + (ema > 0.038 ? -0.004 : ema < 0.022 ? 0.002 : 0)));
     const DK = document.body.classList.contains('piq-shell'),
       ie = 1 - Math.pow(1 - Math.min(1, state.intro), 4),
       R = DK ? Math.max(110, Math.min(state.W * 0.355, state.H * 0.62)) : Math.min(state.W * 0.42, 175),
@@ -208,7 +205,7 @@ const TodayRing = (core, PG, state) => {
     const th = d => -Math.PI / 2 + ((d - 1) / state.CL) * 2 * Math.PI,
       cv = z => (z > 0 ? state.fc : state.bc),
       dep = z => 0.6 + (0.4 * (z + 1)) / 2,
-      ik = a => `rgba(${state.ink},${Math.max(0, Math.min(1, a))})`;
+      ik = a => PIQStarAtlas.ik(state.ink, a);
     const both = fn =>
       [
         [state.bc, 0],
@@ -383,12 +380,32 @@ const TodayRing = (core, PG, state) => {
       c.fill();
     }
     state.dustP += dt_ * (state.reduce ? 0 : 0.05 + 0.07 * mm + state.warp * 0.9);
-    for (let i = 0, dn = Math.round(150 * Math.max(1, Math.min(2.4, K * K * 0.8)) * qs); i < dn; i++) {
+    dHead.fill(-1);
+    const dn = Math.min(DUST_CAP, Math.round(150 * Math.max(1, Math.min(2.4, K * K * 0.8)) * qs));
+    for (let i = 0; i < dn; i++) {
       const q = P(state.rnd(i, 7) * 6.2832 + state.dustP * (0.5 + state.rnd(i, 8)), 0.78 + state.rnd(i, 9) * 0.46),
-        c = cv(q[2]),
+        a = (0.12 + 0.4 * state.rnd(i, 3)) * dep(q[2]) * (0.8 + 0.4 * Math.sin(t * 2 + i)) * ie;
+      if (a <= 0.01) continue;
+      const b = (a >= 1 ? 7 : (a * 8) | 0) + (q[2] > 0 ? 8 : 0),
         s = (0.6 + state.rnd(i, 4) * 1) * q[3] * ks;
-      c.fillStyle = ik((0.12 + 0.4 * state.rnd(i, 3)) * dep(q[2]) * (0.8 + 0.4 * Math.sin(t * 2 + i)) * ie);
-      c.fillRect(q[0] - s / 2, q[1] - s / 2, s, s);
+      dX[i] = q[0] - s / 2;
+      dY[i] = q[1] - s / 2;
+      dS[i] = s;
+      dNext[i] = dHead[b];
+      dHead[b] = i;
+    }
+    for (let b = 0; b < 16; b++) {
+      let idx = dHead[b];
+      if (idx < 0) continue;
+      const c = b < 8 ? state.bc : state.fc;
+      c.fillStyle = ik(((b & 7) + 0.5) / 8);
+      c.beginPath();
+      while (idx >= 0) {
+        const s = dS[idx];
+        c.rect(dX[idx], dY[idx], s, s);
+        idx = dNext[idx];
+      }
+      c.fill();
     }
     for (let d = 1; d <= state.CL; d++) {
       const wk = (d - 1) % 7 == 0,
@@ -500,10 +517,16 @@ const TodayRing = (core, PG, state) => {
             ? core.i18n.t('today.ringDue')
             : core.i18n.t('today.ringNext', { d: state.dt(state.CL + 1, { month: 'short', day: 'numeric' }) }),
         fs = DK ? 12 : 11;
-      c.font = `${mm > 0.5 ? 800 : 700} ${fs}px Inter,'Noto Sans SC',system-ui,sans-serif`;
+      const predFont = `${mm > 0.5 ? 800 : 700} ${fs}px Inter,'Noto Sans SC',system-ui,sans-serif`;
+      c.font = predFont;
       c.textAlign = 'center';
       c.textBaseline = 'alphabetic';
-      const tw_ = c.measureText(tx).width,
+      const pKey = predFont + '|' + tx;
+      if (pKey !== predTxKey) {
+        predTxKey = pKey;
+        predTxW = c.measureText(tx).width;
+      }
+      const tw_ = predTxW,
         lx = Math.max(tw_ / 2 + 8, Math.min(state.W - tw_ / 2 - 8, q[0])),
         o = P(th(1), 1.3);
       let top = 1e9;
@@ -542,9 +565,15 @@ const TodayRing = (core, PG, state) => {
         tx = state.sel == state.TODAY ? core.i18n.t('today.todayMark') : state.dt(state.sel, { month: 'short', day: 'numeric' }),
         up = l2[1] > cy ? 11 : -4;
       if (!(state.NEXT && state.sel > state.CL)) {
-        c.font = `800 ${fs}px Inter,'Noto Sans SC',system-ui,sans-serif`;
+        const selFont = `800 ${fs}px Inter,'Noto Sans SC',system-ui,sans-serif`;
+        c.font = selFont;
         c.textBaseline = 'alphabetic';
-        const w = c.measureText(tx).width,
+        const sKey = selFont + '|' + tx;
+        if (sKey !== selTxKey) {
+          selTxKey = sKey;
+          selTxW = c.measureText(tx).width;
+        }
+        const w = selTxW,
           cs = [
             [l2, up],
             [l2, up > 0 ? -4 : 11],

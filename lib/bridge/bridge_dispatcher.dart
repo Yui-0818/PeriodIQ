@@ -97,6 +97,9 @@ final class BridgeDispatcher {
   final List<int> _ppgTimestampsMs = <int>[];
   int _ppgTargetDurationMs = 25000;
   int _ppgLastPushMs = -1000;
+  int _ppgLastLumaPushMs = -1000;
+  String? _ppgPendingLumaFrame;
+  int _ppgPendingLumaSize = 0;
   int _ppgSessionId = 0;
   bool _ppgFinalizing = false;
   bool _disposed = false;
@@ -1024,6 +1027,9 @@ final class BridgeDispatcher {
     final int sessionId = _ppgSessionId;
     _ppgTargetDurationMs = rawDuration * 1000;
     _ppgLastPushMs = -1000;
+    _ppgLastLumaPushMs = -1000;
+    _ppgPendingLumaFrame = null;
+    _ppgPendingLumaSize = 0;
     _ppgFinalizing = false;
 
     final Stream<PpgRawSample> stream =
@@ -1038,8 +1044,12 @@ final class BridgeDispatcher {
         }
         _ppgRedSamples.add(sample.redMean);
         _ppgTimestampsMs.add(sample.timestampMs);
+        if (sample.lumaFrame != null && sample.lumaSize > 0) {
+          _ppgPendingLumaFrame = sample.lumaFrame;
+          _ppgPendingLumaSize = sample.lumaSize;
+        }
 
-        if (sample.elapsedMs - _ppgLastPushMs >= 160 ||
+        if (sample.elapsedMs - _ppgLastPushMs >= 85 ||
             sample.elapsedMs >= _ppgTargetDurationMs) {
           _ppgLastPushMs = sample.elapsedMs;
           _emitPpgLiveSample(sample);
@@ -1122,7 +1132,11 @@ final class BridgeDispatcher {
         : (liveSqi >= 0.40 ? 'stabilizing' : 'poor');
     final double progress =
         (sample.elapsedMs / _ppgTargetDurationMs).clamp(0.0, 1.0);
-    _emitEvent('ppg:sample', <String, Object?>{
+    final List<double> wave = _buildLiveWave(
+      _ppgRedSamples,
+      fingerDetected: fingerDetected,
+    );
+    final Map<String, Object?> payload = <String, Object?>{
       'elapsedMs': sample.elapsedMs,
       'durationMs': _ppgTargetDurationMs,
       'progress': progress,
@@ -1130,7 +1144,72 @@ final class BridgeDispatcher {
       'sqiState': sqiState,
       'saturatedRatio': sample.saturatedRatio,
       'fingerDetected': fingerDetected,
-    });
+      'redMean': sample.redMean,
+      'wave': wave,
+    };
+    final String? candidateLuma = sample.lumaFrame ?? _ppgPendingLumaFrame;
+    final int candidateLumaSize =
+        sample.lumaFrame != null ? sample.lumaSize : _ppgPendingLumaSize;
+    _ppgPendingLumaFrame = null;
+    _ppgPendingLumaSize = 0;
+    if (candidateLuma != null && candidateLumaSize > 0) {
+      final bool shouldForwardLuma = !fingerDetected ||
+          sqiState != 'good' ||
+          (sample.elapsedMs - _ppgLastLumaPushMs >= 300);
+      if (shouldForwardLuma) {
+        _ppgLastLumaPushMs = sample.elapsedMs;
+        payload['lumaFrame'] = candidateLuma;
+        payload['lumaSize'] = candidateLumaSize;
+      }
+    }
+    _emitEvent('ppg:sample', payload);
+  }
+
+  static List<double> _buildLiveWave(
+    List<double> samples, {
+    required bool fingerDetected,
+  }) {
+    if (!fingerDetected || samples.length < 4) {
+      return const <double>[];
+    }
+    const int maxPoints = 48;
+    const int halfWin = 7;
+    final int count = samples.length > maxPoints ? maxPoints : samples.length;
+    final int start = samples.length - count;
+
+    final List<double> prefix = List<double>.filled(count + 1, 0.0);
+    for (int i = 0; i < count; i++) {
+      final double v = samples[start + i];
+      prefix[i + 1] = prefix[i] + (v.isFinite ? v : 0.0);
+    }
+
+    final List<double> detrended = List<double>.filled(count, 0.0);
+    double minVal = double.infinity;
+    double maxVal = double.negativeInfinity;
+    for (int i = 0; i < count; i++) {
+      final int lo = i > halfWin ? i - halfWin : 0;
+      final int hi = (i + halfWin + 1) < count ? (i + halfWin + 1) : count;
+      final double localMean = (prefix[hi] - prefix[lo]) / (hi - lo);
+      final double raw = samples[start + i];
+      final double d = (raw.isFinite ? raw : localMean) - localMean;
+      detrended[i] = d;
+      if (d < minVal) minVal = d;
+      if (d > maxVal) maxVal = d;
+    }
+
+    final double span = maxVal - minVal;
+    if (!span.isFinite || span <= 1e-6) {
+      return List<double>.filled(count, 0.0, growable: false);
+    }
+    final double mid = 0.5 * (maxVal + minVal);
+    final double halfSpan = 0.5 * span;
+    final List<double> wave = List<double>.filled(count, 0.0, growable: false);
+    for (int i = 0; i < count; i++) {
+      final double norm = ((detrended[i] - mid) / halfSpan).clamp(-1.0, 1.0);
+      final double rounded = (norm * 1000.0).round() / 1000.0;
+      wave[i] = rounded == 0.0 ? 0.0 : rounded;
+    }
+    return wave;
   }
 
   Future<void> _finalizePpgCapture(int sessionId) async {
@@ -1143,6 +1222,8 @@ final class BridgeDispatcher {
     final List<int> tsCopy = List<int>.of(_ppgTimestampsMs);
     _ppgRedSamples.clear();
     _ppgTimestampsMs.clear();
+    _ppgPendingLumaFrame = null;
+    _ppgPendingLumaSize = 0;
 
     final StreamSubscription<PpgRawSample>? sub = _ppgSub;
     _ppgSub = null;
@@ -1222,6 +1303,10 @@ final class BridgeDispatcher {
     _ppgFinalizing = false;
     _ppgRedSamples.clear();
     _ppgTimestampsMs.clear();
+    _ppgLastPushMs = -1000;
+    _ppgLastLumaPushMs = -1000;
+    _ppgPendingLumaFrame = null;
+    _ppgPendingLumaSize = 0;
     final StreamSubscription<PpgRawSample>? sub = _ppgSub;
     _ppgSub = null;
     if (sub != null) {

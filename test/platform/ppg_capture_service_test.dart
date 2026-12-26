@@ -281,5 +281,106 @@ void main() {
       expect(fake.stopCount, 1);
       await sub.cancel();
     });
+
+    test('parses optional lumaFrame/lumaSize safely and rejects oversized or invalid values',
+        () async {
+      final TestDefaultBinaryMessenger messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(methodChannel, (MethodCall call) async {
+        if (call.method == 'startCapture') return true;
+        return null;
+      });
+      messenger.setMockMethodCallHandler(
+        eventControlChannel,
+        (MethodCall call) async => null,
+      );
+
+      final AndroidPpgCaptureService service = AndroidPpgCaptureService(
+        targetPlatformOverride: TargetPlatform.android,
+      );
+
+      final List<PpgRawSample> samples = <PpgRawSample>[];
+      final StreamSubscription<PpgRawSample> sub =
+          service.startCapture(maxDurationSec: 20).listen(samples.add);
+      await pumpEventQueue();
+
+      const String validLuma = 'AQIDBAUGBwg=';
+      // 1. Valid lumaFrame + lumaSize
+      await messenger.handlePlatformMessage(
+        eventChannelName,
+        codec.encodeSuccessEnvelope(const <String, Object?>{
+          'timestampMs': 100,
+          'redMean': 190.0,
+          'saturatedRatio': 0.01,
+          'elapsedMs': 0,
+          'lumaFrame': validLuma,
+          'lumaSize': 32,
+        }),
+        (_) {},
+      );
+      // 2. Oversized lumaFrame (> 4096 chars) -> dropped cleanly
+      await messenger.handlePlatformMessage(
+        eventChannelName,
+        codec.encodeSuccessEnvelope(<String, Object?>{
+          'timestampMs': 190,
+          'redMean': 191.0,
+          'saturatedRatio': 0.01,
+          'elapsedMs': 90,
+          'lumaFrame': 'A' * 4097,
+          'lumaSize': 32,
+        }),
+        (_) {},
+      );
+      // 3. Invalid lumaSize (out of 1..64) -> dropped cleanly
+      await messenger.handlePlatformMessage(
+        eventChannelName,
+        codec.encodeSuccessEnvelope(const <String, Object?>{
+          'timestampMs': 280,
+          'redMean': 192.0,
+          'saturatedRatio': 0.01,
+          'elapsedMs': 180,
+          'lumaFrame': validLuma,
+          'lumaSize': 65,
+        }),
+        (_) {},
+      );
+      // 4. Mismatched pair (lumaFrame missing when lumaSize set) -> dropped cleanly
+      await messenger.handlePlatformMessage(
+        eventChannelName,
+        codec.encodeSuccessEnvelope(const <String, Object?>{
+          'timestampMs': 370,
+          'redMean': 193.0,
+          'saturatedRatio': 0.01,
+          'elapsedMs': 270,
+          'lumaSize': 32,
+        }),
+        (_) {},
+      );
+      // 5. Empty lumaFrame -> dropped cleanly
+      await messenger.handlePlatformMessage(
+        eventChannelName,
+        codec.encodeSuccessEnvelope(const <String, Object?>{
+          'timestampMs': 460,
+          'redMean': 194.0,
+          'saturatedRatio': 0.01,
+          'elapsedMs': 360,
+          'lumaFrame': '',
+          'lumaSize': 32,
+        }),
+        (_) {},
+      );
+
+      await pumpEventQueue();
+      expect(samples, hasLength(5));
+      expect(samples[0].lumaFrame, validLuma);
+      expect(samples[0].lumaSize, 32);
+      expect(samples[0].toString(), isNot(contains(validLuma)));
+      for (int i = 1; i < 5; i++) {
+        expect(samples[i].lumaFrame, isNull);
+        expect(samples[i].lumaSize, 0);
+      }
+
+      await sub.cancel();
+    });
   });
 }

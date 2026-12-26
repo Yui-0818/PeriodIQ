@@ -39,6 +39,9 @@
 #pg-today .chip:active{transform:scale(.94)}
 #pg-today .chip:focus-visible{outline:1.5px solid rgb(var(--ink));outline-offset:2px}
 #pg-today .chip[aria-pressed=true]{background:rgb(var(--ink));color:rgb(var(--bg))}
+body:not(.piq-shell) #pg-today .chip{-webkit-backdrop-filter:none;backdrop-filter:none}
+body:not(.piq-shell) #pg-today .chip:not([aria-pressed=true]){background:linear-gradient(155deg,rgba(var(--ink),calc(var(--gl) + .075)),rgba(var(--ink),calc(var(--gl) + .03)) 52%,rgba(var(--ink),calc(var(--gl) + .055))),rgba(var(--bg),.58);box-shadow:inset 0 1.5px 1px -1px rgba(var(--hl),.72),inset 0 0 0 1px rgba(var(--hl),.14),0 0 0 .5px rgba(var(--ink),.28),0 10px 20px -12px rgba(var(--sh),var(--ds))}
+body:not(.piq-shell) #pg-today .chip::after{display:none}
 #pg-today .sw{display:grid;grid-template-columns:1fr 1fr;width:252px;height:54px;margin:2px auto 0;padding:0;border:0;border-radius:99px;font-weight:700;font-size:13px;cursor:pointer}
 #pg-today .sw span{display:grid;place-items:center}
 #pg-today .sw span:nth-of-type(1){opacity:calc(1 - .5*var(--m))}
@@ -96,7 +99,8 @@ body:not(.piq-shell) #pg-today .ov i{animation:none;box-shadow:0 0 0 5px rgba(va
 @media (prefers-reduced-motion:reduce){
 #pg-today #nw{animation:none}
 #pg-today .ov i{animation:none}
-#pg-today .card,#pg-today .chip,#pg-today .t,#pg-today #home,#pg-today .src-pop,#pg-today .ov-det,#pg-today #k2.ov-expandable h2::after{transition:none}
+#pg-today .card,#pg-today .chip,#pg-today .ppg-pill,#pg-today .t,#pg-today #home,#pg-today .src-pop,#pg-today .ov-det,#pg-today #k2.ov-expandable h2::after{transition:none}
+#pg-today .ppg-pill-dot{animation:none}
 #pg-today .bar i,#pg-today .bar u{transition:none;transition-delay:0s}
 #pg-today .chips{scroll-snap-type:none}
 }
@@ -178,10 +182,18 @@ body:not(.piq-shell) #pg-today .card.glass .src-pop>.gl-sw,body:not(.piq-shell) 
 #pg-today .ov-k{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:rgba(var(--ink),.55);overflow-wrap:break-word}
 #pg-today .ov-v{font-size:13.5px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:rgb(var(--ink));overflow-wrap:break-word}
 #pg-today .ov-note{margin:10px 0 0;font-size:11.5px;font-weight:600;line-height:1.45;color:rgba(var(--ink),.6)}
-/* ---- progressive disclosure (#ppg-trigger, #tz-banner, #k1-prior-note, #k1-overdue-cta) ---- */
-#pg-today .ppg-hdr-btn{flex:none;display:grid;place-items:center;min-width:44px;min-height:44px;padding:0;border:1px solid var(--hairline,rgba(var(--ink),.2));border-radius:50%;background:rgba(var(--ink),.04);color:inherit;cursor:pointer;transition:background .3s var(--e),border-color .3s var(--e)}
-#pg-today .ppg-hdr-btn[hidden]{display:none!important}
-#pg-today .ppg-hdr-btn:hover{background:rgba(var(--ink),.1);border-color:rgba(var(--ink),.5)}
+/* ---- companion orbital PPG star-pill (#ppg-entry-wrap / #ppg-trigger) & banners ---- */
+#pg-today .ppg-entry-wrap{display:flex;justify-content:center;margin:12px 0 0}
+#pg-today .ppg-entry-wrap[hidden],#pg-today .ppg-entry-wrap:has(#ppg-trigger[hidden]){display:none!important}
+#pg-today .ppg-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;min-width:148px;padding:0 18px 0 15px;border:0;border-radius:99px;font-weight:700;font-size:12.5px;letter-spacing:.01em;line-height:1;white-space:nowrap;cursor:pointer;color:rgb(var(--ink));text-shadow:0 0 14px rgba(var(--bg),.55);transition:transform .42s var(--e),background .35s var(--e),opacity .35s var(--e)}
+#pg-today .ppg-pill[hidden]{display:none!important}
+#pg-today .ppg-pill:active{transform:scale(.94)}
+#pg-today .ppg-pill:focus-visible{outline:1.5px solid rgb(var(--ink));outline-offset:2px}
+#pg-today .ppg-pill-star{flex:none;opacity:.92}
+#pg-today .ppg-pill-wave{flex:none;opacity:.78}
+#pg-today .ppg-pill-lbl{opacity:.92}
+#pg-today .ppg-pill-dot{flex:none;width:5px;height:5px;border-radius:50%;background:rgb(var(--ink));opacity:.6;box-shadow:0 0 8px rgba(var(--ink),.65);animation:ppg_breathe 2.8s ease-in-out infinite}
+@keyframes ppg_breathe{0%,100%{opacity:.36;transform:scale(.85)}50%{opacity:.95;transform:scale(1.18)}}
 #pg-today .tz-banner{display:grid;gap:10px;margin:4px 0 12px;padding:12px 14px;border-radius:20px;border:1px dashed rgba(var(--ink),.36)}
 #pg-today .tz-banner[hidden]{display:none!important}
 #pg-today .tz-txt{margin:0;font-size:12px;font-weight:600;line-height:1.45;color:rgba(var(--ink),.84)}

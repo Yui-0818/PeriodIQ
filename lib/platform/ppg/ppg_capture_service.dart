@@ -21,12 +21,16 @@ final class PpgRawSample {
     required this.redMean,
     required this.saturatedRatio,
     required this.elapsedMs,
+    this.lumaFrame,
+    this.lumaSize = 0,
   });
 
   final int timestampMs;
   final double redMean;
   final double saturatedRatio;
   final int elapsedMs;
+  final String? lumaFrame;
+  final int lumaSize;
 
   @override
   bool operator ==(Object other) =>
@@ -35,16 +39,25 @@ final class PpgRawSample {
           other.timestampMs == timestampMs &&
           other.redMean == redMean &&
           other.saturatedRatio == saturatedRatio &&
-          other.elapsedMs == elapsedMs;
+          other.elapsedMs == elapsedMs &&
+          other.lumaFrame == lumaFrame &&
+          other.lumaSize == lumaSize;
 
   @override
-  int get hashCode =>
-      Object.hash(timestampMs, redMean, saturatedRatio, elapsedMs);
+  int get hashCode => Object.hash(
+        timestampMs,
+        redMean,
+        saturatedRatio,
+        elapsedMs,
+        lumaFrame,
+        lumaSize,
+      );
 
   @override
   String toString() =>
       'PpgRawSample(timestampMs: $timestampMs, redMean: $redMean, '
-      'saturatedRatio: $saturatedRatio, elapsedMs: $elapsedMs)';
+      'saturatedRatio: $saturatedRatio, elapsedMs: $elapsedMs, '
+      'lumaSize: $lumaSize, lumaBytes: ${lumaFrame?.length ?? 0})';
 }
 
 /// Platform-isolated rear-camera + torch PPG scalar stream contract.
@@ -325,11 +338,28 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
     if (!redMean.isFinite || !saturatedRatio.isFinite) {
       return null;
     }
+
+    String? lumaFrame;
+    int lumaSize = 0;
+    final Object? rawLumaFrame = event['lumaFrame'];
+    final Object? rawLumaSize = event['lumaSize'];
+    if (rawLumaFrame is String &&
+        rawLumaFrame.isNotEmpty &&
+        rawLumaFrame.length <= 4096 &&
+        rawLumaSize is int &&
+        rawLumaSize >= 1 &&
+        rawLumaSize <= 64) {
+      lumaFrame = rawLumaFrame;
+      lumaSize = rawLumaSize;
+    }
+
     return PpgRawSample(
       timestampMs: rawTimestamp.toInt(),
       redMean: redMean.clamp(0.0, 255.0),
       saturatedRatio: saturatedRatio.clamp(0.0, 1.0),
       elapsedMs: rawElapsedMs.toInt() < 0 ? 0 : rawElapsedMs.toInt(),
+      lumaFrame: lumaFrame,
+      lumaSize: lumaSize,
     );
   }
 }

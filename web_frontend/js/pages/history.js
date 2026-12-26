@@ -74,35 +74,20 @@ function boot_hist(core, PG) {
     pulse = null,
     sd = 0,
     con = 0;
-  const glowSp = document.createElement('canvas');
-  glowSp.width = glowSp.height = 64;
-  let gInk = '';
-  const syncGlow = () => {
-    if (gInk === ink) return;
-    gInk = ink;
-    const c = glowSp.getContext('2d'),
-      g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-    c.clearRect(0, 0, 64, 64);
-    g.addColorStop(0, `rgba(${ink},1)`);
-    g.addColorStop(1, `rgba(${ink},0)`);
-    c.fillStyle = g;
-    c.fillRect(0, 0, 64, 64);
-  };
+  let ibSolid = 'rgba(0,0,0,1)',
+    lastDTag = '',
+    lastDTagW = 0;
   const stampGlow = (c, x, y, r, a) => {
-    if (a <= 0.002 || r <= 0.01) return;
-    syncGlow();
-    c.globalAlpha = clamp(a);
-    c.drawImage(glowSp, x - r, y - r, r * 2, r * 2);
-    c.globalAlpha = 1;
+    PIQStarAtlas.drawGlow(c, ink, x, y, r, a);
   };
   const cacheInk = () => {
       const cs = getComputedStyle(root);
-      ink = cs.getPropertyValue('--ink').trim();
+      ink = cs.getPropertyValue('--ink').trim() || '255,255,255';
       bg = cs.getPropertyValue('--bg').trim() || '0,0,0';
-      syncGlow();
+      ibSolid = `rgba(${bg},1)`;
+      PIQStarAtlas.sync(ink);
     },
-    ik = a => `rgba(${ink},${clamp(a)})`,
-    ib = a => `rgba(${bg},${clamp(a)})`,
+    ik = a => PIQStarAtlas.ik(ink, a),
     wave = (x, y) => reduce || waves.push({ x, y, t: now });
   dm = core.dm();
   addEventListener('pointermove', e => {
@@ -929,8 +914,11 @@ function boot_hist(core, PG) {
       sy = reduce ? 0 : scrollY,
       perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null,
       trans = !!(perf && ((perf.isTransitioning && perf.isTransitioning()) || (perf.isExpanding && perf.isExpanding()))),
-      occ = !trans && perf ? perf.getOcclusion('hist') : null;
-    for (const s of S) {
+      occ = !trans && perf ? perf.getOcclusion('hist') : null,
+      nWaves = trans ? 0 : waves.length;
+    PIQStarAtlas.sync(ink);
+    for (let si = 0; si < S.length; si++) {
+      const s = S[si];
       const x = s.x * SW - (spx - 0.5) * 26 * s.z,
         y = (((s.y * SH - sy * (0.05 + 0.22 * s.z)) % SH) + SH) % SH - (spy - 0.5) * 26 * s.z;
       let a = (0.2 + 0.7 * s.z) * (0.55 + 0.45 * Math.sin(tw * (0.6 + s.z) + s.p)),
@@ -941,28 +929,33 @@ function boot_hist(core, PG) {
         sc.fillRect(x - sz * 0.5, y - sz * 0.5, sz, sz);
         continue;
       }
-      for (let wi = 0; wi < waves.length; wi++) {
+      for (let wi = 0; wi < nWaves; wi++) {
         const w = waves[wi],
-          age = t - w.t,
-          f = Math.max(0, 1 - Math.abs(Math.hypot(x - w.x, y - w.y) - age * 430) / 50) * Math.max(0, 1 - age / 1.5);
+          age = t - w.t;
+        if (age < 0 || age >= 1.5) continue;
+        const rad = age * 430,
+          dx = x - w.x,
+          dy = y - w.y;
+        if (Math.abs(dx) > rad + 50 || Math.abs(dy) > rad + 50) continue;
+        const f = Math.max(0, 1 - Math.abs(Math.hypot(dx, dy) - rad) / 50) * Math.max(0, 1 - age / 1.5);
         a += f * 0.9;
         b += f * 2;
       }
-      sc.fillStyle = sc.strokeStyle = ik(a);
       const l = sl * s.z;
       if (l > 1.5) {
+        sc.strokeStyle = ik(a);
         sc.lineWidth = 0.6 + s.z;
         sc.beginPath();
         sc.moveTo(x, y);
         sc.lineTo(x, y + Math.sign(sv) * l);
         sc.stroke();
-      } else if (s.k) sp(sc, x, y, 2.4 + 3.6 * s.z + b, 1);
-      else {
-        sc.beginPath();
-        sc.arc(x, y, 0.4 + s.z * 1.1 + b * 0.5, 0, 7);
-        sc.fill();
+      } else if (s.k) {
+        PIQStarAtlas.drawFlare(sc, ink, x, y, 2.4 + 3.6 * s.z + b, a);
+      } else {
+        PIQStarAtlas.drawDot(sc, ink, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
       }
     }
+    sc.globalAlpha = 1;
     if (!trans) {
       for (let wi = 0; wi < waves.length; wi++) {
         const w = waves[wi],
@@ -1692,7 +1685,11 @@ function boot_hist(core, PG) {
     // Lane 1 (y = 10): Active D{n} pill badge (ALWAYS visible, never hidden)
     const dTag = 'D' + activeDay;
     c.font = "800 10px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
-    const bw = c.measureText(dTag).width,
+    if (dTag !== lastDTag) {
+      lastDTag = dTag;
+      lastDTagW = c.measureText(dTag).width;
+    }
+    const bw = lastDTagW,
       pillW = Math.max(24, bw + 12),
       pillH = 16,
       dx = clamp(bx, CX0 + pillW / 2 + 2, w - pillW / 2 - 2);
@@ -1702,7 +1699,7 @@ function boot_hist(core, PG) {
     else c.rect(dx - pillW / 2, 10 - pillH / 2, pillW, pillH);
     c.fill();
     c.textAlign = 'center';
-    c.fillStyle = ib(1);
+    c.fillStyle = ibSolid;
     c.fillText(dTag, dx, 10.5);
 
     // Explicit bottom day-number axis (1..PMAX)

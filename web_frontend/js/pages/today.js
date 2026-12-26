@@ -838,18 +838,30 @@ function boot_today(core, PG) {
     chipSync();
   }
 
+  function syncPpgEntry() {
+    const ppgWrap = PG.querySelector('#ppg-entry-wrap');
+    const ppgBtn = PG.querySelector('#ppg-trigger');
+    const canPpg =
+      !!(core.platform && core.platform.has('supportsPpg')) &&
+      !!(core.api.devicePrefs && core.api.devicePrefs().ppgEnabled);
+    let changed = false;
+    if (ppgWrap && ppgWrap.hidden !== !canPpg) {
+      ppgWrap.hidden = !canPpg;
+      changed = true;
+    }
+    if (ppgBtn && ppgBtn.hidden !== !canPpg) {
+      ppgBtn.hidden = !canPpg;
+      changed = true;
+    }
+    if (changed) rectDirty = true;
+  }
+
   function hsub() {
     const tn = core.m.TODAY,
       w = core.i18n.date(tn, { weekday: 'short' }),
       md = core.i18n.date(tn, { day: 'numeric', month: 'short' });
     $('#hsub').textContent = w + ', ' + md + (core.profile.name ? ' · ' + core.profile.name : '');
-    const ppgBtn = PG.querySelector('#ppg-trigger');
-    if (ppgBtn) {
-      const canPpg =
-        !!(core.platform && core.platform.has('supportsPpg')) &&
-        !!(core.api.devicePrefs && core.api.devicePrefs().ppgEnabled);
-      ppgBtn.hidden = !canPpg;
-    }
+    syncPpgEntry();
   }
 
   function bindV2TodayChrome() {
@@ -857,7 +869,17 @@ function boot_today(core, PG) {
     if (ppgBtn && !ppgBtn._v2Bound) {
       ppgBtn._v2Bound = true;
       ppgBtn.onclick = () => {
-        if (core.ppg && typeof core.ppg.open === 'function') core.ppg.open();
+        const r = ppgBtn.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        core.buzz(8);
+        state.pulse = 1;
+        ripple(cx, cy);
+        core.fx({ type: 'ring', x: cx, y: cy, dur: 760 });
+        core.fx({ type: 'bloom', x: cx, y: cy, dur: 560 });
+        if (core.ppg && typeof core.ppg.open === 'function') {
+          core.ppg.open({ x: cx, y: cy });
+        }
       };
     }
     const tzBanner = PG.querySelector('#tz-banner'),
@@ -920,13 +942,7 @@ function boot_today(core, PG) {
     if (k1Overdue) {
       k1Overdue.hidden = !meta.suggestDisruptorPrompt;
     }
-    const ppgBtn = PG.querySelector('#ppg-trigger');
-    if (ppgBtn) {
-      const canPpg =
-        !!(core.platform && core.platform.has('supportsPpg')) &&
-        !!(core.api.devicePrefs && core.api.devicePrefs().ppgEnabled);
-      ppgBtn.hidden = !canPpg;
-    }
+    syncPpgEntry();
   }
 
   function bindCards() {

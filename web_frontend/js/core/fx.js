@@ -56,7 +56,123 @@ const syncFxSprites = () => {
   c.fillRect(0, 0, 128, 128);
 };
 
-const readInk = () => (ink = getComputedStyle(root).getPropertyValue('--ink').trim()),
+// ================= Pre-baked offscreen star/flare/glow sprite atlas + zero-GC alpha LUT =================
+const PIQStarAtlas = (() => {
+  const DOT_SZ = 32,
+    DOT_R = 12,
+    DOT_SCALE = (DOT_SZ / 2) / DOT_R,
+    FLARE_SZ = 64,
+    FLARE_R = 28,
+    FLARE_SCALE = (FLARE_SZ / 2) / FLARE_R,
+    GLOW_SZ = 64,
+    dot = document.createElement('canvas'),
+    flare = document.createElement('canvas'),
+    glow = document.createElement('canvas'),
+    lut = new Array(101);
+  dot.width = dot.height = DOT_SZ;
+  flare.width = flare.height = FLARE_SZ;
+  glow.width = glow.height = GLOW_SZ;
+  let curInk = '';
+
+  const rebuild = nextInk => {
+    curInk = nextInk;
+    for (let i = 0; i <= 100; i++) {
+      lut[i] = `rgba(${curInk},${(i / 100).toFixed(2)})`;
+    }
+    const d = dot.getContext('2d');
+    d.clearRect(0, 0, DOT_SZ, DOT_SZ);
+    d.fillStyle = `rgb(${curInk})`;
+    d.beginPath();
+    d.arc(DOT_SZ / 2, DOT_SZ / 2, DOT_R, 0, Math.PI * 2);
+    d.fill();
+
+    // Concave 4-point starflare matching quadraticCurveTo(c,c,...) (waistFactor = 0.0 <= 0.06)
+    const f = flare.getContext('2d'),
+      c = FLARE_SZ / 2;
+    f.clearRect(0, 0, FLARE_SZ, FLARE_SZ);
+    f.fillStyle = `rgb(${curInk})`;
+    f.beginPath();
+    f.moveTo(c, c - FLARE_R);
+    f.quadraticCurveTo(c, c, c + FLARE_R, c);
+    f.quadraticCurveTo(c, c, c, c + FLARE_R);
+    f.quadraticCurveTo(c, c, c - FLARE_R, c);
+    f.quadraticCurveTo(c, c, c, c - FLARE_R);
+    f.fill();
+
+    const g = glow.getContext('2d'),
+      gr = g.createRadialGradient(c, c, 0, c, c, c);
+    g.clearRect(0, 0, GLOW_SZ, GLOW_SZ);
+    gr.addColorStop(0, `rgba(${curInk},1)`);
+    gr.addColorStop(1, `rgba(${curInk},0)`);
+    g.fillStyle = gr;
+    g.fillRect(0, 0, GLOW_SZ, GLOW_SZ);
+  };
+
+  const sync = inkVal => {
+    const k = inkVal || ink || '255,255,255';
+    if (k !== curInk) rebuild(k);
+  };
+
+  const ik = (inkVal, a) => {
+    sync(inkVal);
+    const ca = a > 0 ? (a < 1 ? a : 1) : 0;
+    return lut[(ca * 100 + 0.5) | 0];
+  };
+
+  const drawDot = (ctx, inkVal, x, y, r, a) => {
+    if (a <= 0.004 || r <= 0.01) return;
+    sync(inkVal);
+    const s = r * DOT_SCALE;
+    ctx.globalAlpha = a >= 1 ? 1 : a;
+    ctx.drawImage(dot, x - s, y - s, s * 2, s * 2);
+    ctx.globalAlpha = 1;
+  };
+
+  const drawFlare = (ctx, inkVal, x, y, r, a) => {
+    if (a <= 0.004 || r <= 0.01) return;
+    sync(inkVal);
+    const s = r * FLARE_SCALE;
+    ctx.globalAlpha = a >= 1 ? 1 : a;
+    ctx.drawImage(flare, x - s, y - s, s * 2, s * 2);
+    ctx.globalAlpha = 1;
+  };
+
+  const drawGlow = (ctx, inkVal, x, y, r, a) => {
+    if (a <= 0.002 || r <= 0.01) return;
+    sync(inkVal);
+    const prev = ctx.globalAlpha;
+    ctx.globalAlpha = (a >= 1 ? 1 : a) * prev;
+    ctx.drawImage(glow, x - r, y - r, r * 2, r * 2);
+    ctx.globalAlpha = prev;
+  };
+
+  return { sync, ik, drawDot, drawFlare, drawGlow, dot, flare, glow };
+})();
+if (typeof window !== 'undefined') window.PIQStarAtlas = PIQStarAtlas;
+
+// Cached trig & ray parameters for up to 90 warp streaks (zero per-frame Math.cos/sin/rnd calls)
+const WARP_MAX = 90,
+  WARP_COS = new Float32Array(WARP_MAX),
+  WARP_SIN = new Float32Array(WARP_MAX),
+  WARP_R0F = new Float32Array(WARP_MAX),
+  WARP_LNF = new Float32Array(WARP_MAX),
+  WARP_AF = new Float32Array(WARP_MAX),
+  WARP_LW = new Float32Array(WARP_MAX);
+for (let k = 0; k < WARP_MAX; k++) {
+  const a = rnd(k, 1) * 6.2832;
+  WARP_COS[k] = Math.cos(a);
+  WARP_SIN[k] = Math.sin(a);
+  WARP_R0F[k] = 0.12 + 0.5 * rnd(k, 2);
+  WARP_LNF[k] = 0.04 + 0.22 * rnd(k, 3);
+  WARP_AF[k] = 0.18 + 0.6 * rnd(k, 4);
+  WARP_LW[k] = 0.6 + rnd(k, 5) * 1.1;
+}
+
+const readInk = () => {
+    ink = getComputedStyle(root).getPropertyValue('--ink').trim() || '255,255,255';
+    PIQStarAtlas.sync(ink);
+    return ink;
+  },
   eo = u => 1 - Math.pow(1 - u, 3);
 
 // ================= GPU-composited liquid glass specular & rim light (mobile) =================
@@ -167,15 +283,17 @@ const fxLoop = function fxLoop() {
     if (u < 0) continue;
     const e = eo(u);
     if (o.type == 'warp') {
+      const sFade = Math.sin(Math.PI * Math.min(1, u * 1.15));
       for (let k = 0; k < wn; k++) {
-        const a = rnd(k, 1) * 6.2832,
-          r0 = Rm * e * (0.12 + 0.5 * rnd(k, 2)),
-          ln = Rm * (0.04 + 0.22 * rnd(k, 3)) * Math.sin(Math.PI * Math.min(1, u * 1.15));
-        c.strokeStyle = `rgba(${ink},${(1 - u) * (0.18 + 0.6 * rnd(k, 4))})`;
-        c.lineWidth = 0.6 + rnd(k, 5) * 1.1;
+        const cs = WARP_COS[k],
+          sn = WARP_SIN[k],
+          r0 = Rm * e * WARP_R0F[k],
+          ln = Rm * WARP_LNF[k] * sFade;
+        c.strokeStyle = PIQStarAtlas.ik(ink, (1 - u) * WARP_AF[k]);
+        c.lineWidth = WARP_LW[k];
         c.beginPath();
-        c.moveTo(o.x + Math.cos(a) * r0, o.y + Math.sin(a) * r0);
-        c.lineTo(o.x + Math.cos(a) * (r0 + ln), o.y + Math.sin(a) * (r0 + ln));
+        c.moveTo(o.x + cs * r0, o.y + sn * r0);
+        c.lineTo(o.x + cs * (r0 + ln), o.y + sn * (r0 + ln));
         c.stroke();
       }
     } else if (o.type == 'ring') {
@@ -185,7 +303,7 @@ const fxLoop = function fxLoop() {
       for (let j = 0; j < 3; j++) {
         const uj = clamp((u - j * 0.1) / 0.9);
         if (uj <= 0) continue;
-        c.strokeStyle = `rgba(${ink},${(1 - uj) * ringAlpha})`;
+        c.strokeStyle = PIQStarAtlas.ik(ink, (1 - uj) * ringAlpha);
         c.lineWidth = ringWidth * (1 - uj) + ringBase;
         c.beginPath();
         c.arc(o.x, o.y, Rm * 0.9 * eo(uj), 0, 7);
@@ -213,7 +331,7 @@ const fxLoop = function fxLoop() {
       for (let j = 14; j >= 1; j--) {
         const q = Math.max(0, uu - j * 0.022),
           p = at(q);
-        c.fillStyle = `rgba(${ink},${(1 - j / 15) * 0.7})`;
+        c.fillStyle = PIQStarAtlas.ik(ink, (1 - j / 15) * 0.7);
         c.beginPath();
         c.arc(p[0], p[1], 5 * (1 - j / 16), 0, 7);
         c.fill();
@@ -221,7 +339,7 @@ const fxLoop = function fxLoop() {
       const p = at(uu);
       syncFxSprites();
       c.drawImage(orbSp, p[0] - 34, p[1] - 34, 68, 68);
-      c.fillStyle = `rgba(${ink},1)`;
+      c.fillStyle = PIQStarAtlas.ik(ink, 1);
       c.beginPath();
       c.arc(p[0], p[1], 5.5, 0, 7);
       c.fill();
@@ -263,12 +381,13 @@ const ensureGl = el => {
     rw.append(r);
     el.append(sw, rw);
     el.classList.add('gl-gpu');
-    g = el._gl = { s, r, d: 420, px: NaN, py: NaN, ang: NaN };
+    g = el._gl = { s, r, d: 420, px: NaN, py: NaN, ang: NaN, lastT: 0 };
   }
   return g;
 };
 const glassLightPrime = function glassLightPrime(el) {
   if (!el || !glMob()) return;
+  if (el.classList && el.classList.contains('chip')) return;
   syncGlSprites();
   ensureGl(el);
 };
@@ -280,6 +399,8 @@ const glassLight = function glassLight(el, px, py, ang, w, h) {
     el.style.setProperty('--ang', ang.toFixed(0) + 'deg');
     return;
   }
+  if (el.classList && el.classList.contains('chip')) return;
+  if (typeof PIQPerf !== 'undefined' && PIQPerf.isTransitioning()) return;
   syncGlSprites();
   const g = ensureGl(el);
   let dChg = false;
@@ -290,22 +411,29 @@ const glassLight = function glassLight(el, px, py, ang, w, h) {
       dChg = true;
     }
   }
-  if (
-    isFinite(px) &&
-    isFinite(py) &&
-    (Math.abs(px - g.px) >= 0.15 || Math.abs(py - g.py) >= 0.15 || isNaN(g.px))
-  ) {
+  const hasPos = isFinite(px) && isFinite(py),
+    hasAng = isFinite(ang),
+    posNaN = isNaN(g.px) || isNaN(g.py),
+    angNaN = isNaN(g.ang),
+    dpx = hasPos && !posNaN ? Math.abs(px - g.px) : 0,
+    dpy = hasPos && !posNaN ? Math.abs(py - g.py) : 0,
+    dang = hasAng && !angNaN ? Math.abs(ang - g.ang) : 0,
+    bigMove = (hasPos && posNaN) || (hasAng && angNaN) || dChg || dpx > 6 || dpy > 6 || dang > 4,
+    now = performance.now();
+  if (!bigMove && now - g.lastT < 32) return;
+  let wrote = false;
+  if (hasPos && (posNaN || dpx >= 1.2 || dpy >= 1.2)) {
     g.px = px;
     g.py = py;
     g.s.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0) scale(4.0625)`;
+    wrote = true;
   }
-  if (
-    isFinite(ang) &&
-    (dChg || Math.abs(ang - g.ang) >= 0.15 || isNaN(g.ang))
-  ) {
+  if (hasAng && (dChg || angNaN || dang >= 0.8)) {
     g.ang = ang;
     g.r.style.transform = `scale(${(g.d / 128).toFixed(3)}) rotate(${ang.toFixed(1)}deg)`;
+    wrote = true;
   }
+  if (wrote) g.lastT = now;
 };
 
 const glassLightReset = function glassLightReset(el) {
@@ -321,6 +449,7 @@ const glassLightReset = function glassLightReset(el) {
   g.px = NaN;
   g.py = NaN;
   g.ang = NaN;
+  g.lastT = 0;
   g.s.style.transform = '';
   g.r.style.transform = '';
 };
