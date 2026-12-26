@@ -1,5 +1,30 @@
 # Changelog / 更新日志
 
+## v4.1.0 (Android `versionCode 41` / Windows x64) — 2026-12-27
+
+Multi-signal, dual-regime prediction upgrade (**PeriodIQ ML v2.0.0**) preserving the 3-second minimalist core flow, strict monochrome Astral aesthetic, and zero-network privacy guarantees.
+
+### Highlights / 核心亮点
+
+- **SQLCipher Schema v2 (`PRAGMA user_version = 2`)**
+  - Purely additive, single-transaction forward migration (`0 -> 2`, `1 -> 2`) adding `cycles.disruptor_flags`, optional `profile.typical_cycle_days` / `profile.self_regularity` cold-start priors, `weight_logs` (relative weight trajectory only — zero height/BMI columns), and `cycle_signals` (`tz_offset_min`, `cervical_mucus`, `ppg_rhr`).
+  - Backward-compatible v3/v4.0/v4.1 JSON backup import/export with DEK-encrypted rolling-15 pre-import snapshots covering `weight_logs` and `cycle_signals` (while keeping `daily_journal` physically isolated).
+- **PeriodIQ ML v2.0.0 Dual-Regime Prediction Engine (`v2_layer12_cqr` default)**
+  - Bundled verified offline model assets under `assets/models/v2.0.0/` with 5-level Fail-Closed fallback to `AdaptiveV2` / `stat-v1`.
+  - Preserved frozen v1 `StatisticalPredictionEngine` parity across all 71 golden vectors.
+- **6 Optional, Zero-Hardware Progressive-Disclosure Signals**
+  - **S1**: Skippable cold-start prior (`typicalCycleDays` / `selfRegularity`) on vault setup and Profile.
+  - **#1**: Collapsible 1-tap cycle disruptor flags bitmask (weight zeroed from baseline) + overdue prompt + ruler badge.
+  - **#3**: Automatic timestamped relative weight tracking from Profile updates (zero height/BMI, zero popups).
+  - **#4**: Zero-permission passive timezone jump detection (`|Δ| >= 240 min`) using integer UTC offsets only and opaque hashed dismissal tokens.
+  - **#5**: Default-OFF opt-in 3-tier daily natural observation capsule (`dry` / `sticky` / `eggwhite`).
+  - **#6**: Default-OFF opt-in Android Camera2 rear-lens PPG morning check (`SQI >= 0.75`, `40..110 bpm` Fail-Closed gate, 35s thermal torch cutoff, scalar-only RAM stream, strict monochrome Astral SQI ring, hidden on Windows).
+- **Bridge & Security Hardening**
+  - Added 10 unlocked-only JSON-RPC methods (`62` total) and 3 PPG push events (`ppg:sample`, `ppg:result`, `ppg:error`); all new RPCs return `UNAUTHORIZED` while locked.
+  - All 4 lock/wipe paths synchronously stop active PPG capture, scrub RAM waveforms/caches, and broadcast `vault:locked`.
+
+---
+
 ## v4.0.0 (Android `versionCode 40` / Windows x64) — 2026-12-19
 
 First unified dual-platform release built on the **Rev 2.0 dual-core decoupled architecture** (`PeriodIQ-v4`).
