@@ -416,7 +416,7 @@ void main() {
       expect(baseCss, contains('--grain'));
     });
 
-    test('all 52 BridgeDispatcher methods and 2 host events are wired under web_frontend/js/', () {
+    test('all 62 BridgeDispatcher methods and 5 host events are wired under web_frontend/js/', () {
       final dispatcherFile = File(_join(repoRoot.path, 'lib/bridge/bridge_dispatcher.dart'));
       expect(dispatcherFile.existsSync(), isTrue);
       final dispatcherSrc = dispatcherFile.readAsStringSync();
@@ -425,8 +425,8 @@ void main() {
           .allMatches(dispatcherSrc)
           .map((Match m) => m.group(1)!)
           .toSet();
-      expect(expectedMethods.length, equals(52),
-          reason: 'Expected 52 BridgeDispatcher methods');
+      expect(expectedMethods.length, equals(62),
+          reason: 'Expected 62 BridgeDispatcher methods');
 
       final jsFiles = _listWebJsFiles(Directory(_join(webDir.path, 'js')));
       expect(jsFiles, isNotEmpty);
@@ -449,6 +449,13 @@ void main() {
           reason: 'Host event window:maximizedChanged is not subscribed under web_frontend/js/');
       expect(allJs, contains('isMaximized'),
           reason: 'window:maximizedChanged payload field isMaximized missing under web_frontend/js/');
+      for (final ev in const <String>['ppg:sample', 'ppg:result', 'ppg:error']) {
+        expect(
+          allJs.contains("'$ev'") || allJs.contains('"$ev"'),
+          isTrue,
+          reason: 'Host event $ev is not subscribed under web_frontend/js/',
+        );
+      }
     });
 
     test('U3: #pg-hist has no duplicate today-journal or backfill-period action buttons', () {

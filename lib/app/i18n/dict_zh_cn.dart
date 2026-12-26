@@ -495,7 +495,7 @@ const Map<String, String> dictZhCn = <String, String>{
   I18nKeys.youStateOn: '已开启',
   I18nKeys.youStateOff: '已关闭',
 
-  // ---- v4.1.0 multi-signal progressive disclosure
+  // ---- multi-signal progressive disclosure
   I18nKeys.s1Title: '初始参考',
   I18nKeys.s1DaysLabel: '通常间隔几天？',
   I18nKeys.s1RegLabel: '平时规律吗？',

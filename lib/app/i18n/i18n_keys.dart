@@ -534,7 +534,7 @@ abstract final class I18nKeys {
   static const String youStateOn = 'you.stateOn';
   static const String youStateOff = 'you.stateOff';
 
-  // ---- v4.1.0 multi-signal progressive disclosure (S1, #1, #3, #4, #5, #6)
+  // ---- multi-signal progressive disclosure (S1, #1, #3, #4, #5, #6)
   static const String s1Title = 's1.title';
   static const String s1DaysLabel = 's1.daysLabel';
   static const String s1RegLabel = 's1.regLabel';
@@ -586,7 +586,7 @@ abstract final class I18nKeys {
   static const String ppgThermalCutoff = 'ppg.thermalCutoff';
   static const String ppgDisclaimer = 'ppg.disclaimer';
 
-  // ---- v4.1.0 trace v2 stage labels
+  // ---- trace v2 stage labels
   static const String insTraceStageV2 = 'ins.traceStageV2';
   static const String insTraceStageHybrid = 'ins.traceStageHybrid';
   static const String insTraceStageFallback = 'ins.traceStageFallback';

@@ -15,6 +15,7 @@ import 'package:periodiq/data/crypto/vault_meta_store.dart';
 import 'package:periodiq/data/db/db_corruption_quarantine.dart';
 import 'package:periodiq/data/db/encrypted_database.dart';
 import 'package:periodiq/domain/entities/vault_profile.dart';
+import 'package:periodiq/domain/entities/weight_log.dart';
 import 'package:periodiq/domain/repositories/repositories.dart';
 import 'package:periodiq/domain/vault/passphrase_policy.dart';
 import 'package:periodiq/domain/vault/vault_lock_controller.dart';
@@ -172,6 +173,8 @@ final class SqliteVaultRepository implements VaultRepository {
     required String passphrase,
     CalendarDate? birthday,
     double? weightKg,
+    double? typicalCycleDays,
+    String? selfRegularity,
   }) async {
     final locations = await _storagePaths.resolve();
     final metaStore = _metaStoreFor(locations);
@@ -197,6 +200,10 @@ final class SqliteVaultRepository implements VaultRepository {
         field: 'weight_kg',
       );
     }
+    _validateProfilePrior(
+      typicalCycleDays: typicalCycleDays,
+      selfRegularity: selfRegularity,
+    );
     PassphrasePolicy.validate(passphrase);
 
     Directory(locations.dataDirPath).createSync(recursive: true);
@@ -219,19 +226,35 @@ final class SqliteVaultRepository implements VaultRepository {
     try {
       final wrapped = await VaultCryptoIsolate.wrapDek(dek, kek);
       openedDb = EncryptedDatabase.openEncrypted(dbPath: dbPath, dek: dek);
-      final nowUtc = PyMath.formatSqliteUtc(_clock());
+      final now = _clock();
+      final nowUtc = PyMath.formatSqliteUtc(now);
       openedDb.runInTransaction((Database raw) {
         raw.execute(
-          'INSERT INTO profile (id, nickname, birthday, weight_kg, created_at, updated_at) '
-          'VALUES (1, ?, ?, ?, ?, ?);',
+          'INSERT INTO profile '
+          '(id, nickname, birthday, weight_kg, typical_cycle_days, self_regularity, created_at, updated_at) '
+          'VALUES (1, ?, ?, ?, ?, ?, ?, ?);',
           <Object?>[
             trimmedNick,
             birthday?.toIso(),
             weightKg,
+            typicalCycleDays,
+            selfRegularity,
             nowUtc,
             nowUtc,
           ],
         );
+        if (weightKg != null &&
+            weightKg >= WeightLog.minWeightKg &&
+            weightKg <= WeightLog.maxWeightKg) {
+          final today = CalendarDate(now.year, now.month, now.day);
+          raw.execute(
+            'INSERT INTO weight_logs (recorded_date, weight_kg, created_at) '
+            'VALUES (?, ?, ?) '
+            'ON CONFLICT(recorded_date) DO UPDATE SET '
+            'weight_kg = excluded.weight_kg, created_at = excluded.created_at;',
+            <Object?>[today.toIso(), weightKg, nowUtc],
+          );
+        }
         raw.execute(
           'INSERT INTO model_params (id, updated_at) VALUES (1, ?);',
           <Object?>[nowUtc],
@@ -475,25 +498,48 @@ final class SqliteVaultRepository implements VaultRepository {
         field: 'weight_kg',
       );
     }
+    _validateProfilePrior(
+      typicalCycleDays: profile.typicalCycleDays,
+      selfRegularity: profile.selfRegularity,
+    );
 
-    final nowUtc = PyMath.formatSqliteUtc(_clock());
+    final now = _clock();
+    final nowUtc = PyMath.formatSqliteUtc(now);
     db.runInTransaction((Database raw) {
       raw.execute(
-        'INSERT INTO profile (id, nickname, birthday, weight_kg, created_at, updated_at) '
-        'VALUES (1, ?, ?, ?, ?, ?) '
+        'INSERT INTO profile '
+        '(id, nickname, birthday, weight_kg, typical_cycle_days, self_regularity, created_at, updated_at) '
+        'VALUES (1, ?, ?, ?, ?, ?, ?, ?) '
         'ON CONFLICT(id) DO UPDATE SET '
         'nickname = excluded.nickname, '
         'birthday = excluded.birthday, '
         'weight_kg = excluded.weight_kg, '
+        'typical_cycle_days = excluded.typical_cycle_days, '
+        'self_regularity = excluded.self_regularity, '
         'updated_at = excluded.updated_at;',
         <Object?>[
           trimmedNick,
           profile.birthday?.toIso(),
           weight,
+          profile.typicalCycleDays,
+          profile.selfRegularity,
           nowUtc,
           nowUtc,
         ],
       );
+      // #3: silently mirror valid weight updates into today's weight_logs row.
+      if (weight != null &&
+          weight >= WeightLog.minWeightKg &&
+          weight <= WeightLog.maxWeightKg) {
+        final today = CalendarDate(now.year, now.month, now.day);
+        raw.execute(
+          'INSERT INTO weight_logs (recorded_date, weight_kg, created_at) '
+          'VALUES (?, ?, ?) '
+          'ON CONFLICT(recorded_date) DO UPDATE SET '
+          'weight_kg = excluded.weight_kg, created_at = excluded.created_at;',
+          <Object?>[today.toIso(), weight, nowUtc],
+        );
+      }
     });
     return _readProfileSync(db);
   }
@@ -618,7 +664,8 @@ final class SqliteVaultRepository implements VaultRepository {
 
   VaultProfile _readProfileSync(EncryptedDatabase db) {
     final rows = db.rawDb.select(
-      'SELECT nickname, birthday, weight_kg, created_at FROM profile WHERE id = 1;',
+      'SELECT nickname, birthday, weight_kg, typical_cycle_days, self_regularity, created_at '
+      'FROM profile WHERE id = 1;',
     );
     if (rows.isEmpty) {
       return const VaultProfile(nickname: '');
@@ -626,12 +673,40 @@ final class SqliteVaultRepository implements VaultRepository {
     final row = rows.first;
     final rawBirthday = row['birthday'] as String?;
     final rawWeight = row['weight_kg'];
+    final rawTypical = row['typical_cycle_days'];
     return VaultProfile(
       nickname: (row['nickname'] as String?) ?? '',
       birthday: rawBirthday == null ? null : CalendarDate.tryParseStrictIso(rawBirthday),
       weightKg: rawWeight is num ? rawWeight.toDouble() : null,
+      typicalCycleDays: rawTypical is num ? rawTypical.toDouble() : null,
+      selfRegularity: row['self_regularity'] as String?,
       createdAtUtc: row['created_at'] as String?,
     );
+  }
+
+  static void _validateProfilePrior({
+    double? typicalCycleDays,
+    String? selfRegularity,
+  }) {
+    if (typicalCycleDays != null &&
+        (!typicalCycleDays.isFinite ||
+            typicalCycleDays < VaultProfile.minTypicalCycleDays ||
+            typicalCycleDays > VaultProfile.maxTypicalCycleDays)) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'typicalCycleDays must be between 18 and 60.',
+        field: 'typical_cycle_days',
+      );
+    }
+    if (selfRegularity != null &&
+        !VaultProfile.allowedRegularities.contains(selfRegularity)) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message:
+            "selfRegularity must be 'regular', 'moderate', or 'irregular'.",
+        field: 'self_regularity',
+      );
+    }
   }
 
   VaultMetaStore _metaStoreFor(AppStorageLocations locations) =>

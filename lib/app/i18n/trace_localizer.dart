@@ -86,15 +86,34 @@ abstract final class TraceLocalizer {
     PredictionTrace trace,
     AppLocalizations l10n,
   ) {
-    final bool isBayes =
-        trace.bayesApplied || trace.algorithmStage == 'bayesian';
-    final String stageLabel = l10n.t(
-      isBayes ? I18nKeys.insTraceStageBayes : I18nKeys.insTraceStageCold,
-    );
+    final String stage = trace.algorithmStage;
+    final bool isV2 = stage == 'v2_layer12_cqr' ||
+        stage.startsWith('adaptive-v2');
+    final bool isHybrid = stage.startsWith('hybrid');
+    final bool isFallback = stage.contains('fallback') ||
+        stage == 'stat-v1-emergency';
 
-    final List<LocalizedTraceStep> localizedSteps = trace.steps
-        .map((PredictionTraceStep step) => _localizeStep(step, trace, l10n))
-        .toList(growable: false);
+    final String stageLabel;
+    if (isFallback) {
+      stageLabel = l10n.t(I18nKeys.insTraceStageFallback);
+    } else if (isHybrid) {
+      stageLabel = l10n.t(I18nKeys.insTraceStageHybrid);
+    } else if (isV2) {
+      stageLabel = l10n.t(I18nKeys.insTraceStageV2);
+    } else {
+      final bool isBayes = trace.bayesApplied || stage == 'bayesian';
+      stageLabel = l10n.t(
+        isBayes ? I18nKeys.insTraceStageBayes : I18nKeys.insTraceStageCold,
+      );
+    }
+
+    final List<LocalizedTraceStep> localizedSteps = (isV2 || isHybrid || isFallback)
+        ? trace.steps
+            .map((PredictionTraceStep step) => _localizeV2Step(step, trace, l10n))
+            .toList(growable: false)
+        : trace.steps
+            .map((PredictionTraceStep step) => _localizeStep(step, trace, l10n))
+            .toList(growable: false);
 
     return LocalizedPredictionTrace(
       stageLabel: stageLabel,
@@ -107,6 +126,74 @@ abstract final class TraceLocalizer {
       bayesApplied: trace.bayesApplied,
       algorithmStage: trace.algorithmStage,
     );
+  }
+
+  static LocalizedTraceStep _localizeV2Step(
+    PredictionTraceStep step,
+    PredictionTrace trace,
+    AppLocalizations l10n,
+  ) {
+    final String unitShort = l10n.locale == AppLocale.zhCn
+        ? l10n.t(I18nKeys.uiDaysUnit)
+        : 'd';
+    switch (step.step) {
+      case 1:
+        final double v = step.value.asNumeric ??
+            trace.finalPrediction.predictedCycleLength;
+        final String valStr = _formatDecimal(v, maxDecimals: 2);
+        return LocalizedTraceStep(
+          step: step.step,
+          name: l10n.t(I18nKeys.insTraceStep2Name),
+          valueText: '$valStr $unitShort',
+          description: l10n.t(
+            I18nKeys.insTraceStep2Desc,
+            <String, Object?>{'n': trace.n, 'val': valStr},
+          ),
+        );
+      case 2:
+        final double v = step.value.asNumeric ??
+            trace.finalPrediction.predictedCycleLength;
+        final String valStr = _formatDecimal(v, maxDecimals: 2);
+        return LocalizedTraceStep(
+          step: step.step,
+          name: l10n.t(I18nKeys.insTraceStep3Name),
+          valueText: '$valStr $unitShort',
+          description: l10n.t(
+            I18nKeys.insTraceStep3Desc,
+            <String, Object?>{'val': valStr},
+          ),
+        );
+      case 3:
+        final String predStr = _formatDecimal(
+          trace.finalPrediction.predictedCycleLength,
+          maxDecimals: 1,
+        );
+        final String halfStr = _formatDecimal(
+          trace.finalPrediction.interval,
+          maxDecimals: 1,
+        );
+        final String stdStr = _formatDecimal(
+          trace.finalPrediction.std,
+          maxDecimals: 2,
+        );
+        final String rangeText =
+            '$predStr ± $halfStr ${l10n.t(I18nKeys.uiDaysUnit)}';
+        return LocalizedTraceStep(
+          step: step.step,
+          name: l10n.t(I18nKeys.insTraceStep5Name),
+          valueText: rangeText,
+          description: l10n.t(
+            I18nKeys.insTraceStep5Desc,
+            <String, Object?>{
+              'std': stdStr,
+              'half': halfStr,
+              'val': rangeText,
+            },
+          ),
+        );
+      default:
+        return _localizeStep(step, trace, l10n);
+    }
   }
 
   static LocalizedTraceStep _localizeStep(

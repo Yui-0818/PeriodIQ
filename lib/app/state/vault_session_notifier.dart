@@ -198,12 +198,16 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   Future<bool> setupVault({
     required String nickname,
     required String passphrase,
+    double? typicalCycleDays,
+    String? selfRegularity,
   }) async {
     state = state.copyWith(busy: true, clearErrorCode: true);
     try {
       final profile = await _vaultRepository.initializeVault(
         nickname: nickname,
         passphrase: passphrase,
+        typicalCycleDays: typicalCycleDays,
+        selfRegularity: selfRegularity,
       );
       _lockController.setNoPassphraseEnabled(false);
       _lockController.onUnlocked();
@@ -257,7 +261,19 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
   /// Immediately locks the vault, scrubs in-memory DEK and health data, and
   /// resets nav state.
+  void _safeStopPpg() {
+    try {
+      final ppg = ref.read(ppgCaptureServiceProvider);
+      if (ppg.isAvailable) {
+        unawaited(ppg.stopCapture());
+      }
+    } catch (_) {
+      // Tolerate uninitialized ServicesBinding in pure-Dart unit tests.
+    }
+  }
+
   Future<void> lockNow() async {
+    _safeStopPpg();
     ref.read(cycleDataProvider.notifier).clearInMemory();
     await _vaultRepository.lock();
     _lockController.lockNow();
@@ -281,6 +297,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     _lockController.onAppResumed();
     if (state.vaultState == VaultState.unlocked &&
         _lockController.state == VaultState.locked) {
+      _safeStopPpg();
       ref.read(cycleDataProvider.notifier).clearInMemory();
       ref.read(navDestinationProvider.notifier).reset();
       state = state.copyWith(
@@ -377,6 +394,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     state = state.copyWith(busy: true, clearErrorCode: true);
     try {
       await _vaultRepository.wipeAllData(currentPassphrase: currentPassphrase);
+      _safeStopPpg();
       unawaited(ref.read(fileIoServiceProvider).clearShareCache());
       unawaited(ref.read(devicePrefsProvider.notifier).resetOnWipe());
       ref.read(cycleDataProvider.notifier).clearInMemory();
@@ -404,6 +422,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     state = state.copyWith(busy: true, clearErrorCode: true);
     try {
       await _vaultRepository.emergencyWipeVaultWhenLocked();
+      _safeStopPpg();
       unawaited(ref.read(fileIoServiceProvider).clearShareCache());
       unawaited(ref.read(devicePrefsProvider.notifier).resetOnWipe());
       ref.read(cycleDataProvider.notifier).clearInMemory();

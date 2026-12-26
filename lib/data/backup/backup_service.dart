@@ -16,11 +16,16 @@ import 'package:periodiq/data/repositories/sqlite_row_mappers.dart';
 import 'package:periodiq/data/repositories/sqlite_vault_repository.dart';
 import 'package:periodiq/domain/algo/algo_stats.dart';
 import 'package:periodiq/domain/algo/cycle_prediction_engine.dart';
+import 'package:periodiq/domain/algo/feature_requirement.dart';
 import 'package:periodiq/domain/algo/prediction_context.dart';
 import 'package:periodiq/domain/algo/statistical_prediction_engine.dart';
+import 'package:periodiq/domain/algo/v2/contracts_v2.dart';
 import 'package:periodiq/domain/entities/cycle.dart';
+import 'package:periodiq/domain/entities/cycle_signal.dart';
 import 'package:periodiq/domain/entities/daily_record.dart';
 import 'package:periodiq/domain/entities/prediction.dart';
+import 'package:periodiq/domain/entities/vault_profile.dart';
+import 'package:periodiq/domain/entities/weight_log.dart';
 import 'package:periodiq/domain/repositories/repositories.dart';
 import 'package:periodiq/domain/rules/csv_cycle_codec.dart';
 import 'package:periodiq/domain/rules/import_anomaly_gate.dart';
@@ -81,12 +86,21 @@ final class BackupService implements BackupRepository {
         : allDaily;
 
     final modelParams = _readModelParamsMapSync(raw);
+    final profilePrior = _readProfilePriorMapSync(raw);
+    final weightLogs = _readAllWeightLogsAscSync(raw);
+    final cycleSignals = _readAllCycleSignalsAscSync(raw);
 
     final payload = <String, Object?>{
+      'schema_version': 2,
       'cycles': exportedCycles.map(_cycleToExportMap).toList(growable: false),
       'predictions':
           exportedPreds.map(_predictionToExportMap).toList(growable: false),
       'model_params': modelParams,
+      'profile_prior': profilePrior,
+      'weight_logs':
+          weightLogs.map(_weightLogToExportMap).toList(growable: false),
+      'cycle_signals':
+          cycleSignals.map(_cycleSignalToExportMap).toList(growable: false),
       'app_settings': <String, Object?>{},
       'exported_at': today.toIso(),
       'cycles_total': cyclesTotal,
@@ -166,6 +180,11 @@ final class BackupService implements BackupRepository {
               fallbackTimestamp: nowUtc,
             );
 
+      final v2Extras = _parseAndValidateV2Extras(
+        rawJson,
+        fallbackCreatedAt: nowUtc,
+      );
+
       final snapshotStore = await _resolveSnapshotStore();
       final snapshotBytes = _buildPreImportSnapshotBytesSync(db.rawDb);
       final snapshot = await snapshotStore.createSnapshot(
@@ -180,6 +199,12 @@ final class BackupService implements BackupRepository {
           predictions: validatedPreds,
           dailyRecords: validatedDaily,
           replaceDailyRecords: validatedDaily != null,
+          weightLogs: v2Extras.weightLogs,
+          replaceWeightLogs: v2Extras.weightLogs != null,
+          cycleSignals: v2Extras.cycleSignals,
+          replaceCycleSignals: v2Extras.cycleSignals != null,
+          profilePrior: v2Extras.profilePrior,
+          hasProfilePrior: v2Extras.hasProfilePrior,
           today: today,
           nowUtc: nowUtc,
         );
@@ -194,6 +219,8 @@ final class BackupService implements BackupRepository {
         cyclesCount: validatedCycles.length,
         predictionsCount: validatedPreds.length,
         dailyRecordsCount: validatedDaily?.length ?? 0,
+        weightLogsCount: v2Extras.weightLogs?.length ?? 0,
+        cycleSignalsCount: v2Extras.cycleSignals?.length ?? 0,
         snapshotId: snapshot.snapshotId,
       );
     } finally {
@@ -280,6 +307,7 @@ final class BackupService implements BackupRepository {
           _ValidatedImportCycle(
             periodStart: cycle.periodStart,
             periodEnd: cycle.periodEnd,
+            disruptorFlags: 0,
             note: null,
             createdAtUtc: nowUtc,
           ),
@@ -365,21 +393,32 @@ final class BackupService implements BackupRepository {
     final cycles = _readAllCyclesAscSync(raw);
     final predictions = _readPredictionsChronologicalSync(raw);
     final dailyRecords = _readAllDailyRecordsAscSync(raw);
+    final weightLogs = _readAllWeightLogsAscSync(raw);
+    final cycleSignals = _readAllCycleSignalsAscSync(raw);
+    final profilePrior = _readProfilePriorMapSync(raw);
 
     // Exclude daily_journal and strip mood_tags from daily_records (V4-I05).
     final payload = <String, Object?>{
       'snapshot_kind': 'pre-import',
+      'schema_version': 2,
       'created_at': _clock().toUtc().toIso8601String(),
       'counts': <String, int>{
         'cycles': cycles.length,
         'predictions': predictions.length,
         'daily_records': dailyRecords.length,
+        'weight_logs': weightLogs.length,
+        'cycle_signals': cycleSignals.length,
       },
       'cycles': cycles.map(_cycleToExportMap).toList(growable: false),
       'predictions':
           predictions.map(_predictionToExportMap).toList(growable: false),
       'daily_records':
           dailyRecords.map(_dailyRecordToExportMap).toList(growable: false),
+      'profile_prior': profilePrior,
+      'weight_logs':
+          weightLogs.map(_weightLogToExportMap).toList(growable: false),
+      'cycle_signals':
+          cycleSignals.map(_cycleSignalToExportMap).toList(growable: false),
     };
     return Uint8List.fromList(utf8.encode(jsonEncode(payload)));
   }
@@ -390,6 +429,12 @@ final class BackupService implements BackupRepository {
     required List<_ValidatedImportPrediction> predictions,
     required List<_ValidatedImportDailyRecord>? dailyRecords,
     required bool replaceDailyRecords,
+    List<WeightLog>? weightLogs,
+    bool replaceWeightLogs = false,
+    List<CycleSignal>? cycleSignals,
+    bool replaceCycleSignals = false,
+    _ValidatedProfilePrior? profilePrior,
+    bool hasProfilePrior = false,
     required CalendarDate today,
     required String nowUtc,
   }) {
@@ -399,11 +444,12 @@ final class BackupService implements BackupRepository {
 
       for (final cycle in cycles) {
         raw.execute(
-          'INSERT INTO cycles (period_start, period_end, note, created_at) '
-          'VALUES (?, ?, ?, ?);',
+          'INSERT INTO cycles (period_start, period_end, disruptor_flags, note, created_at) '
+          'VALUES (?, ?, ?, ?, ?);',
           <Object?>[
             cycle.periodStart.toIso(),
             cycle.periodEnd?.toIso(),
+            cycle.disruptorFlags,
             cycle.note,
             cycle.createdAtUtc,
           ],
@@ -460,6 +506,61 @@ final class BackupService implements BackupRepository {
         }
       }
 
+      if (replaceWeightLogs && weightLogs != null) {
+        raw.execute('DELETE FROM weight_logs;');
+        for (final w in weightLogs) {
+          raw.execute(
+            'INSERT INTO weight_logs (recorded_date, weight_kg, created_at) '
+            'VALUES (?, ?, ?) '
+            'ON CONFLICT(recorded_date) DO UPDATE SET '
+            'weight_kg = excluded.weight_kg, created_at = excluded.created_at;',
+            <Object?>[
+              w.recordedDate.toIso(),
+              w.weightKg,
+              w.createdAtUtc ?? nowUtc,
+            ],
+          );
+        }
+      }
+
+      if (replaceCycleSignals && cycleSignals != null) {
+        raw.execute('DELETE FROM cycle_signals;');
+        for (final s in cycleSignals) {
+          raw.execute(
+            'INSERT INTO cycle_signals '
+            '(recorded_date, signal_type, value_num, value_text, sqi, accepted, created_at) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?) '
+            'ON CONFLICT(recorded_date, signal_type) DO UPDATE SET '
+            'value_num = excluded.value_num, '
+            'value_text = excluded.value_text, '
+            'sqi = excluded.sqi, '
+            'accepted = excluded.accepted, '
+            'created_at = excluded.created_at;',
+            <Object?>[
+              s.recordedDate.toIso(),
+              s.signalType,
+              s.valueNum,
+              s.valueText,
+              s.sqi,
+              s.accepted ? 1 : 0,
+              s.createdAtUtc ?? nowUtc,
+            ],
+          );
+        }
+      }
+
+      if (hasProfilePrior && profilePrior != null) {
+        raw.execute(
+          'UPDATE profile SET typical_cycle_days = ?, self_regularity = ?, '
+          'updated_at = ? WHERE id = 1;',
+          <Object?>[
+            profilePrior.typicalCycleDays,
+            profilePrior.selfRegularity,
+            nowUtc,
+          ],
+        );
+      }
+
       // Recompute derived cycle fields & heal model_params cache in the same tx.
       final allInsertedCycles = _readAllCyclesAscSync(raw);
       final derived = CycleDerivedCalculator.deriveAll(allInsertedCycles);
@@ -493,10 +594,25 @@ final class BackupService implements BackupRepository {
         'SELECT 1 FROM predictions WHERE actual_date IS NULL LIMIT 1;',
       );
       if (unverified.isEmpty && derived.isNotEmpty) {
+        final features = _engine.requiredFeatures;
+        VaultProfile? profile;
+        if (features.contains(FeatureRequirement.profile)) {
+          final pRows = raw.select('SELECT * FROM profile WHERE id = 1;');
+          if (pRows.isNotEmpty) {
+            profile = SqliteRowMappers.profileFromRow(pRows.first);
+          }
+        }
         final context = PredictionContext(
           referenceDate: today,
           cycles: derived,
-        );
+          profile: profile,
+          weightLogs: features.contains(FeatureRequirement.weightLogs)
+              ? _readAllWeightLogsAscSync(raw)
+              : null,
+          cycleSignals: features.contains(FeatureRequirement.cycleSignals)
+              ? _readAllCycleSignalsAscSync(raw)
+              : null,
+        ).asOfReferenceDate();
         final result = _engine.predict(context);
         if (result != null) {
           SqliteRowMappers.insertPrediction(
@@ -669,10 +785,29 @@ final class BackupService implements BackupRepository {
         'Cycle ${start.toIso()}',
       );
 
+      final rawDisruptor = row['disruptor_flags'];
+      final int disruptorFlags;
+      if (rawDisruptor == null) {
+        disruptorFlags = 0;
+      } else if (rawDisruptor is int &&
+          rawDisruptor >= 0 &&
+          rawDisruptor <= kDisruptorAllValidMask) {
+        disruptorFlags = rawDisruptor;
+      } else {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message:
+              'Cycle ${start.toIso()} disruptor_flags must be an integer in '
+              '0..$kDisruptorAllValidMask.',
+          field: 'disruptor_flags',
+        );
+      }
+
       out.add(
         _ValidatedImportCycle(
           periodStart: start,
           periodEnd: end,
+          disruptorFlags: disruptorFlags,
           note: note,
           createdAtUtc: createdAt,
         ),
@@ -998,10 +1133,279 @@ final class BackupService implements BackupRepository {
         'period_end': cycle.periodEnd?.toIso(),
         'cycle_length': cycle.cycleLength,
         'period_days': cycle.periodDays,
+        'disruptor_flags': cycle.disruptorFlags,
         'note': cycle.note,
         'is_anomalous': cycle.isAnomalous ? 1 : 0,
         'created_at': cycle.createdAtUtc,
       };
+
+  static Map<String, Object?> _weightLogToExportMap(WeightLog log) =>
+      <String, Object?>{
+        'recorded_date': log.recordedDate.toIso(),
+        'weight_kg': log.weightKg,
+        'created_at': log.createdAtUtc,
+      };
+
+  static Map<String, Object?> _cycleSignalToExportMap(CycleSignal signal) =>
+      <String, Object?>{
+        'recorded_date': signal.recordedDate.toIso(),
+        'signal_type': signal.signalType,
+        'value_num': signal.valueNum,
+        'value_text': signal.valueText,
+        'sqi': signal.sqi,
+        'accepted': signal.accepted,
+        'created_at': signal.createdAtUtc,
+      };
+
+  static List<WeightLog> _readAllWeightLogsAscSync(Database raw) {
+    final rows = raw.select(
+      'SELECT * FROM weight_logs ORDER BY recorded_date ASC;',
+    );
+    return rows.map(SqliteRowMappers.weightLogFromRow).toList(growable: false);
+  }
+
+  static List<CycleSignal> _readAllCycleSignalsAscSync(Database raw) {
+    final rows = raw.select(
+      'SELECT * FROM cycle_signals ORDER BY recorded_date ASC, signal_type ASC;',
+    );
+    return rows
+        .map(SqliteRowMappers.cycleSignalFromRow)
+        .toList(growable: false);
+  }
+
+  static Map<String, Object?> _readProfilePriorMapSync(Database raw) {
+    final rows = raw.select(
+      'SELECT typical_cycle_days, self_regularity FROM profile WHERE id = 1;',
+    );
+    if (rows.isEmpty) {
+      return <String, Object?>{
+        'typical_cycle_days': null,
+        'self_regularity': null,
+      };
+    }
+    final row = rows.first;
+    final rawTyp = row['typical_cycle_days'];
+    return <String, Object?>{
+      'typical_cycle_days': rawTyp is num ? rawTyp.toDouble() : null,
+      'self_regularity': row['self_regularity'] as String?,
+    };
+  }
+
+  static _ParsedV2Extras _parseAndValidateV2Extras(
+    String rawJson, {
+    required String fallbackCreatedAt,
+  }) {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map<String, Object?>) {
+      return const _ParsedV2Extras();
+    }
+
+    List<WeightLog>? weightLogs;
+    if (decoded.containsKey('weight_logs')) {
+      final rawWeights = decoded['weight_logs'];
+      if (rawWeights is! List<Object?>) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'weight_logs must be a list.',
+          field: 'weight_logs',
+        );
+      }
+      final parsed = <WeightLog>[];
+      for (final item in rawWeights) {
+        if (item is! Map<String, Object?>) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'Each weight_logs entry must be an object.',
+            field: 'weight_logs',
+          );
+        }
+        final date = _requireImportDate(
+          item['recorded_date'],
+          'weight_logs[].recorded_date',
+        );
+        final rawKg = item['weight_kg'];
+        if (rawKg is! num ||
+            !rawKg.isFinite ||
+            rawKg < WeightLog.minWeightKg ||
+            rawKg > WeightLog.maxWeightKg) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'weight_logs[].weight_kg must be in [25.0, 250.0].',
+            field: 'weight_logs',
+          );
+        }
+        final createdAt = _validateCreatedAt(
+          item['created_at'],
+          fallbackCreatedAt,
+          'WeightLog ${date.toIso()}',
+        );
+        parsed.add(
+          WeightLog(
+            recordedDate: date,
+            weightKg: rawKg.toDouble(),
+            createdAtUtc: createdAt,
+          ),
+        );
+      }
+      weightLogs = parsed;
+    }
+
+    List<CycleSignal>? cycleSignals;
+    if (decoded.containsKey('cycle_signals')) {
+      final rawSignals = decoded['cycle_signals'];
+      if (rawSignals is! List<Object?>) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'cycle_signals must be a list.',
+          field: 'cycle_signals',
+        );
+      }
+      final parsed = <CycleSignal>[];
+      for (final item in rawSignals) {
+        if (item is! Map<String, Object?>) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'Each cycle_signals entry must be an object.',
+            field: 'cycle_signals',
+          );
+        }
+        final date = _requireImportDate(
+          item['recorded_date'],
+          'cycle_signals[].recorded_date',
+        );
+        final signalType = item['signal_type'];
+        if (signalType is! String ||
+            !CycleSignal.allowedSignalTypes.contains(signalType)) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'Invalid cycle_signals[].signal_type.',
+            field: 'cycle_signals',
+          );
+        }
+        final rawNum = item['value_num'];
+        final double? valueNum =
+            rawNum == null ? null : (rawNum is num ? rawNum.toDouble() : null);
+        if (rawNum != null && (valueNum == null || !valueNum.isFinite)) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'cycle_signals[].value_num must be finite number or null.',
+            field: 'cycle_signals',
+          );
+        }
+        final rawText = item['value_text'];
+        if (rawText != null && rawText is! String) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'cycle_signals[].value_text must be a string or null.',
+            field: 'cycle_signals',
+          );
+        }
+        final rawSqi = item['sqi'];
+        final double? sqi =
+            rawSqi == null ? null : (rawSqi is num ? rawSqi.toDouble() : null);
+        if (rawSqi != null && (sqi == null || !sqi.isFinite)) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'cycle_signals[].sqi must be a finite number or null.',
+            field: 'cycle_signals',
+          );
+        }
+        final rawAccepted = item['accepted'];
+        final bool accepted;
+        if (rawAccepted == null) {
+          accepted = true;
+        } else if (rawAccepted is bool) {
+          accepted = rawAccepted;
+        } else if (rawAccepted is int && (rawAccepted == 0 || rawAccepted == 1)) {
+          accepted = rawAccepted == 1;
+        } else {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'cycle_signals[].accepted must be boolean or 0/1.',
+            field: 'cycle_signals',
+          );
+        }
+        final createdAt = _validateCreatedAt(
+          item['created_at'],
+          fallbackCreatedAt,
+          'CycleSignal ${date.toIso()}',
+        );
+        try {
+          parsed.add(
+            CycleSignal(
+              recordedDate: date,
+              signalType: signalType,
+              valueNum: valueNum,
+              valueText: rawText as String?,
+              sqi: sqi,
+              accepted: accepted,
+              createdAtUtc: createdAt,
+            ),
+          );
+        } on ArgumentError catch (e) {
+          throw DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: e.message?.toString() ?? 'Invalid cycle_signal entry.',
+            field: 'cycle_signals',
+          );
+        }
+      }
+      cycleSignals = parsed;
+    }
+
+    bool hasProfilePrior = false;
+    _ValidatedProfilePrior? profilePrior;
+    if (decoded.containsKey('profile_prior') && decoded['profile_prior'] != null) {
+      final rawPrior = decoded['profile_prior'];
+      if (rawPrior is! Map<String, Object?>) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'profile_prior must be an object or null.',
+          field: 'profile_prior',
+        );
+      }
+      final rawTyp = rawPrior['typical_cycle_days'];
+      double? typicalDays;
+      if (rawTyp != null) {
+        if (rawTyp is! num ||
+            !rawTyp.isFinite ||
+            rawTyp < VaultProfile.minTypicalCycleDays ||
+            rawTyp > VaultProfile.maxTypicalCycleDays) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'profile_prior.typical_cycle_days must be in [18, 60].',
+            field: 'profile_prior',
+          );
+        }
+        typicalDays = rawTyp.toDouble();
+      }
+      final rawReg = rawPrior['self_regularity'];
+      String? selfReg;
+      if (rawReg != null) {
+        if (rawReg is! String ||
+            !VaultProfile.allowedRegularities.contains(rawReg)) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'Invalid profile_prior.self_regularity.',
+            field: 'profile_prior',
+          );
+        }
+        selfReg = rawReg;
+      }
+      hasProfilePrior = true;
+      profilePrior = _ValidatedProfilePrior(
+        typicalCycleDays: typicalDays,
+        selfRegularity: selfReg,
+      );
+    }
+
+    return _ParsedV2Extras(
+      weightLogs: weightLogs,
+      cycleSignals: cycleSignals,
+      hasProfilePrior: hasProfilePrior,
+      profilePrior: profilePrior,
+    );
+  }
 
   static Map<String, Object?> _predictionToExportMap(Prediction pred) =>
       <String, Object?>{
@@ -1033,14 +1437,40 @@ final class BackupService implements BackupRepository {
 final class _ValidatedImportCycle {
   final CalendarDate periodStart;
   final CalendarDate? periodEnd;
+  final int disruptorFlags;
   final String? note;
   final String createdAtUtc;
 
   const _ValidatedImportCycle({
     required this.periodStart,
     required this.periodEnd,
+    this.disruptorFlags = 0,
     required this.note,
     required this.createdAtUtc,
+  });
+}
+
+final class _ValidatedProfilePrior {
+  final double? typicalCycleDays;
+  final String? selfRegularity;
+
+  const _ValidatedProfilePrior({
+    this.typicalCycleDays,
+    this.selfRegularity,
+  });
+}
+
+final class _ParsedV2Extras {
+  final List<WeightLog>? weightLogs;
+  final List<CycleSignal>? cycleSignals;
+  final bool hasProfilePrior;
+  final _ValidatedProfilePrior? profilePrior;
+
+  const _ParsedV2Extras({
+    this.weightLogs,
+    this.cycleSignals,
+    this.hasProfilePrior = false,
+    this.profilePrior,
   });
 }
 

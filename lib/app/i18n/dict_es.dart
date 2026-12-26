@@ -562,7 +562,7 @@ const Map<String, String> dictEs = <String, String>{
   I18nKeys.youStateOn: 'Sí',
   I18nKeys.youStateOff: 'No',
 
-  // ---- v4.1.0 multi-signal progressive disclosure
+  // ---- multi-signal progressive disclosure
   I18nKeys.s1Title: 'Referencia inicial',
   I18nKeys.s1DaysLabel: '¿Duración habitual del ciclo (días)?',
   I18nKeys.s1RegLabel: '¿Qué tan regular suele ser?',

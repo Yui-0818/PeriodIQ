@@ -15,11 +15,13 @@ import '../data/migration/legacy_v3_migrator.dart';
 import '../data/prefs/device_prefs_store.dart';
 import '../data/prefs/ui_prefs_store.dart';
 import '../data/repositories/sqlite_cycle_repository.dart';
+import '../data/repositories/sqlite_cycle_signal_repository.dart';
 import '../data/repositories/sqlite_daily_repository.dart';
 import '../data/repositories/sqlite_prediction_repository.dart';
 import '../data/repositories/sqlite_vault_repository.dart';
+import '../data/repositories/sqlite_weight_log_repository.dart';
 import '../domain/algo/cycle_prediction_engine.dart';
-import '../domain/algo/statistical_prediction_engine.dart';
+import '../domain/algo/v2/periodiq_v2_engine.dart';
 import '../domain/reminder/reminder_models.dart';
 import '../domain/reminder/reminder_planner.dart';
 import '../domain/repositories/repositories.dart';
@@ -28,6 +30,7 @@ import '../domain/vault/vault_models.dart';
 import '../platform/app_info/app_info_provider.dart';
 import '../platform/crypto/pbkdf2_engine.dart';
 import '../platform/file_io/file_io_service.dart';
+import '../platform/ppg/ppg_capture_service.dart';
 import '../platform/reminder/reminder_service.dart';
 import '../platform/reminder/windows_reminder_service.dart';
 import '../platform/secure_store/secure_store.dart';
@@ -83,6 +86,30 @@ final Provider<AppInfoProvider> appInfoProvider = Provider<AppInfoProvider>(
 /// Provides the platform-isolated [FileIoService] for backup pick/save.
 final Provider<FileIoService> fileIoServiceProvider = Provider<FileIoService>(
   (Ref ref) => MethodChannelFileIoService(),
+);
+
+/// Provides the platform-isolated rear-camera + flash [PpgCaptureService]
+/// (`AndroidPpgCaptureService` on Android, `NoopPpgCaptureService` elsewhere).
+final Provider<PpgCaptureService> ppgCaptureServiceProvider =
+    Provider<PpgCaptureService>((Ref ref) {
+  final PpgCaptureService service =
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? AndroidPpgCaptureService()
+          : const NoopPpgCaptureService();
+  ref.onDispose(() {
+    try {
+      unawaited(service.dispose().catchError((Object _) {}));
+    } catch (_) {
+      // Tolerate uninitialized ServicesBinding in pure-Dart unit tests.
+    }
+  });
+  return service;
+});
+
+/// Optional bundled `assets/models/v2.0.0/calibrator_v2.json` payload loaded
+/// offline via `rootBundle` inside [HeadlessBridgeHost.start] (or overridden in tests).
+final Provider<String?> bundledCalibratorV2JsonProvider = Provider<String?>(
+  (Ref ref) => null,
 );
 
 /// Provides the platform-isolated zero-permission [TiltSensorService].
@@ -182,6 +209,53 @@ class DevicePrefsNotifier extends Notifier<DevicePrefs> {
     state = next;
     await _persist(next);
     unawaited(ref.read(windowControllerProvider).setCloseAction(action));
+  }
+
+  /// Toggles default-OFF opt-in daily natural observation recording (`#5`).
+  Future<void> setCervicalMucusEnabled(bool enabled) async {
+    if (state.cervicalMucusEnabled == enabled) {
+      return;
+    }
+    final DevicePrefs next = state.copyWith(cervicalMucusEnabled: enabled);
+    state = next;
+    await _persist(next);
+  }
+
+  /// Toggles default-OFF opt-in morning PPG capture (`#6`).
+  Future<void> setPpgEnabled(bool enabled) async {
+    if (state.ppgEnabled == enabled) {
+      return;
+    }
+    final DevicePrefs next = state.copyWith(ppgEnabled: enabled);
+    state = next;
+    await _persist(next);
+  }
+
+  /// Persists the last observed integer UTC offset (`[-720, 840]`) for `#4`.
+  Future<void> setLastTzOffsetMin(int utcOffsetMinutes) async {
+    if (utcOffsetMinutes < -720 || utcOffsetMinutes > 840) {
+      return;
+    }
+    if (state.lastTzOffsetMin == utcOffsetMinutes) {
+      return;
+    }
+    final DevicePrefs next = state.copyWith(lastTzOffsetMin: utcOffsetMinutes);
+    state = next;
+    await _persist(next);
+  }
+
+  /// Records an opaque `tz:<16-hex>` cycle-start dismissal token (`#4`).
+  Future<void> setDismissedTzPromptCycleStart(String token) async {
+    if (!JsonDevicePrefsRepository.isValidOpaqueTzToken(token)) {
+      return;
+    }
+    if (state.dismissedTzPromptCycleStart == token) {
+      return;
+    }
+    final DevicePrefs next =
+        state.copyWith(dismissedTzPromptCycleStart: token);
+    state = next;
+    await _persist(next);
   }
 
   /// Toggles offline reminders, rolling back automatically if Android API 33+
@@ -435,11 +509,20 @@ final Provider<Pbkdf2Engine> pbkdf2EngineProvider = Provider<Pbkdf2Engine>(
   (Ref ref) => Pbkdf2Engine.createPlatformDefault(),
 );
 
-/// Provides the active [CyclePredictionEngine] strategy (`StatisticalPredictionEngine`).
+/// Provides the active [CyclePredictionEngine] strategy ([PeriodiqV2Engine]
+/// defaulting to `v2_layer12_cqr` with Fail-Closed fallback).
 final Provider<CyclePredictionEngine> cyclePredictionEngineProvider =
-    Provider<CyclePredictionEngine>(
-  (Ref ref) => const StatisticalPredictionEngine(),
-);
+    Provider<CyclePredictionEngine>((Ref ref) {
+  final String? calJson = ref.watch(bundledCalibratorV2JsonProvider);
+  if (calJson != null && calJson.trim().isNotEmpty) {
+    try {
+      return PeriodiqV2Engine.fromCalibratorJson(calJson);
+    } catch (_) {
+      // Fail-Closed to uncalibrated Layer 1+2 dual-regime engine.
+    }
+  }
+  return PeriodiqV2Engine();
+});
 
 /// Provides the concrete [SqliteVaultRepository] backing all SQLite repositories.
 final Provider<SqliteVaultRepository> sqliteVaultRepositoryProvider =
@@ -492,6 +575,24 @@ final Provider<PredictionRepository> predictionRepositoryProvider =
 final Provider<DailyRepository> dailyRepositoryProvider =
     Provider<DailyRepository>(
   (Ref ref) => SqliteDailyRepository(
+    vault: ref.watch(sqliteVaultRepositoryProvider),
+    clock: ref.watch(clockProvider),
+  ),
+);
+
+/// Provides the domain [WeightLogRepository] contract (`weight_logs`, `#3`).
+final Provider<WeightLogRepository> weightLogRepositoryProvider =
+    Provider<WeightLogRepository>(
+  (Ref ref) => SqliteWeightLogRepository(
+    vault: ref.watch(sqliteVaultRepositoryProvider),
+    clock: ref.watch(clockProvider),
+  ),
+);
+
+/// Provides the domain [CycleSignalRepository] contract (`cycle_signals`, `#4-#6`).
+final Provider<CycleSignalRepository> cycleSignalRepositoryProvider =
+    Provider<CycleSignalRepository>(
+  (Ref ref) => SqliteCycleSignalRepository(
     vault: ref.watch(sqliteVaultRepositoryProvider),
     clock: ref.watch(clockProvider),
   ),

@@ -551,7 +551,7 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.youStateOn: 'On',
   I18nKeys.youStateOff: 'Off',
 
-  // ---- v4.1.0 multi-signal progressive disclosure
+  // ---- multi-signal progressive disclosure
   I18nKeys.s1Title: 'Initial reference',
   I18nKeys.s1DaysLabel: 'Typical cycle length (days)?',
   I18nKeys.s1RegLabel: 'How steady is your rhythm?',

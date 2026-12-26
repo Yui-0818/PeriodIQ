@@ -20,6 +20,7 @@ import 'package:periodiq/domain/vault/vault_models.dart';
 import 'package:periodiq/platform/app_info/app_info_provider.dart';
 import 'package:periodiq/platform/crypto/pbkdf2_engine.dart';
 import 'package:periodiq/platform/file_io/file_io_service.dart';
+import 'package:periodiq/platform/ppg/ppg_capture_service.dart';
 import 'package:periodiq/platform/reminder/reminder_service.dart';
 import 'package:periodiq/platform/secure_store/secure_store.dart';
 import 'package:periodiq/platform/sensor/tilt_sensor_service.dart';
@@ -244,6 +245,7 @@ _Harness _createHarness({
       reminderServiceProvider.overrideWithValue(reminderService),
       fileIoServiceProvider.overrideWithValue(fileIoService),
       tiltSensorServiceProvider.overrideWithValue(const NoopTiltSensorService()),
+      ppgCaptureServiceProvider.overrideWithValue(const NoopPpgCaptureService()),
       appInfoProvider.overrideWithValue(FixedAppInfoProvider(versionName)),
     ],
   );
