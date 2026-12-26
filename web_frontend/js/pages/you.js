@@ -198,6 +198,32 @@ function boot_you(core, PG) {
     bday = PG.querySelector('#bday'),
     wkg = PG.querySelector('#wkg'),
     ncnt = $('#ncnt');
+  let ypDays = null,
+    ypReg = null;
+  function syncProfilePriorChips() {
+    PG.querySelectorAll('[data-yp-days]').forEach(b => {
+      b.setAttribute('aria-pressed', Number(b.dataset.ypDays) === ypDays ? 'true' : 'false');
+    });
+    PG.querySelectorAll('[data-yp-reg]').forEach(b => {
+      b.setAttribute('aria-pressed', b.dataset.ypReg === ypReg ? 'true' : 'false');
+    });
+  }
+  PG.querySelectorAll('[data-yp-days]').forEach(b => {
+    b.onclick = () => {
+      const val = Number(b.dataset.ypDays);
+      ypDays = ypDays === val ? null : val;
+      syncProfilePriorChips();
+      core.buzz(5);
+    };
+  });
+  PG.querySelectorAll('[data-yp-reg]').forEach(b => {
+    b.onclick = () => {
+      const val = b.dataset.ypReg;
+      ypReg = ypReg === val ? null : val;
+      syncProfilePriorChips();
+      core.buzz(5);
+    };
+  });
   const syncBdayEmpty = () => {
     if (bday) bday.classList.toggle('is-empty', !(bday.value || '').trim());
   };
@@ -1559,6 +1585,9 @@ function boot_you(core, PG) {
       nin.value = prof.name || '';
       if (bday) bday.value = prof.birthday || '';
       if (wkg) wkg.value = prof.weightKg != null ? String(prof.weightKg) : '';
+      ypDays = prof.typicalCycleDays != null ? prof.typicalCycleDays : null;
+      ypReg = prof.selfRegularity || null;
+      syncProfilePriorChips();
       syncBdayEmpty();
       count();
       preview();
@@ -1595,6 +1624,9 @@ function boot_you(core, PG) {
       nin.value = prof.name || '';
       if (bday) bday.value = prof.birthday || '';
       if (wkg) wkg.value = prof.weightKg != null ? String(prof.weightKg) : '';
+      ypDays = prof.typicalCycleDays != null ? prof.typicalCycleDays : null;
+      ypReg = prof.selfRegularity || null;
+      syncProfilePriorChips();
       syncBdayEmpty();
       count();
       preview();
@@ -1684,7 +1716,17 @@ function boot_you(core, PG) {
         ok: t('you.confirmEmptyOk'),
         no: t('ui.cancel'),
         K: { title: 'you.confirmEmptyTitle', text: 'you.confirmEmptyText', ok: 'you.confirmEmptyOk', no: 'ui.cancel' },
-        onOk: () => ({ ok: true, after: () => doSave({ nickname: '', birthday: birthdayVal, weightKg: weightVal }) })
+        onOk: () => ({
+          ok: true,
+          after: () =>
+            doSave({
+              nickname: '',
+              birthday: birthdayVal,
+              weightKg: weightVal,
+              typicalCycleDays: ypDays,
+              selfRegularity: ypReg
+            })
+        })
       });
       return;
     }
@@ -1692,7 +1734,13 @@ function boot_you(core, PG) {
       flick(ncnt, t('you.nickPh'));
       return;
     }
-    await doSave({ nickname: name, birthday: birthdayVal, weightKg: weightVal });
+    await doSave({
+      nickname: name,
+      birthday: birthdayVal,
+      weightKg: weightVal,
+      typicalCycleDays: ypDays,
+      selfRegularity: ypReg
+    });
   };
   av.onclick = () => {
     const r = av.getBoundingClientRect();
@@ -2092,6 +2140,9 @@ function boot_you(core, PG) {
     nin.value = '';
     if (bday) bday.value = '';
     if (wkg) wkg.value = '';
+    ypDays = null;
+    ypReg = null;
+    syncProfilePriorChips();
     syncBdayEmpty();
     customSeed = null;
     count();
@@ -2893,6 +2944,9 @@ function boot_you(core, PG) {
       nin.value = prof.name || '';
       if (bday) bday.value = prof.birthday || '';
       if (wkg) wkg.value = prof.weightKg != null ? String(prof.weightKg) : '';
+      ypDays = prof.typicalCycleDays != null ? prof.typicalCycleDays : null;
+      ypReg = prof.selfRegularity || null;
+      syncProfilePriorChips();
       syncBdayEmpty();
       count();
       preview();

@@ -68,7 +68,7 @@ function boot_auth(c) {
   const flare = $('.x-flare');
 
   // ---------- portal state
-  let mode = 'booting'; // 'booting' | 'uninitialized' | 'locked' | 'emergencyWipe' | 'legacyMigrationRequired' | 'bootError'
+  let mode = 'booting'; // 'booting' | 'uninitialized' | 'setupPrior' | 'locked' | 'emergencyWipe' | 'legacyMigrationRequired' | 'bootError'
   let shown = false;
   let busy = false;
   let leaving = false;
@@ -131,6 +131,9 @@ function boot_auth(c) {
   let selectedMigId = null;
   let migDeferCleanup = false;
   let candidatesRequested = false;
+  let setupDraft = null;
+  let s1Days = null;
+  let s1Reg = null;
   const starChains = [];
 
   const authState = () => {
@@ -427,6 +430,10 @@ function boot_auth(c) {
       const fill = (p1 ? 1 : 0) + (p2 ? 1 : 0);
       o = 0.12 + 0.25 * fill;
       w = fill === 2 && p1 === p2 ? t('auth.stReady') : fill ? t('auth.stAlign') : t('auth.stClosed');
+    } else if (mode === 'setupPrior') {
+      const hasS1 = s1Days != null || s1Reg != null;
+      o = hasS1 ? 0.62 : 0.42;
+      w = t('auth.stReady');
     } else if (mode === 'locked') {
       const hasPass = !!(passChain && passChain.input.value);
       o = hasPass ? 0.62 : 0.14;
@@ -815,6 +822,7 @@ function boot_auth(c) {
 
   function modeActionText() {
     if (mode === 'uninitialized') return t('auth.createEnter');
+    if (mode === 'setupPrior') return t('ui.continue');
     if (mode === 'legacyMigrationRequired') return t('auth.migrateAction');
     if (mode === 'bootError') return t('auth.bootRetry');
     return t('auth.enter');
@@ -904,25 +912,123 @@ function boot_auth(c) {
       const v2 = p2.value;
       if (!v1) return bad(p1, t('auth.errPassNew'));
       if (v1 !== v2) return bad(p2, t('auth.errPassMismatch'));
-      setMsg('');
-      setBusy(true);
-      let r = null;
-      try {
-        r = await K.api.auth.setup(nick, v1);
-      } catch (_) {
-        r = null;
-      }
-      setBusy(false);
-      if (!r || !r.ok) {
-        if (r && r.field === 'nickname') return bad(nickInput, r.message || t('auth.errNick'));
-        return bad(p1, (r && r.message) || t('auth.errGeneric'));
-      }
+      setupDraft = { nickname: nick, passphrase: v1 };
+      s1Days = null;
+      s1Reg = null;
       p1.value = '';
       p2.value = '';
-      if (authState().authed) completePortalSuccess();
-      else sync();
+      renderMode('setupPrior', true);
     });
     attachRowInteractions();
+  }
+
+  async function finalizeSetup(prior) {
+    if (!setupDraft || busy || leaving) return;
+    const draft = setupDraft;
+    setMsg('');
+    setBusy(true);
+    let r = null;
+    try {
+      r = await K.api.auth.setup(draft.nickname, draft.passphrase, prior || null);
+    } catch (_) {
+      r = null;
+    }
+    setBusy(false);
+    if (!r || !r.ok) {
+      setupDraft = null;
+      s1Days = null;
+      s1Reg = null;
+      renderMode('uninitialized', true);
+      setMsg((r && r.message) || t('auth.errGeneric'));
+      failFx();
+      return;
+    }
+    setupDraft = null;
+    s1Days = null;
+    s1Reg = null;
+    if (authState().authed) completePortalSuccess();
+    else sync();
+  }
+
+  function buildSetupPriorForm() {
+    pg.classList.add('x-reg');
+    flick(ttl, t('s1.title'));
+    flick(sub, t('s1.priorNote'));
+    host.innerHTML =
+      '<form class="x-form" id="x-form" novalidate aria-labelledby="auth-title">' +
+      '<div class="s1-card">' +
+      '<div class="s1-group"><span class="x-fl" data-i18n="s1.daysLabel">Typical cycle days</span>' +
+      '<div class="s1-chips" role="group">' +
+      [26, 28, 30, 32]
+        .map(d => '<button type="button" class="s1-chip" data-s1-days="' + d + '" aria-pressed="' + (s1Days === d ? 'true' : 'false') + '">' + d + '</button>')
+        .join('') +
+      '</div></div>' +
+      '<div class="s1-group"><span class="x-fl" data-i18n="s1.regLabel">How regular is it?</span>' +
+      '<div class="s1-chips" role="group">' +
+      [
+        ['regular', 's1.regRegular'],
+        ['moderate', 's1.regModerate'],
+        ['irregular', 's1.regIrregular']
+      ]
+        .map(
+          pair =>
+            '<button type="button" class="s1-chip" data-s1-reg="' +
+            pair[0] +
+            '" aria-pressed="' +
+            (s1Reg === pair[0] ? 'true' : 'false') +
+            '" data-i18n="' +
+            pair[1] +
+            '"></button>'
+        )
+        .join('') +
+      '</div></div>' +
+      '</div>' +
+      '<button class="x-go glass" id="x-go" type="submit"><span class="x-gl" data-i18n="ui.continue">Continue</span></button>' +
+      '<button class="x-sw" id="s1-skip" type="button" data-i18n="s1.skip">Skip</button>' +
+      '</form>';
+
+    form = $('#x-form');
+    goBtn = $('#x-go');
+    goLabel = $('.x-gl');
+
+    form.querySelectorAll('[data-s1-days]').forEach(btn => {
+      btn.onclick = () => {
+        if (busy) return;
+        const val = Number(btn.dataset.s1Days);
+        s1Days = s1Days === val ? null : val;
+        form.querySelectorAll('[data-s1-days]').forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.s1Days) === s1Days ? 'true' : 'false'));
+        buzz(6);
+        target();
+      };
+    });
+    form.querySelectorAll('[data-s1-reg]').forEach(btn => {
+      btn.onclick = () => {
+        if (busy) return;
+        const val = btn.dataset.s1Reg;
+        s1Reg = s1Reg === val ? null : val;
+        form.querySelectorAll('[data-s1-reg]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s1Reg === s1Reg ? 'true' : 'false'));
+        buzz(6);
+        target();
+      };
+    });
+
+    const skipBtn = $('#s1-skip');
+    if (skipBtn) {
+      skipBtn.onclick = () => {
+        s1Days = null;
+        s1Reg = null;
+        finalizeSetup(null);
+      };
+    }
+
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const prior =
+        s1Days != null || s1Reg != null
+          ? { typicalCycleDays: s1Days, selfRegularity: s1Reg }
+          : null;
+      finalizeSetup(prior);
+    });
   }
 
   function buildUnlockForm() {
@@ -1257,12 +1363,22 @@ function boot_auth(c) {
   }
 
   function renderMode(nextMode, userSwitch) {
-    const valid = ['uninitialized', 'locked', 'emergencyWipe', 'legacyMigrationRequired', 'bootError'].includes(
-      nextMode
-    )
+    const valid = [
+      'uninitialized',
+      'setupPrior',
+      'locked',
+      'emergencyWipe',
+      'legacyMigrationRequired',
+      'bootError'
+    ].includes(nextMode)
       ? nextMode
       : 'locked';
     mode = valid;
+    if (mode !== 'setupPrior') {
+      setupDraft = null;
+      s1Days = null;
+      s1Reg = null;
+    }
     starChains.length = 0;
     passChain = null;
     confirmChain = null;
@@ -1276,6 +1392,7 @@ function boot_auth(c) {
     goLabel = null;
 
     if (mode === 'uninitialized') buildSetupForm();
+    else if (mode === 'setupPrior') buildSetupPriorForm();
     else if (mode === 'emergencyWipe') buildEmergencyWipeForm();
     else if (mode === 'legacyMigrationRequired') buildMigrationForm();
     else if (mode === 'bootError') buildBootErrorForm();
@@ -1375,6 +1492,9 @@ function boot_auth(c) {
     pg.setAttribute('inert', '');
     lastAutoLockShown = false;
     candidatesRequested = false;
+    setupDraft = null;
+    s1Days = null;
+    s1Reg = null;
     starChains.forEach(ch => {
       if (ch.input) ch.input.value = '';
     });
@@ -1409,11 +1529,13 @@ function boot_auth(c) {
         const desired =
           mode === 'emergencyWipe'
             ? 'emergencyWipe'
-            : st.vaultState === 'uninitialized' ||
-                st.vaultState === 'legacyMigrationRequired' ||
-                st.vaultState === 'bootError'
-              ? st.vaultState
-              : 'locked';
+            : mode === 'setupPrior' && setupDraft && st.vaultState === 'uninitialized'
+              ? 'setupPrior'
+              : st.vaultState === 'uninitialized' ||
+                  st.vaultState === 'legacyMigrationRequired' ||
+                  st.vaultState === 'bootError'
+                ? st.vaultState
+                : 'locked';
         if (desired !== mode) renderMode(desired, false);
         else if (desired === 'locked' && st.lockedByAutoTimeout && !msg.textContent) {
           setMsg(t('auth.autoLockNotice'));
@@ -1520,6 +1642,13 @@ function boot_auth(c) {
 
   function handleBack() {
     if (!shown) return false;
+    if (mode === 'setupPrior' && !busy) {
+      setupDraft = null;
+      s1Days = null;
+      s1Reg = null;
+      renderMode('uninitialized', true);
+      return true;
+    }
     if (mode === 'emergencyWipe' && !busy) {
       const st = authState();
       renderMode(st.vaultState === 'uninitialized' ? 'uninitialized' : 'locked', true);

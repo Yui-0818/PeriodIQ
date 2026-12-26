@@ -365,3 +365,16 @@ body:not(.piq-shell) #pg-cal .pt-tray .mtag.pt-planet.is-lit,body:not(.piq-shell
 body:not(.piq-shell) #pg-cal main{padding-top:calc(var(--sai-top) + 14px);padding-bottom:calc(112px + var(--sai-bottom))}
 body:not(.piq-shell) #pg-cal #mh{margin-top:14px;margin-bottom:18px}
 body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
+/* ---- v4.1.0 #1 collapsible disruptor pills & #5 opt-in 3-segment mucus capsule ---- */
+#pg-cal .disrupt-box{margin-top:10px;padding-top:10px;border-top:1px solid rgba(var(--ink),.12)}
+#pg-cal .disrupt-box[hidden],#pg-cal .disrupt-panel[hidden],#pg-cal .mucus-box[hidden]{display:none!important}
+#pg-cal .disrupt-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:0;border:0;background:none;color:inherit;font-size:12px;font-weight:700;opacity:.76;text-align:left;cursor:pointer}
+#pg-cal .disrupt-toggle:hover,#pg-cal .disrupt-toggle[aria-expanded=true]{opacity:1}
+#pg-cal .disrupt-chev{width:7px;height:7px;flex:none;border-right:1.4px solid currentColor;border-bottom:1.4px solid currentColor;transform:rotate(45deg);transition:transform .28s var(--e)}
+#pg-cal .disrupt-toggle[aria-expanded=true] .disrupt-chev{transform:translateY(2px) rotate(-135deg)}
+#pg-cal .disrupt-panel{display:flex;flex-wrap:wrap;gap:7px;padding:8px 0 4px}
+#pg-cal .d-pill{min-height:44px;padding:0 13px;border:1px solid rgba(var(--ink),.28);border-radius:99px;background:rgba(var(--ink),.04);color:inherit;font-size:12px;font-weight:700;cursor:pointer;transition:background .28s var(--e),color .28s var(--e),border-color .28s var(--e)}
+#pg-cal .d-pill[aria-pressed=true]{background:rgb(var(--ink));color:rgb(var(--bg));border-color:rgb(var(--ink))}
+#pg-cal .mucus-cap{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px;padding:4px;border:1px solid rgba(var(--ink),.22);border-radius:99px;background:rgba(var(--ink),.03)}
+#pg-cal .mucus-seg{min-height:44px;min-width:0;padding:0 8px;border:0;border-radius:99px;background:none;color:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .28s var(--e),color .28s var(--e)}
+#pg-cal .mucus-seg[aria-pressed=true]{background:rgb(var(--ink));color:rgb(var(--bg))}

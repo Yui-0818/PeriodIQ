@@ -427,6 +427,82 @@ const CalendarDetail = (core, PG, state) => {
   const mtagsBox = state.$('#mtags');
   const ntLock = state.$('#nt-lock'),
     ntTip = state.$('#nt-tip');
+  const disruptBox = PG.querySelector('#disrupt-box'),
+    disruptToggle = PG.querySelector('#disrupt-toggle'),
+    disruptPanel = PG.querySelector('#disrupt-panel'),
+    mucusBox = PG.querySelector('#mucus-box');
+
+  if (disruptToggle && disruptPanel) {
+    disruptToggle.addEventListener('click', () => {
+      const next = disruptPanel.hidden || disruptToggle.getAttribute('aria-expanded') !== 'true';
+      disruptPanel.hidden = !next;
+      disruptToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+      state.buzz(5);
+    });
+    disruptPanel.querySelectorAll('.d-pill').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const c = cycAt(state.sel);
+        if (!c || !core.api.cycles || typeof core.api.cycles.setDisruptors !== 'function') return;
+        const bit = Number(btn.dataset.flag) | 0;
+        const curFlags = c.disruptorFlags | 0;
+        const nextFlags = curFlags ^ bit;
+        c.disruptorFlags = nextFlags;
+        syncDisruptors(c);
+        state.buzz(6);
+        const r = await core.api.cycles.setDisruptors(c.id, nextFlags);
+        if (!r || !r.ok) {
+          c.disruptorFlags = curFlags;
+          syncDisruptors(c);
+        }
+      });
+    });
+  }
+
+  function syncDisruptors(c) {
+    if (!disruptBox || !disruptPanel) return;
+    if (!c) {
+      disruptBox.hidden = true;
+      disruptPanel.hidden = true;
+      if (disruptToggle) disruptToggle.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const flags = c.disruptorFlags | 0;
+    disruptBox.hidden = false;
+    disruptPanel.querySelectorAll('.d-pill').forEach(btn => {
+      const bit = Number(btn.dataset.flag) | 0;
+      btn.setAttribute('aria-pressed', (flags & bit) !== 0 ? 'true' : 'false');
+    });
+  }
+
+  if (mucusBox) {
+    mucusBox.querySelectorAll('.mucus-seg').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (state.sel == null || state.sel > core.m.TODAY) return;
+        if (!core.api.signals || typeof core.api.signals.upsertMucus !== 'function') return;
+        const tier = btn.dataset.mucus;
+        const cur = core.m.mucusAt ? core.m.mucusAt(state.sel) : null;
+        const next = cur === tier ? null : tier;
+        const dateIso = core._data.iso(state.sel);
+        mucusBox.querySelectorAll('.mucus-seg').forEach(b => {
+          b.setAttribute('aria-pressed', next && b.dataset.mucus === next ? 'true' : 'false');
+        });
+        state.buzz(6);
+        await core.api.signals.upsertMucus(next, dateIso);
+      });
+    });
+  }
+
+  function syncMucus(n) {
+    if (!mucusBox) return;
+    const enabled = !!(core.api.devicePrefs && core.api.devicePrefs().cervicalMucusEnabled);
+    const editableDay = n != null && n <= core.m.TODAY;
+    mucusBox.hidden = !(enabled && editableDay);
+    if (mucusBox.hidden) return;
+    const cur = core.m.mucusAt ? core.m.mucusAt(n) : null;
+    mucusBox.querySelectorAll('.mucus-seg').forEach(b => {
+      b.setAttribute('aria-pressed', cur && b.dataset.mucus === cur ? 'true' : 'false');
+    });
+  }
 
   function closeCalOvPop(durClose = 200) {
     if (!calOvPop) return;
@@ -1019,6 +1095,7 @@ const CalendarDetail = (core, PG, state) => {
           d: core.i18n.t(core.i18n.plural(endOf(c) - c.s + 1, 'ui.day'), { n: endOf(c) - c.s + 1 })
         })
       : core.i18n.t('cal.noPeriodDay');
+    syncDisruptors(c);
   }
 
   function det() {
@@ -1052,6 +1129,7 @@ const CalendarDetail = (core, PG, state) => {
     state.$('#pt').setAttribute('aria-disabled', ok ? 'false' : 'true');
     state.$('#pgx').classList.toggle('on', D.pain_present);
     renderTags(ok);
+    syncMucus(n);
     if (document.activeElement !== nt) nt.value = api.journal.get(n).note;
     noteN = api.journal.countNote(nt.value);
     wasFull = noteN >= NM;

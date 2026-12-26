@@ -72,4 +72,37 @@ body.piq-ime #pg-cal main,body.piq-ime #pg-journal main,body.piq-ime #pg-you mai
 #app{position:relative}.page{position:relative;min-height:100dvh;display:none}.page.cur{display:block}.page.leaving,.page.entering{display:block;position:fixed;left:0;top:0;right:0;bottom:0;min-height:0;overflow:hidden}.page.leaving{z-index:1}.page.entering{z-index:2}
 .pgi{position:relative;z-index:1}.page.entering{will-change:opacity}.page.entering .pgi{will-change:transform;transform-origin:50% calc(50dvh - var(--shell-h,0px) * .5)}.page.leaving .pgi{will-change:transform,opacity}body.busy .page{pointer-events:none}
 #fx{position:fixed;left:0;top:0;width:100%;height:100%;z-index:15;pointer-events:none}
-@media(prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+/* ---- v4.1.0 #6 Strict Monochrome PPG Capture Sheet (ZERO accent colors; ink/bg/hl only) ---- */
+body.ppg-open{overflow:hidden}
+#ppg-sheet{position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:max(20px,var(--sai-top)) 18px max(24px,var(--sai-bottom));background:rgba(var(--bg),.88);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+#ppg-sheet[hidden]{display:none!important}
+.ppg-inner{width:min(400px,100%);padding:22px 22px 26px;border-radius:34px;display:grid;justify-items:center;gap:14px;text-align:center}
+.ppg-hd{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left}
+.ppg-hd .brand b{font-weight:800;font-size:17px;letter-spacing:-.02em}
+.ppg-hd .brand small{display:block;font-size:11px;font-weight:600;opacity:.55}
+.ppg-hd .x{width:44px;height:44px;border-radius:50%;border:0;background:rgba(var(--ink),.07);box-shadow:inset 0 0 0 .5px rgba(var(--ink),.36);cursor:pointer;display:grid;place-items:center;flex:none}
+.ppg-hd .x svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;fill:none}
+.ppg-guide{margin:0;max-width:30ch;font-size:12.5px;font-weight:600;line-height:1.45;opacity:.68}
+.ppg-stage{position:relative;width:212px;height:212px;display:grid;place-items:center;margin:4px 0}
+.ppg-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;transform:rotate(-90deg)}
+.ppg-ring-corona{fill:none;stroke:rgb(var(--ink));stroke-width:10;opacity:0;filter:blur(10px);transform-origin:100px 100px;transition:opacity .45s var(--e)}
+.ppg-ring-track{fill:none;stroke:rgba(var(--ink),.14);stroke-width:1.2}
+.ppg-ring-arc{fill:none;stroke:rgba(var(--ink),.28);stroke-width:2.5;stroke-linecap:round;transition:stroke .35s var(--e),stroke-dashoffset .22s linear,stroke-width .35s var(--e)}
+/* Strict monochrome SQI states: poor (broken dashed, low alpha), stabilizing (converging arc, mid alpha), good (solid full-alpha + corona) */
+#ppg-sheet[data-sqi="poor"] .ppg-ring-track{stroke-dasharray:4 6;stroke:rgba(var(--ink),.22)}
+#ppg-sheet[data-sqi="poor"] .ppg-ring-arc{stroke:rgba(var(--ink),.32);stroke-width:2}
+#ppg-sheet[data-sqi="stabilizing"] .ppg-ring-track{stroke-dasharray:12 4;stroke:rgba(var(--ink),.28)}
+#ppg-sheet[data-sqi="stabilizing"] .ppg-ring-arc{stroke:rgba(var(--ink),.64);stroke-width:2.8}
+#ppg-sheet[data-sqi="good"] .ppg-ring-track{stroke-dasharray:none;stroke:rgba(var(--ink),.32)}
+#ppg-sheet[data-sqi="good"] .ppg-ring-arc{stroke:rgb(var(--ink));stroke-width:3.4}
+.ppg-center{position:relative;display:flex;align-items:baseline;gap:4px;font-variant-numeric:tabular-nums}
+.ppg-center b{font-size:64px;font-weight:800;letter-spacing:-.055em;line-height:1}
+.ppg-center span{font-size:14px;font-weight:700;opacity:.55}
+.ppg-state{margin:0;min-height:1.45em;font-size:13px;font-weight:700;opacity:.86;text-wrap:balance}
+.ppg-acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;width:100%}
+.ppg-acts .pb{min-height:44px;min-width:112px;padding:0 20px;border:0;border-radius:99px;background:rgba(var(--ink),.08);box-shadow:inset 0 0 0 .5px rgba(var(--ink),.4);font-weight:700;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.ppg-acts .pb.solid{background:rgb(var(--ink));color:rgb(var(--bg))}
+.ppg-acts .pb[hidden]{display:none!important}
+.ppg-disc{margin:2px 0 0;max-width:32ch;font-size:10.5px;font-weight:600;line-height:1.4;opacity:.48}
+body.piq-shell .ppg-inner{border-radius:28px}
+@media(prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;animation-duration:.01ms!important}.ppg-ring-corona{transition:none!important;transform:none!important}}
