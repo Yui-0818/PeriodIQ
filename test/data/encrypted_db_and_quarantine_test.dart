@@ -13,6 +13,7 @@ import 'package:periodiq/data/crypto/vault_meta_store.dart';
 import 'package:periodiq/data/db/db_corruption_quarantine.dart';
 import 'package:periodiq/data/db/encrypted_database.dart';
 import 'package:periodiq/data/db/schema_v1.dart';
+import 'package:periodiq/data/db/schema_v2.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -46,7 +47,7 @@ void main() {
 
       final userVersion =
           db.rawDb.select('PRAGMA user_version;').first.values.first;
-      expect(userVersion, equals(SchemaV1.currentSchemaVersion));
+      expect(userVersion, equals(SchemaV2.currentSchemaVersion));
 
       final tables = db.rawDb
           .select(
@@ -58,12 +59,14 @@ void main() {
       expect(
         tables,
         equals(<String>[
+          'cycle_signals',
           'cycles',
           'daily_journal',
           'daily_records',
           'model_params',
           'predictions',
           'profile',
+          'weight_logs',
         ]),
       );
 
@@ -77,9 +80,11 @@ void main() {
       expect(
         indexes,
         equals(<String>[
+          'idx_cycle_signals_type_date',
           'idx_cycles_start',
           'idx_pred_created',
           'idx_pred_date',
+          'idx_weight_logs_date',
         ]),
       );
       db.close();
@@ -206,6 +211,119 @@ void main() {
       );
     });
 
+    test('SchemaV2Migrator upgrades v1 DB to v2 idempotently preserving all rows and banning height_cm/bmi',
+        () {
+      final dbPath = '${tempDir.path}/v1_to_v2.db';
+      final dek = VaultCryptoIsolate.generateRandomBytes(32);
+
+      // Manually construct an authentic schema v1 encrypted database.
+      final rawV1 = sqlite3.open(dbPath);
+      final hexDek = dek
+          .map((int b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+      rawV1.execute("PRAGMA cipher = 'sqlcipher';");
+      rawV1.execute('PRAGMA legacy = 4;');
+      rawV1.execute("PRAGMA key = \"x'$hexDek'\";");
+      SchemaMigrator.migrate(rawV1);
+      expect(rawV1.select('PRAGMA user_version;').first.values.first, equals(1));
+      rawV1.execute(
+        "INSERT INTO profile (id, nickname, weight_kg) VALUES (1, 'Luna', 54.0);",
+      );
+      rawV1.execute(
+        "INSERT INTO cycles (period_start, period_end, period_days) "
+        "VALUES ('2026-11-01', '2026-11-05', 5);",
+      );
+      rawV1.execute(
+        "INSERT INTO daily_journal (record_date, note) "
+        "VALUES ('2026-11-01', 'Keep safe');",
+      );
+      rawV1.close();
+
+      // Open via EncryptedDatabase -> migrates 1 -> 2 atomically.
+      final db = EncryptedDatabase.openEncrypted(dbPath: dbPath, dek: dek);
+      expect(
+        db.rawDb.select('PRAGMA user_version;').first.values.first,
+        equals(SchemaV2.currentSchemaVersion),
+      );
+
+      // Existing data preserved and new defaults applied.
+      final prof = db.rawDb.select('SELECT * FROM profile WHERE id = 1;').single;
+      expect(prof['nickname'], equals('Luna'));
+      expect(prof['weight_kg'], equals(54.0));
+      expect(prof['typical_cycle_days'], isNull);
+      expect(prof['self_regularity'], isNull);
+
+      final cycle = db.rawDb.select('SELECT * FROM cycles;').single;
+      expect(cycle['period_start'], equals('2026-11-01'));
+      expect(cycle['disruptor_flags'], equals(0));
+
+      final journal = db.rawDb.select('SELECT * FROM daily_journal;').single;
+      expect(journal['note'], equals('Keep safe'));
+
+      // Verify ZERO height_cm or bmi columns across all tables.
+      final tables = db.rawDb
+          .select("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';")
+          .map((Row r) => r['name'] as String)
+          .toList();
+      for (final t in tables) {
+        final cols = db.rawDb
+            .select('PRAGMA table_info($t);')
+            .map((Row r) => (r['name'] as String).toLowerCase())
+            .toSet();
+        expect(cols.contains('height_cm'), isFalse, reason: '$t has height_cm');
+        expect(cols.contains('bmi'), isFalse, reason: '$t has bmi');
+      }
+
+      // Enforce v2 CHECK constraints.
+      expect(
+        () => db.rawDb.execute(
+          "UPDATE profile SET typical_cycle_days = 10.0 WHERE id = 1;",
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(
+        () => db.rawDb.execute(
+          "UPDATE profile SET self_regularity = 'unknown' WHERE id = 1;",
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(
+        () => db.rawDb.execute(
+          "UPDATE cycles SET disruptor_flags = -1;",
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(
+        () => db.rawDb.execute(
+          "INSERT INTO weight_logs (recorded_date, weight_kg, created_at) "
+          "VALUES ('2026-11-01', 10.0, '2026-11-01 00:00:00');",
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(
+        () => db.rawDb.execute(
+          "INSERT INTO cycle_signals (recorded_date, signal_type, value_num, sqi, accepted, created_at) "
+          "VALUES ('2026-11-01', 'ppg_rhr', 60.0, 1.5, 0, '2026-11-01 00:00:00');",
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(
+        () => db.rawDb.execute(
+          "INSERT INTO cycle_signals (recorded_date, signal_type, value_num, created_at) "
+          "VALUES ('2026-11-01', 'gps_coords', 1.0, '2026-11-01 00:00:00');",
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+
+      // Idempotent second migrate call.
+      SchemaV2Migrator.migrate(db.rawDb);
+      expect(
+        db.rawDb.select('PRAGMA user_version;').first.values.first,
+        equals(SchemaV2.currentSchemaVersion),
+      );
+      db.close();
+    });
+
     test('openPlaintextReadOnly reads unencrypted legacy SQLite without key', () {
       final legacyPath = '${tempDir.path}/legacy_app.db';
       final raw = sqlite3.open(legacyPath);
@@ -285,11 +403,11 @@ void main() {
         isTrue,
       );
 
-      // Fresh DB is open, empty, encrypted, and at schema v1.
+      // Fresh DB is open, empty, encrypted, and at schema v2.
       expect(res.database.rawDb.select('SELECT * FROM profile;'), isEmpty);
       expect(
         res.database.rawDb.select('PRAGMA user_version;').first.values.first,
-        equals(1),
+        equals(SchemaV2.currentSchemaVersion),
       );
       res.database.close();
 

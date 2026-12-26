@@ -9,10 +9,12 @@ import 'package:periodiq/domain/algo/algo_stats.dart';
 import 'package:periodiq/domain/algo/prediction_context.dart';
 import 'package:periodiq/domain/algo/prediction_result.dart';
 import 'package:periodiq/domain/entities/cycle.dart';
+import 'package:periodiq/domain/entities/cycle_signal.dart';
 import 'package:periodiq/domain/entities/daily_journal.dart';
 import 'package:periodiq/domain/entities/daily_record.dart';
 import 'package:periodiq/domain/entities/prediction.dart';
 import 'package:periodiq/domain/entities/vault_profile.dart';
+import 'package:periodiq/domain/entities/weight_log.dart';
 import 'package:periodiq/domain/rules/daily_record_gate.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -25,6 +27,9 @@ abstract final class SqliteRowMappers {
     final lenRaw = row['cycle_length'];
     final daysRaw = row['period_days'];
     final anomRaw = row['is_anomalous'];
+    final flagsRaw = row.containsKey('disruptor_flags')
+        ? row['disruptor_flags']
+        : 0;
     return Cycle(
       id: row['id'] as int,
       periodStart: start,
@@ -32,6 +37,9 @@ abstract final class SqliteRowMappers {
       cycleLength: lenRaw is num ? lenRaw.toDouble() : null,
       periodDays: daysRaw is int ? daysRaw : (daysRaw is num ? daysRaw.toInt() : null),
       isAnomalous: anomRaw == 1 || anomRaw == true,
+      disruptorFlags: flagsRaw is int
+          ? flagsRaw
+          : (flagsRaw is num ? flagsRaw.toInt() : 0),
       note: row['note'] as String?,
       createdAtUtc: row['created_at'] as String?,
     );
@@ -96,11 +104,44 @@ abstract final class SqliteRowMappers {
   static VaultProfile profileFromRow(Row row) {
     final rawBirthday = row['birthday'] as String?;
     final rawWeight = row['weight_kg'];
+    final rawTypical = row.containsKey('typical_cycle_days')
+        ? row['typical_cycle_days']
+        : null;
+    final rawReg = row.containsKey('self_regularity')
+        ? row['self_regularity'] as String?
+        : null;
     return VaultProfile(
       nickname: (row['nickname'] as String?) ?? '',
       birthday:
           rawBirthday == null ? null : CalendarDate.tryParseStrictIso(rawBirthday),
       weightKg: rawWeight is num ? rawWeight.toDouble() : null,
+      typicalCycleDays: rawTypical is num ? rawTypical.toDouble() : null,
+      selfRegularity: rawReg,
+      createdAtUtc: row['created_at'] as String?,
+    );
+  }
+
+  static WeightLog weightLogFromRow(Row row) {
+    return WeightLog(
+      id: row['id'] as int?,
+      recordedDate: CalendarDate.parse(row['recorded_date'] as String),
+      weightKg: (row['weight_kg'] as num).toDouble(),
+      createdAtUtc: row['created_at'] as String?,
+    );
+  }
+
+  static CycleSignal cycleSignalFromRow(Row row) {
+    final numRaw = row['value_num'];
+    final sqiRaw = row['sqi'];
+    final acceptedRaw = row['accepted'];
+    return CycleSignal(
+      id: row['id'] as int?,
+      recordedDate: CalendarDate.parse(row['recorded_date'] as String),
+      signalType: row['signal_type'] as String,
+      valueNum: numRaw is num ? numRaw.toDouble() : null,
+      valueText: row['value_text'] as String?,
+      sqi: sqiRaw is num ? sqiRaw.toDouble() : null,
+      accepted: acceptedRaw == 1 || acceptedRaw == true,
       createdAtUtc: row['created_at'] as String?,
     );
   }

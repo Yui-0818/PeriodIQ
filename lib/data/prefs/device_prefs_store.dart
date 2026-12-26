@@ -9,20 +9,37 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:periodiq/core/calendar_date.dart';
+import 'package:periodiq/core/sha256_pure.dart';
 import 'package:periodiq/data/crypto/secure_file_ops.dart';
 import 'package:periodiq/domain/reminder/reminder_models.dart';
 import 'package:periodiq/domain/repositories/repositories.dart';
 import 'package:periodiq/platform/storage/app_storage_paths.dart';
 
 /// Persists strictly whitelisted non-sensitive device preferences
-/// (tilt toggle, Windows close action, and reminder toggle/hour preferences).
+/// (tilt toggle, Windows close action, reminder preferences, opt-in signal
+/// toggles, and opaque timezone prompt tracking).
 ///
-/// Contains ZERO health dates, ZERO physiological data, and ZERO identifiers.
-/// Falls back silently to `const DevicePrefs()` on missing, corrupt, or
-/// unsupported schema payloads.
+/// Contains ZERO health dates, ZERO physiological data, ZERO GPS/location
+/// history, and ZERO identifiers. Falls back silently to `const DevicePrefs()`
+/// on missing, corrupt, or unsupported schema payloads.
 final class JsonDevicePrefsRepository implements DevicePrefsRepository {
-  static const int currentSchemaVersion = 1;
+  static const int currentSchemaVersion = 2;
   static const String defaultFileName = 'device_prefs.json';
+  static final RegExp _opaqueTzTokenPattern = RegExp(r'^tz:[0-9a-f]{16}$');
+
+  /// Derives a non-reversible opaque cycle-start dismissal token (`tz:<16-hex>`)
+  /// so no plaintext health date is ever written to `device_prefs.json`.
+  static String opaqueCycleStartToken(CalendarDate periodStart) {
+    final String hex = Sha256Pure.digestHex(
+      utf8.encode('piq-tz-v1:${periodStart.toIso()}'),
+    );
+    return 'tz:${hex.substring(0, 16)}';
+  }
+
+  /// Validates that [token] matches the opaque `tz:<16-hex>` token format.
+  static bool isValidOpaqueTzToken(Object? token) =>
+      token is String && _opaqueTzTokenPattern.hasMatch(token);
 
   final AppStoragePaths _storagePaths;
   final String _fileName;
@@ -54,7 +71,7 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
         return const DevicePrefs();
       }
       final Object? version = decoded['schemaVersion'];
-      if (version is! int || version != currentSchemaVersion) {
+      if (version is! int || (version != 1 && version != currentSchemaVersion)) {
         return const DevicePrefs();
       }
 
@@ -64,11 +81,26 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
       final WindowCloseAction closeAction =
           WindowCloseAction.parse(decoded['windowCloseAction']);
       final ReminderSettings reminders = _parseReminders(decoded['reminders']);
+      final bool cervicalMucusEnabled = decoded['cervicalMucusEnabled'] is bool
+          ? decoded['cervicalMucusEnabled']! as bool
+          : false;
+      final bool ppgEnabled = decoded['ppgEnabled'] is bool
+          ? decoded['ppgEnabled']! as bool
+          : false;
+      final int? lastTzOffsetMin = _parseTzOffset(decoded['lastTzOffsetMin']);
+      final Object? rawDismissed = decoded['dismissedTzPromptCycleStart'];
+      final String? dismissedTzToken = isValidOpaqueTzToken(rawDismissed)
+          ? rawDismissed! as String
+          : null;
 
       return DevicePrefs(
         tiltParallaxEnabled: tiltEnabled,
         windowCloseAction: closeAction,
         reminders: reminders,
+        cervicalMucusEnabled: cervicalMucusEnabled,
+        ppgEnabled: ppgEnabled,
+        lastTzOffsetMin: lastTzOffsetMin,
+        dismissedTzPromptCycleStart: dismissedTzToken,
       );
     } catch (_) {
       return const DevicePrefs();
@@ -80,6 +112,11 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
     final AppStorageLocations locations = await _storagePaths.resolve();
     final String filePath = _joinPath(locations.dataDirPath, _fileName);
     final ReminderSettings r = prefs.reminders;
+    final String? safeDismissedToken =
+        isValidOpaqueTzToken(prefs.dismissedTzPromptCycleStart)
+            ? prefs.dismissedTzPromptCycleStart
+            : null;
+    final int? safeTzOffset = _parseTzOffset(prefs.lastTzOffsetMin);
     final Map<String, Object?> payload = <String, Object?>{
       'schemaVersion': currentSchemaVersion,
       'tiltParallaxEnabled': prefs.tiltParallaxEnabled,
@@ -94,6 +131,10 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
         'cycleNotifyHour': r.clampedCycleNotifyHour,
         'dailyFillHour': r.clampedDailyFillHour,
       },
+      'cervicalMucusEnabled': prefs.cervicalMucusEnabled,
+      'ppgEnabled': prefs.ppgEnabled,
+      'lastTzOffsetMin': ?safeTzOffset,
+      'dismissedTzPromptCycleStart': ?safeDismissedToken,
     };
     final List<int> bytes = utf8.encode(jsonEncode(payload));
     SecureFileOps.writeAtomicBytesSync(filePath, bytes);
@@ -146,6 +187,13 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
         max: ReminderSettings.maxHour,
       ),
     );
+  }
+
+  static int? _parseTzOffset(Object? raw) {
+    if (raw is int && raw >= -720 && raw <= 840) {
+      return raw;
+    }
+    return null;
   }
 
   static int _parseIntInRange(

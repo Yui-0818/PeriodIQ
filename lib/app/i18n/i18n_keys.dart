@@ -533,4 +533,61 @@ abstract final class I18nKeys {
   static const String youCloseTray = 'you.closeTray';
   static const String youStateOn = 'you.stateOn';
   static const String youStateOff = 'you.stateOff';
+
+  // ---- multi-signal progressive disclosure (S1, #1, #3, #4, #5, #6)
+  static const String s1Title = 's1.title';
+  static const String s1DaysLabel = 's1.daysLabel';
+  static const String s1RegLabel = 's1.regLabel';
+  static const String s1RegRegular = 's1.regRegular';
+  static const String s1RegModerate = 's1.regModerate';
+  static const String s1RegIrregular = 's1.regIrregular';
+  static const String s1Skip = 's1.skip';
+  static const String s1PriorNote = 's1.priorNote';
+
+  static const String disruptToggle = 'disrupt.toggle';
+  static const String disruptIllness = 'disrupt.illness';
+  static const String disruptHormonal = 'disrupt.hormonal';
+  static const String disruptTravel = 'disrupt.travel';
+  static const String disruptStress = 'disrupt.stress';
+  static const String disruptMedication = 'disrupt.medication';
+  static const String disruptOverdueCta = 'disrupt.overdueCta';
+  static const String disruptInsNote = 'disrupt.insNote';
+
+  static const String weightShiftNote = 'weight.shiftNote';
+
+  static const String tzBannerText = 'tz.bannerText';
+  static const String tzMarkAction = 'tz.markAction';
+  static const String tzDismissAction = 'tz.dismissAction';
+
+  static const String optinSection = 'optin.section';
+  static const String optinMucusTitle = 'optin.mucusTitle';
+  static const String optinMucusSub = 'optin.mucusSub';
+  static const String optinPpgTitle = 'optin.ppgTitle';
+  static const String optinPpgSub = 'optin.ppgSub';
+
+  static const String mucusLabel = 'mucus.label';
+  static const String mucusDry = 'mucus.dry';
+  static const String mucusSticky = 'mucus.sticky';
+  static const String mucusEggwhite = 'mucus.eggwhite';
+  static const String mucusInsNote = 'mucus.insNote';
+
+  static const String ppgTitle = 'ppg.title';
+  static const String ppgGuide = 'ppg.guide';
+  static const String ppgStart = 'ppg.start';
+  static const String ppgStop = 'ppg.stop';
+  static const String ppgRetry = 'ppg.retry';
+  static const String ppgDone = 'ppg.done';
+  static const String ppgStatePoor = 'ppg.statePoor';
+  static const String ppgStateStabilizing = 'ppg.stateStabilizing';
+  static const String ppgStateGood = 'ppg.stateGood';
+  static const String ppgResultAccepted = 'ppg.resultAccepted';
+  static const String ppgResultRejected = 'ppg.resultRejected';
+  static const String ppgPermDenied = 'ppg.permDenied';
+  static const String ppgThermalCutoff = 'ppg.thermalCutoff';
+  static const String ppgDisclaimer = 'ppg.disclaimer';
+
+  // ---- trace v2 stage labels
+  static const String insTraceStageV2 = 'ins.traceStageV2';
+  static const String insTraceStageHybrid = 'ins.traceStageHybrid';
+  static const String insTraceStageFallback = 'ins.traceStageFallback';
 }

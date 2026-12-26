@@ -5,7 +5,7 @@
 
 import 'dart:typed_data';
 
-import 'package:periodiq/data/db/schema_v1.dart';
+import 'package:periodiq/data/db/schema_v2.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Exception thrown when an encrypted SQLite database fails integrity checks.
@@ -118,7 +118,7 @@ final class EncryptedDatabase {
       db.execute('PRAGMA foreign_keys = ON;');
       db.execute('PRAGMA busy_timeout = 5000;');
 
-      SchemaMigrator.migrate(db);
+      SchemaV2Migrator.migrate(db);
       return EncryptedDatabase._(db, dbPath);
     } catch (_) {
       db.close();

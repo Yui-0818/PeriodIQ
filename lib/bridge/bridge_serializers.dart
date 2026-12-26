@@ -58,6 +58,8 @@ Map<String, Object?> serializeVaultProfile(VaultProfile profile) =>
       'nickname': profile.nickname,
       'birthday': profile.birthday?.toIso(),
       'weightKg': profile.weightKg,
+      'typicalCycleDays': profile.typicalCycleDays,
+      'selfRegularity': profile.selfRegularity,
       'createdAtUtc': profile.createdAtUtc,
     };
 
@@ -105,10 +107,53 @@ VaultProfile parseVaultProfileUpdate(
     weightKg = current.weightKg;
   }
 
+  final double? typicalCycleDays;
+  if (params.containsKey('typicalCycleDays')) {
+    final Object? rawTyp = params['typicalCycleDays'];
+    if (rawTyp == null) {
+      typicalCycleDays = null;
+    } else if (rawTyp is num &&
+        rawTyp.isFinite &&
+        rawTyp >= VaultProfile.minTypicalCycleDays &&
+        rawTyp <= VaultProfile.maxTypicalCycleDays) {
+      typicalCycleDays = rawTyp.toDouble();
+    } else {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'typicalCycleDays must be in [18, 60] or null.',
+        field: 'typical_cycle_days',
+      );
+    }
+  } else {
+    typicalCycleDays = current.typicalCycleDays;
+  }
+
+  final String? selfRegularity;
+  if (params.containsKey('selfRegularity')) {
+    final Object? rawReg = params['selfRegularity'];
+    if (rawReg == null) {
+      selfRegularity = null;
+    } else if (rawReg is String &&
+        VaultProfile.allowedRegularities.contains(rawReg)) {
+      selfRegularity = rawReg;
+    } else {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message:
+            "selfRegularity must be 'regular', 'moderate', 'irregular', or null.",
+        field: 'self_regularity',
+      );
+    }
+  } else {
+    selfRegularity = current.selfRegularity;
+  }
+
   return VaultProfile(
     nickname: nickname,
     birthday: birthday,
     weightKg: weightKg,
+    typicalCycleDays: typicalCycleDays,
+    selfRegularity: selfRegularity,
     createdAtUtc: current.createdAtUtc,
   );
 }
@@ -120,8 +165,28 @@ Map<String, Object?> serializeCycle(Cycle cycle) => <String, Object?>{
       'cycleLength': cycle.cycleLength,
       'periodDays': cycle.periodDays,
       'isAnomalous': cycle.isAnomalous,
+      'disruptorFlags': cycle.disruptorFlags,
       'note': cycle.note,
       'createdAtUtc': cycle.createdAtUtc,
+    };
+
+Map<String, Object?> serializeWeightLog(WeightLog log) => <String, Object?>{
+      'id': log.id,
+      'recordedDate': log.recordedDate.toIso(),
+      'weightKg': log.weightKg,
+      'createdAtUtc': log.createdAtUtc,
+    };
+
+Map<String, Object?> serializeCycleSignal(CycleSignal signal) =>
+    <String, Object?>{
+      'id': signal.id,
+      'recordedDate': signal.recordedDate.toIso(),
+      'signalType': signal.signalType,
+      'valueNum': signal.valueNum,
+      'valueText': signal.valueText,
+      'sqi': signal.sqi,
+      'accepted': signal.accepted,
+      'createdAtUtc': signal.createdAtUtc,
     };
 
 Map<String, Object?> serializePrediction(Prediction prediction) =>
@@ -309,6 +374,8 @@ Map<String, Object?> serializeBackupImportSummary(BackupImportSummary s) =>
       'cyclesCount': s.cyclesCount,
       'predictionsCount': s.predictionsCount,
       'dailyRecordsCount': s.dailyRecordsCount,
+      'weightLogsCount': s.weightLogsCount,
+      'cycleSignalsCount': s.cycleSignalsCount,
       'snapshotId': s.snapshotId,
     };
 
@@ -358,6 +425,10 @@ Map<String, Object?> serializeDevicePrefs(DevicePrefs p) => <String, Object?>{
       'tiltParallaxEnabled': p.tiltParallaxEnabled,
       'windowCloseAction': p.windowCloseAction.wireValue,
       'reminders': serializeReminderSettings(p.reminders),
+      'cervicalMucusEnabled': p.cervicalMucusEnabled,
+      'ppgEnabled': p.ppgEnabled,
+      'lastTzOffsetMin': p.lastTzOffsetMin,
+      'dismissedTzPromptCycleStart': p.dismissedTzPromptCycleStart,
     };
 
 Map<String, Object?> serializeCycleBoundaryResult(CycleBoundaryResult r) =>
