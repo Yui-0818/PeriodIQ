@@ -547,6 +547,8 @@ function boot_cal(core, PG) {
           tier: 'card',
           durOpen: 320,
           durClose: 220,
+          autoFloat: true,
+          floatOpts: { align: 'nearest', pad: 24 },
           onOpen: () => {
             rectDirty = true;
           },
