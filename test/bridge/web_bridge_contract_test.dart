@@ -163,7 +163,26 @@ void main() {
         final String stripped = content.replaceAll('http://www.w3.org/2000/svg', '');
         expect(RegExp(r'https?://', caseSensitive: false).hasMatch(stripped), isFalse,
             reason: '$rel must not contain remote URLs');
+        expect(content, isNot(contains('4.1.0')),
+            reason: '$rel must not contain hardcoded literal version 4.1.0');
       }
+    });
+
+    test('v4.1.0 Round 1 fixes: requesting phase in ppg.js, hydrate on updateProfile, overdue CTA cycle start', () {
+      final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
+      expect(ppgJs, contains("phase = 'requesting'"));
+      expect(ppgJs, contains('r.data.started !== true'));
+
+      final String apiDomain = readRepoFile('web_frontend/js/core/api.domain.js');
+      final int updStart = apiDomain.indexOf('updateProfile: function');
+      expect(updStart, greaterThanOrEqualTo(0));
+      final String updSlice = apiDomain.substring(updStart, updStart + 360);
+      expect(updSlice, contains('A.hydrate()'));
+      expect(updSlice, contains("core.commit('api')"));
+
+      final String todayJs = readRepoFile('web_frontend/js/pages/today.js');
+      expect(todayJs, contains('const c = curCycle(core.m);'));
+      expect(todayJs, contains('core.warpToDate(c ? c.s : core.m.TODAY'));
     });
   });
 }

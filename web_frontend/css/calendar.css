@@ -365,7 +365,7 @@ body:not(.piq-shell) #pg-cal .pt-tray .mtag.pt-planet.is-lit,body:not(.piq-shell
 body:not(.piq-shell) #pg-cal main{padding-top:calc(var(--sai-top) + 14px);padding-bottom:calc(112px + var(--sai-bottom))}
 body:not(.piq-shell) #pg-cal #mh{margin-top:14px;margin-bottom:18px}
 body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
-/* ---- v4.1.0 #1 collapsible disruptor pills & #5 opt-in 3-segment mucus capsule ---- */
+/* ---- #1 collapsible disruptor pills & #5 opt-in 3-segment mucus capsule ---- */
 #pg-cal .disrupt-box{margin-top:10px;padding-top:10px;border-top:1px solid rgba(var(--ink),.12)}
 #pg-cal .disrupt-box[hidden],#pg-cal .disrupt-panel[hidden],#pg-cal .mucus-box[hidden]{display:none!important}
 #pg-cal .disrupt-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:0;border:0;background:none;color:inherit;font-size:12px;font-weight:700;opacity:.76;text-align:left;cursor:pointer}

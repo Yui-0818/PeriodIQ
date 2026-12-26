@@ -290,7 +290,7 @@ body.piq-shell #pg-auth .x-iris .x-core{fill:CanvasText}
 body.piq-shell #pg-auth .auth-hd{padding:14px var(--x-pad) 0}
 body.piq-shell #pg-auth .corrupt-banner,body.piq-shell #pg-auth .x-wipe,body.piq-shell #pg-auth .x-mig{grid-column:2;margin-left:0;margin-right:0}
 }
-/* ---- v4.1.0 S1 optional onboarding prior ---- */
+/* ---- S1 optional onboarding prior ---- */
 #pg-auth .s1-card{order:1;display:grid;gap:14px;margin:6px 0 10px;padding:14px 16px;border:1px solid var(--hairline,rgba(var(--ink),.18));border-radius:20px;background:rgba(var(--ink),.03);text-align:left}
 #pg-auth .s1-group{display:grid;gap:8px}
 #pg-auth .s1-chips{display:flex;flex-wrap:wrap;gap:8px}

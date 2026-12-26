@@ -860,7 +860,7 @@ const I18N_ZH_CN = {
   'tra.anomG5.one': '有一条经期时长为 {v} 天，超出常见范围。',
   'tra.anomG5.other': '有一条经期时长为 {v} 天，超出常见范围。',
 
-  // ---- v4.1.0 S1 冷启动自报先验
+  // ---- S1 冷启动自报先验
   's1.title': '通常间隔几天？',
   's1.daysLabel': '常见周期天数',
   's1.regLabel': '平时规律吗？',
@@ -870,7 +870,7 @@ const I18N_ZH_CN = {
   's1.skip': '跳过',
   's1.priorNote': '基于初始参考，随记录自动校准',
 
-  // ---- v4.1.0 #1 周期干扰标记
+  // ---- #1 周期干扰标记
   'disrupt.toggle': '本周期有特殊情况吗？',
   'disrupt.illness': '生病发热',
   'disrupt.hormonal': '紧急用药',
@@ -880,15 +880,15 @@ const I18N_ZH_CN = {
   'disrupt.overdueCta': '标记特殊情况',
   'disrupt.insNote': '已将该周期标为特殊干扰，避免影响后续常规节律推算。',
 
-  // ---- v4.1.0 #3 体重相对变化
+  // ---- #3 体重相对变化
   'weight.shiftNote': '近期身体状态变化较大，预测窗口已适当放宽。',
 
-  // ---- v4.1.0 #4 本地时区被动跳变
+  // ---- #4 本地时区被动跳变
   'tz.bannerText': '检测到跨时区变化，需要为本周期标记差旅或倒时差吗？',
   'tz.markAction': '标记差旅',
   'tz.dismissAction': '忽略',
 
-  // ---- v4.1.0 #5 进阶记录与自然观察（默认关闭 Opt-in）
+  // ---- #5 进阶记录与自然观察（默认关闭 Opt-in）
   'optin.section': '进阶记录（可选）',
   'optin.mucusTitle': '宫颈黏液观察',
   'optin.mucusSub': '默认关闭 · 开启后可在日历详情轻点记录',
@@ -898,7 +898,7 @@ const I18N_ZH_CN = {
   'mucus.eggwhite': '蛋清拉丝',
   'mucus.insNote': '结合近期自然观察，预测窗口已进一步收窄。',
 
-  // ---- v4.1.0 #6 摄像头 PPG 静息脉冲（默认关闭 Opt-in，仅 Android）
+  // ---- #6 摄像头 PPG 静息脉冲（默认关闭 Opt-in，仅 Android）
   'optin.ppgTitle': '晨起 PPG 静息脉冲',
   'optin.ppgSub': '默认关闭 · 仅使用期间本地解算，不保存画面',
   'ppg.title': '静息脉冲采集',

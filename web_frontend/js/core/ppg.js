@@ -25,7 +25,7 @@
     btnClose = null;
 
   let isOpenFlag = false,
-    phase = 'idle', // 'idle' | 'capturing' | 'accepted' | 'rejected' | 'error'
+    phase = 'idle', // 'idle' | 'requesting' | 'capturing' | 'accepted' | 'rejected' | 'error'
     sqiState = 'poor',
     progress = 0,
     liveSqi = 0,
@@ -95,11 +95,11 @@
     if (!bindEls()) return;
     paintRing();
     if (btnStart) btnStart.hidden = phase !== 'idle';
-    if (btnStop) btnStop.hidden = phase !== 'capturing';
+    if (btnStop) btnStop.hidden = phase !== 'capturing' && phase !== 'requesting';
     if (btnRetry) btnRetry.hidden = phase !== 'rejected' && phase !== 'error';
     if (btnDone) btnDone.hidden = phase !== 'accepted' && phase !== 'rejected' && phase !== 'error';
 
-    if (phase === 'idle') {
+    if (phase === 'idle' || phase === 'requesting') {
       if (valEl) valEl.textContent = String(durationSec);
       if (subEl) subEl.textContent = 's';
       if (stateEl) stateEl.textContent = t('ppg.guide');
@@ -143,14 +143,14 @@
 
   async function startCapture() {
     if (!bindEls()) return;
-    phase = 'capturing';
+    if (phase === 'requesting' || phase === 'capturing') return;
+    phase = 'requesting';
     sqiState = 'poor';
     progress = 0;
     liveSqi = 0;
     elapsedSec = 0;
     durationSec = DEFAULT_SEC;
     paintUi();
-    ensureLoop();
 
     let r = null;
     try {
@@ -158,8 +158,15 @@
     } catch (_) {
       r = null;
     }
-    if (!isOpenFlag) return;
-    if (!r || !r.ok || (r.data && r.data.started === false)) {
+    if (!isOpenFlag || phase !== 'requesting') {
+      if (r && r.ok && r.data && r.data.started === true) {
+        try {
+          core.api && core.api.ppg && core.api.ppg.stop();
+        } catch (_) {}
+      }
+      return;
+    }
+    if (!r || !r.ok || !r.data || r.data.started !== true) {
       stopLoop();
       phase = 'error';
       if (valEl) valEl.textContent = '—';
@@ -171,20 +178,25 @@
             : (r && r.message) || t('ppg.resultRejected');
       }
       paintUi();
+      return;
     }
+    phase = 'capturing';
+    paintUi();
+    ensureLoop();
   }
 
   async function stopCapture() {
     stopLoop();
-    try {
-      if (core.api && core.api.ppg) await core.api.ppg.stop();
-    } catch (_) {}
-    if (phase === 'capturing') {
-      phase = 'idle';
-      sqiState = 'poor';
-      progress = 0;
-      paintUi();
+    const wasActive = phase === 'capturing' || phase === 'requesting';
+    phase = 'idle';
+    sqiState = 'poor';
+    progress = 0;
+    if (wasActive) {
+      try {
+        if (core.api && core.api.ppg) await core.api.ppg.stop();
+      } catch (_) {}
     }
+    paintUi();
   }
 
   function open() {
@@ -214,7 +226,7 @@
   }
 
   function close() {
-    const wasCapturing = phase === 'capturing';
+    const wasCapturing = phase === 'capturing' || phase === 'requesting';
     isOpenFlag = false;
     stopLoop();
     if (wasCapturing) {
@@ -248,7 +260,8 @@
   }
 
   function onSample(p) {
-    if (!isOpenFlag || phase !== 'capturing' || !p) return;
+    if (!isOpenFlag || (phase !== 'capturing' && phase !== 'requesting') || !p) return;
+    if (phase === 'requesting') phase = 'capturing';
     if (typeof p.durationMs === 'number' && p.durationMs > 0) {
       durationSec = p.durationMs / 1000;
     }

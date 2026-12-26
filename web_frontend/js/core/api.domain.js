@@ -840,8 +840,18 @@ const installReal = function installReal() {
     },
     updateProfile: function (patch) {
       return rpc('vault.updateProfile', patch || {}).then(function (r) {
-        if (r && r.ok && r.data) applyVaultProfile(r.data, true);
-        return r;
+        if (!r || !r.ok) return r;
+        if (r.data) applyVaultProfile(r.data, true);
+        return A.hydrate().then(
+          function () {
+            core.commit('api');
+            return r;
+          },
+          function () {
+            core.commit('api');
+            return r;
+          }
+        );
       });
     },
     profile: function (patch) {

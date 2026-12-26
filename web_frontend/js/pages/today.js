@@ -875,7 +875,8 @@ function boot_today(core, PG) {
       k1Overdue._v2Bound = true;
       k1Overdue.onclick = e => {
         const r = e.currentTarget.getBoundingClientRect();
-        core.warpToDate(core.m.TODAY, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+        const c = curCycle(core.m);
+        core.warpToDate(c ? c.s : core.m.TODAY, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
       };
     }
   }
