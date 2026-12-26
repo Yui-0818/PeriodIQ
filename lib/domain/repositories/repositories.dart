@@ -46,12 +46,16 @@ final class BackupImportSummary {
   final int cyclesCount;
   final int predictionsCount;
   final int dailyRecordsCount;
+  final int weightLogsCount;
+  final int cycleSignalsCount;
   final String? snapshotId;
 
   const BackupImportSummary({
     required this.cyclesCount,
     required this.predictionsCount,
     required this.dailyRecordsCount,
+    this.weightLogsCount = 0,
+    this.cycleSignalsCount = 0,
     this.snapshotId,
   });
 
@@ -62,6 +66,8 @@ final class BackupImportSummary {
           cyclesCount == other.cyclesCount &&
           predictionsCount == other.predictionsCount &&
           dailyRecordsCount == other.dailyRecordsCount &&
+          weightLogsCount == other.weightLogsCount &&
+          cycleSignalsCount == other.cycleSignalsCount &&
           snapshotId == other.snapshotId;
 
   @override
@@ -69,6 +75,8 @@ final class BackupImportSummary {
         cyclesCount,
         predictionsCount,
         dailyRecordsCount,
+        weightLogsCount,
+        cycleSignalsCount,
         snapshotId,
       );
 
@@ -76,7 +84,10 @@ final class BackupImportSummary {
   String toString() =>
       'BackupImportSummary(cyclesCount: $cyclesCount, '
       'predictionsCount: $predictionsCount, '
-      'dailyRecordsCount: $dailyRecordsCount, snapshotId: $snapshotId)';
+      'dailyRecordsCount: $dailyRecordsCount, '
+      'weightLogsCount: $weightLogsCount, '
+      'cycleSignalsCount: $cycleSignalsCount, '
+      'snapshotId: $snapshotId)';
 }
 
 /// Abstract repository managing the single-user local encrypted vault,
@@ -89,6 +100,8 @@ abstract interface class VaultRepository {
     required String passphrase,
     CalendarDate? birthday,
     double? weightKg,
+    double? typicalCycleDays,
+    String? selfRegularity,
   });
 
   Future<VaultStatusSnapshot> unlock({required String passphrase});
@@ -131,6 +144,7 @@ abstract interface class CycleRepository {
   Future<Cycle> addCycle({
     required CalendarDate periodStart,
     CalendarDate? periodEnd,
+    int disruptorFlags = 0,
     String? note,
     CalendarDate? today,
   });
@@ -139,7 +153,14 @@ abstract interface class CycleRepository {
     required int id,
     required CalendarDate periodStart,
     CalendarDate? periodEnd,
+    int disruptorFlags = 0,
     String? note,
+    CalendarDate? today,
+  });
+
+  Future<Cycle> setCycleDisruptors({
+    required int id,
+    required int disruptorFlags,
     CalendarDate? today,
   });
 
@@ -264,4 +285,36 @@ abstract interface class DevicePrefsRepository {
   Future<void> save(DevicePrefs prefs);
 
   Future<void> reset();
+}
+
+/// Abstract repository for timestamped body-weight logs (`weight_logs`, `#3`).
+abstract interface class WeightLogRepository {
+  Future<List<WeightLog>> listWeightLogs({
+    CalendarDate? from,
+    CalendarDate? to,
+  });
+
+  Future<WeightLog> upsertWeightLog({
+    required CalendarDate recordedDate,
+    required double weightKg,
+  });
+
+  Future<bool> deleteWeightLog(CalendarDate recordedDate);
+}
+
+/// Abstract repository for causal multi-signal observations (`cycle_signals`,
+/// `#4 tz_offset_min`, `#5 cervical_mucus`, `#6 ppg_rhr`).
+abstract interface class CycleSignalRepository {
+  Future<List<CycleSignal>> listSignals({
+    String? signalType,
+    CalendarDate? from,
+    CalendarDate? to,
+  });
+
+  Future<CycleSignal> upsertSignal(CycleSignal signal);
+
+  Future<bool> deleteSignal({
+    required CalendarDate recordedDate,
+    required String signalType,
+  });
 }

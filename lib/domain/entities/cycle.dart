@@ -13,6 +13,7 @@ final class Cycle {
   final double? cycleLength;
   final int? periodDays;
   final bool isAnomalous;
+  final int disruptorFlags;
   final String? note;
   final String? createdAtUtc;
 
@@ -23,9 +24,17 @@ final class Cycle {
     this.cycleLength,
     this.periodDays,
     this.isAnomalous = false,
+    this.disruptorFlags = 0,
     this.note,
     this.createdAtUtc,
   }) {
+    if (disruptorFlags < 0) {
+      throw ArgumentError.value(
+        disruptorFlags,
+        'disruptorFlags',
+        'disruptorFlags must be a non-negative bitmask',
+      );
+    }
     if (periodEnd == null && periodDays != null) {
       throw ArgumentError.value(
         periodDays,
@@ -53,6 +62,7 @@ final class Cycle {
     int? periodDays,
     bool clearPeriodDays = false,
     bool? isAnomalous,
+    int? disruptorFlags,
     String? note,
     bool clearNote = false,
     String? createdAtUtc,
@@ -65,6 +75,7 @@ final class Cycle {
       cycleLength: clearCycleLength ? null : (cycleLength ?? this.cycleLength),
       periodDays: clearPeriodDays ? null : (periodDays ?? this.periodDays),
       isAnomalous: isAnomalous ?? this.isAnomalous,
+      disruptorFlags: disruptorFlags ?? this.disruptorFlags,
       note: clearNote ? null : (note ?? this.note),
       createdAtUtc:
           clearCreatedAtUtc ? null : (createdAtUtc ?? this.createdAtUtc),
@@ -81,6 +92,7 @@ final class Cycle {
           cycleLength == other.cycleLength &&
           periodDays == other.periodDays &&
           isAnomalous == other.isAnomalous &&
+          disruptorFlags == other.disruptorFlags &&
           note == other.note &&
           createdAtUtc == other.createdAtUtc;
 
@@ -92,6 +104,7 @@ final class Cycle {
         cycleLength,
         periodDays,
         isAnomalous,
+        disruptorFlags,
         note,
         createdAtUtc,
       );
@@ -100,5 +113,6 @@ final class Cycle {
   String toString() =>
       'Cycle(id: $id, periodStart: $periodStart, periodEnd: $periodEnd, '
       'cycleLength: $cycleLength, periodDays: $periodDays, '
-      'isAnomalous: $isAnomalous, note: $note, createdAtUtc: $createdAtUtc)';
+      'isAnomalous: $isAnomalous, disruptorFlags: $disruptorFlags, '
+      'note: $note, createdAtUtc: $createdAtUtc)';
 }

@@ -70,6 +70,7 @@ abstract final class CycleDerivedCalculator {
           cycleLength: cycleLength,
           periodDays: periodDays,
           isAnomalous: isAnomalous,
+          disruptorFlags: cycle.disruptorFlags,
           note: cycle.note,
           createdAtUtc: cycle.createdAtUtc,
         ),
