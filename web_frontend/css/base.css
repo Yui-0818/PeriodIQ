@@ -72,7 +72,7 @@ body.piq-ime #pg-cal main,body.piq-ime #pg-journal main,body.piq-ime #pg-you mai
 #app{position:relative}.page{position:relative;min-height:100dvh;display:none}.page.cur{display:block}.page.leaving,.page.entering{display:block;position:fixed;left:0;top:0;right:0;bottom:0;min-height:0;overflow:hidden}.page.leaving{z-index:1}.page.entering{z-index:2}
 .pgi{position:relative;z-index:1}.page.entering{will-change:opacity}.page.entering .pgi{will-change:transform;transform-origin:50% calc(50dvh - var(--shell-h,0px) * .5)}.page.leaving .pgi{will-change:transform,opacity}body.busy .page{pointer-events:none}
 #fx{position:fixed;left:0;top:0;width:100%;height:100%;z-index:15;pointer-events:none}
-/* ---- v4.1.0 #6 Strict Monochrome PPG Capture Sheet (ZERO accent colors; ink/bg/hl only) ---- */
+/* ---- #6 Strict Monochrome PPG Capture Sheet (ZERO accent colors; ink/bg/hl only) ---- */
 body.ppg-open{overflow:hidden}
 #ppg-sheet{position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:max(20px,var(--sai-top)) 18px max(24px,var(--sai-bottom));background:rgba(var(--bg),.88);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 #ppg-sheet[hidden]{display:none!important}

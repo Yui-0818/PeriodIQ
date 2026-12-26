@@ -860,7 +860,7 @@ const I18N_ES = {
   'tra.anomG5.one': 'Un período dura {v} día, fuera del rango habitual.',
   'tra.anomG5.other': 'Un período dura {v} días, fuera del rango habitual.',
 
-  // ---- v4.1.0 S1 referencia inicial opcional
+  // ---- S1 referencia inicial opcional
   's1.title': '¿Intervalo habitual?',
   's1.daysLabel': 'Días típicos del ciclo',
   's1.regLabel': '¿Qué tan regular suele ser?',
@@ -870,7 +870,7 @@ const I18N_ES = {
   's1.skip': 'Omitir',
   's1.priorNote': 'Basado en referencia inicial; se ajusta solo con registros',
 
-  // ---- v4.1.0 #1 marcas de alteración del ciclo
+  // ---- #1 marcas de alteración del ciclo
   'disrupt.toggle': '¿Algo inusual en este ciclo?',
   'disrupt.illness': 'Enfermedad o fiebre',
   'disrupt.hormonal': 'Medicación hormonal',
@@ -880,15 +880,15 @@ const I18N_ES = {
   'disrupt.overdueCta': 'Marcar factor inusual',
   'disrupt.insNote': 'Los ciclos marcados no alteran las estimaciones habituales.',
 
-  // ---- v4.1.0 #3 variación relativa de peso
+  // ---- #3 variación relativa de peso
   'weight.shiftNote': 'Hubo cambios recientes más amplios; la ventana se amplió suavemente.',
 
-  // ---- v4.1.0 #4 cambio pasivo de zona horaria
+  // ---- #4 cambio pasivo de zona horaria
   'tz.bannerText': 'Se detectó un cambio de zona horaria. ¿Marcar viaje en este ciclo?',
   'tz.markAction': 'Marcar viaje',
   'tz.dismissAction': 'Ignorar',
 
-  // ---- v4.1.0 #5 observación natural opcional (apagada por defecto)
+  // ---- #5 observación natural opcional (apagada por defecto)
   'optin.section': 'Señales opcionales',
   'optin.mucusTitle': 'Observación de moco cervical',
   'optin.mucusSub': 'Desactivado por defecto · añade una barra simple en Calendario',
@@ -898,7 +898,7 @@ const I18N_ES = {
   'mucus.eggwhite': 'Clara de huevo',
   'mucus.insNote': 'Las observaciones recientes ayudaron a afinar esta ventana.',
 
-  // ---- v4.1.0 #6 PPG con cámara (apagado por defecto, solo Android)
+  // ---- #6 PPG con cámara (apagado por defecto, solo Android)
   'optin.ppgTitle': 'Pulso PPG matutino',
   'optin.ppgSub': 'Desactivado por defecto · cálculo local sin guardar imagen',
   'ppg.title': 'Lectura de pulso en reposo',
