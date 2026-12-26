@@ -200,6 +200,26 @@ function boot_hist(core, PG) {
     `<span class="ms"><span class="mv"><b>${esc(txt)}</b></span><span class="ml">${t(lk)}</span></span>`;
 
   const ent = (o, i) => {
+    const ongoing = isOngoing(o);
+    const ms =
+      [
+        ongoing ? mvText(t('hist.inProgress'), 'hist.wPeriod') : PN[i] ? mv(PN[i], 'ui.dayW', 'hist.wPeriod') : '',
+        i == 0 && (OPEN || ongoing)
+          ? mv(TD + 1, 'ui.dayW', 'hist.wSoFar')
+          : fin(o.len)
+            ? mv(o.len, 'ui.dayW', 'hist.wCycLen')
+            : ''
+      ].join('') || mv(1, 'ui.recordW', 'hist.wLogged');
+    return `<article class="en" data-i="${i}"><button class="hd" aria-expanded="false" aria-controls="d${i}"><span class="eb">${esc(
+      o.eb
+    )}</span><span class="dn" role="img" aria-label="${esc(o.eb)}">${[...String(o.dn)]
+      .map((c, j) => `<i style="--k:${j}">${esc(c)}</i>`)
+      .join('')}</span>
+<span class="row">${ms}<span class="pl"></span></span><span class="ul"></span></button>
+<div class="dt" id="d${i}"><div class="gp glass"><div class="gi"></div></div></div></article>`;
+  };
+
+  function entDetailHtml(o, i) {
     const ongoing = isOngoing(o),
       F = PN[i] || ongoing || logged(o) ? flv(o) : [],
       lg = F.filter(v => v != null),
@@ -280,23 +300,16 @@ function boot_hist(core, PG) {
             : ''
         }`
       );
-    const ms =
-      [
-        ongoing ? mvText(t('hist.inProgress'), 'hist.wPeriod') : PN[i] ? mv(PN[i], 'ui.dayW', 'hist.wPeriod') : '',
-        i == 0 && (OPEN || ongoing)
-          ? mv(TD + 1, 'ui.dayW', 'hist.wSoFar')
-          : fin(o.len)
-            ? mv(o.len, 'ui.dayW', 'hist.wCycLen')
-            : ''
-      ].join('') || mv(1, 'ui.recordW', 'hist.wLogged');
-    return `<article class="en" data-i="${i}"><button class="hd" aria-expanded="false" aria-controls="d${i}"><span class="eb">${esc(
-      o.eb
-    )}</span><span class="dn" role="img" aria-label="${esc(o.eb)}">${[...String(o.dn)]
-      .map((c, j) => `<i style="--k:${j}">${esc(c)}</i>`)
-      .join('')}</span>
-<span class="row">${ms}<span class="pl"></span></span><span class="ul"></span></button>
-<div class="dt" id="d${i}"><div class="gp glass"><div class="gi">${head}${fb}${pb}${mb}${sy}</div></div></div></article>`;
-  };
+    return `${head}${fb}${pb}${mb}${sy}`;
+  }
+
+  function hydrateEntryDetail(i) {
+    const en = ens[i];
+    if (!en || en._hyd === dataRev || !R[i]) return;
+    const gi = en.querySelector('.gi');
+    if (gi) gi.innerHTML = entDetailHtml(R[i], i);
+    en._hyd = dataRev;
+  }
 
   const emptyHTML = () =>
     `<div class="x-empty"><div class="eb">${t('hist.eb1')}</div><b>0</b><h2>${t('hist.eh2')}</h2><p>${t('hist.ep')}</p></div>`;
@@ -398,7 +411,7 @@ function boot_hist(core, PG) {
     glass = $$('.glass');
     cycGp = PG.querySelector('#cyp .gp');
     dataRev++;
-    hds.forEach((h, i) => (h.onclick = () => toggle(i)));
+    hds.forEach((h, i) => (h.onclick = () => { hydrateEntryDetail(i); toggle(i); }));
     ens.forEach(e => io.observe(e));
     const mn = NC ? Math.min(...DUR) : 0,
       mx = NC ? Math.max(...DUR) : 0;
@@ -1757,20 +1770,28 @@ function boot_hist(core, PG) {
     spy += (py - spy) * 0.08;
     const gx = spx * SW,
       gy = spy * SH;
-    for (let i = 0; i < glassRects.length; i++) {
-      const { el, r } = glassRects[i];
-      if (r.width < 2 || r.height < 2) continue;
-      if (r.bottom < 0 || r.top > SH) continue;
-      core.glassLight(
-        el,
-        gx - r.left,
-        gy - r.top,
-        Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
-        r.width,
-        r.height
-      );
+    if (!entering) {
+      for (let i = 0; i < glassRects.length; i++) {
+        const { el, r } = glassRects[i];
+        if (r.width < 2 || r.height < 2) continue;
+        if (r.bottom < 0 || r.top > SH) continue;
+        core.glassLight(
+          el,
+          gx - r.left,
+          gy - r.top,
+          Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
+          r.width,
+          r.height
+        );
+      }
+      if (dm) {
+        const dmS = (30 + 12 * Math.min(1, Math.abs(sv) / 900) + 8 * oa.reduce((m, v) => Math.max(m, v), 0)).toFixed(1);
+        if (dm._sc !== dmS) {
+          dm._sc = dmS;
+          dm.setAttribute('scale', dmS);
+        }
+      }
     }
-    if (dm) dm.setAttribute('scale', (30 + 12 * Math.min(1, Math.abs(sv) / 900) + 8 * oa.reduce((m, v) => Math.max(m, v), 0)).toFixed(1));
     const h = clamp(sy / 320),
       tTr = reduce ? 'none' : `translate3d(0,${(sy * 0.38).toFixed(1)}px,0) scale(${(1 - 0.14 * h).toFixed(3)})`,
       tOp = (1 - 1.1 * h).toFixed(3),

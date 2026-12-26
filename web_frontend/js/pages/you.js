@@ -198,32 +198,6 @@ function boot_you(core, PG) {
     bday = PG.querySelector('#bday'),
     wkg = PG.querySelector('#wkg'),
     ncnt = $('#ncnt');
-  let ypDays = null,
-    ypReg = null;
-  function syncProfilePriorChips() {
-    PG.querySelectorAll('[data-yp-days]').forEach(b => {
-      b.setAttribute('aria-pressed', Number(b.dataset.ypDays) === ypDays ? 'true' : 'false');
-    });
-    PG.querySelectorAll('[data-yp-reg]').forEach(b => {
-      b.setAttribute('aria-pressed', b.dataset.ypReg === ypReg ? 'true' : 'false');
-    });
-  }
-  PG.querySelectorAll('[data-yp-days]').forEach(b => {
-    b.onclick = () => {
-      const val = Number(b.dataset.ypDays);
-      ypDays = ypDays === val ? null : val;
-      syncProfilePriorChips();
-      core.buzz(5);
-    };
-  });
-  PG.querySelectorAll('[data-yp-reg]').forEach(b => {
-    b.onclick = () => {
-      const val = b.dataset.ypReg;
-      ypReg = ypReg === val ? null : val;
-      syncProfilePriorChips();
-      core.buzz(5);
-    };
-  });
   const syncBdayEmpty = () => {
     if (bday) bday.classList.toggle('is-empty', !(bday.value || '').trim());
   };
@@ -1585,9 +1559,6 @@ function boot_you(core, PG) {
       nin.value = prof.name || '';
       if (bday) bday.value = prof.birthday || '';
       if (wkg) wkg.value = prof.weightKg != null ? String(prof.weightKg) : '';
-      ypDays = prof.typicalCycleDays != null ? prof.typicalCycleDays : null;
-      ypReg = prof.selfRegularity || null;
-      syncProfilePriorChips();
       syncBdayEmpty();
       count();
       preview();
@@ -1624,9 +1595,6 @@ function boot_you(core, PG) {
       nin.value = prof.name || '';
       if (bday) bday.value = prof.birthday || '';
       if (wkg) wkg.value = prof.weightKg != null ? String(prof.weightKg) : '';
-      ypDays = prof.typicalCycleDays != null ? prof.typicalCycleDays : null;
-      ypReg = prof.selfRegularity || null;
-      syncProfilePriorChips();
       syncBdayEmpty();
       count();
       preview();
@@ -1722,9 +1690,7 @@ function boot_you(core, PG) {
             doSave({
               nickname: '',
               birthday: birthdayVal,
-              weightKg: weightVal,
-              typicalCycleDays: ypDays,
-              selfRegularity: ypReg
+              weightKg: weightVal
             })
         })
       });
@@ -1737,9 +1703,7 @@ function boot_you(core, PG) {
     await doSave({
       nickname: name,
       birthday: birthdayVal,
-      weightKg: weightVal,
-      typicalCycleDays: ypDays,
-      selfRegularity: ypReg
+      weightKg: weightVal
     });
   };
   av.onclick = () => {
@@ -1796,7 +1760,8 @@ function boot_you(core, PG) {
     avlab = $('#avlab');
   function paintVersion() {
     const pv = core.platform && typeof core.platform.versionName === 'function' ? core.platform.versionName() : '';
-    const v = pv || (typeof core.api._version === 'string' && core.api._version ? core.api._version : '');
+    const raw = pv || (typeof core.api._version === 'string' && core.api._version ? core.api._version : '');
+    const v = String(raw || '').split('+')[0].trim();
     aver.textContent = v || '—';
     avlab.textContent = v ? t('you.version') : t('you.versionNA');
   }
@@ -2140,9 +2105,6 @@ function boot_you(core, PG) {
     nin.value = '';
     if (bday) bday.value = '';
     if (wkg) wkg.value = '';
-    ypDays = null;
-    ypReg = null;
-    syncProfilePriorChips();
     syncBdayEmpty();
     customSeed = null;
     count();
@@ -2788,44 +2750,54 @@ function boot_you(core, PG) {
         ob = ot + os.h;
       }
       const activeSat = oi >= 0 ? oi : lastActiveSat;
-      for (let i = 0; i < sats.length; i++) {
-        if (mobExpanding) continue;
-        const s = sats[i],
-          glThr = oi >= 0 && i === oi ? 0.003 : 0.008;
-        if (isMob && Math.abs(state.spx - (s._glPx ?? -9)) < glThr && Math.abs(state.spy - (s._glPy ?? -9)) < glThr) continue;
-        const l = sr.left + s.cx - s.w / 2,
-          tp = sr.top + s.cy - s.h / 2;
-        if (tp + s.h < 0 || tp > state.SH) continue;
-        if (fullyOpen && i !== oi) {
-          const scx = sr.left + s.cx,
-            scy = sr.top + s.cy;
-          if (scx >= ol && scx <= or2 && scy >= ot && scy <= ob) continue;
+      const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+      const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
+      if (!inTrans) {
+        for (let i = 0; i < sats.length; i++) {
+          if (mobExpanding) continue;
+          const s = sats[i],
+            glThr = oi >= 0 && i === oi ? 0.003 : 0.008;
+          if (isMob && Math.abs(state.spx - (s._glPx ?? -9)) < glThr && Math.abs(state.spy - (s._glPy ?? -9)) < glThr) continue;
+          const l = sr.left + s.cx - s.w / 2,
+            tp = sr.top + s.cy - s.h / 2;
+          if (tp + s.h < 0 || tp > state.SH) continue;
+          if (fullyOpen && i !== oi) {
+            const scx = sr.left + s.cx,
+              scy = sr.top + s.cy;
+            if (scx >= ol && scx <= or2 && scy >= ot && scy <= ob) continue;
+          }
+          s._glPx = state.spx;
+          s._glPy = state.spy;
+          setGlassLight(s.el, gx - l, gy - tp, skipRim ? NaN : Math.atan2(gy - tp - s.h / 2, gx - l - s.w / 2) * 57.3 + 90, s.w, s.h);
         }
-        s._glPx = state.spx;
-        s._glPy = state.spy;
-        setGlassLight(s.el, gx - l, gy - tp, skipRim ? NaN : Math.atan2(gy - tp - s.h / 2, gx - l - s.w / 2) * 57.3 + 90, s.w, s.h);
-      }
-      for (let i = 0; i < otherRects.length; i++) {
-        const oRec = otherRects[i],
-          { el, r } = oRec;
-        if (isMob && Math.abs(state.spx - (oRec._glPx ?? -9)) < 0.008 && Math.abs(state.spy - (oRec._glPy ?? -9)) < 0.008) continue;
-        const isMobAv = isMob && el === av,
-          rl = isMobAv ? sr.left + state.avCX - state.avS / 2 : r ? r.left : 0,
-          rt = isMobAv ? sr.top + state.avCY - state.avS / 2 : r ? r.top : 0,
-          rw = isMobAv ? state.avS : r ? r.width : 0,
-          rh = isMobAv ? state.avS : r ? r.height : 0;
-        if ((!isMobAv && !r) || rt + rh < 0 || rt > state.SH) continue;
-        if (fullyOpen) {
-          const rcx = rl + rw * 0.5,
-            rcy = rt + rh * 0.5;
-          if (rcx >= ol && rcx <= or2 && rcy >= ot && rcy <= ob) continue;
+        for (let i = 0; i < otherRects.length; i++) {
+          const oRec = otherRects[i],
+            { el, r } = oRec;
+          if (isMob && Math.abs(state.spx - (oRec._glPx ?? -9)) < 0.008 && Math.abs(state.spy - (oRec._glPy ?? -9)) < 0.008) continue;
+          const isMobAv = isMob && el === av,
+            rl = isMobAv ? sr.left + state.avCX - state.avS / 2 : r ? r.left : 0,
+            rt = isMobAv ? sr.top + state.avCY - state.avS / 2 : r ? r.top : 0,
+            rw = isMobAv ? state.avS : r ? r.width : 0,
+            rh = isMobAv ? state.avS : r ? r.height : 0;
+          if ((!isMobAv && !r) || rt + rh < 0 || rt > state.SH) continue;
+          if (fullyOpen) {
+            const rcx = rl + rw * 0.5,
+              rcy = rt + rh * 0.5;
+            if (rcx >= ol && rcx <= or2 && rcy >= ot && rcy <= ob) continue;
+          }
+          oRec._glPx = state.spx;
+          oRec._glPy = state.spy;
+          setGlassLight(el, gx - rl, gy - rt, Math.atan2(gy - rt - rh / 2, gx - rl - rw / 2) * 57.3 + 90, rw, rh);
         }
-        oRec._glPx = state.spx;
-        oRec._glPy = state.spy;
-        setGlassLight(el, gx - rl, gy - rt, Math.atan2(gy - rt - rh / 2, gx - rl - rw / 2) * 57.3 + 90, rw, rh);
       }
     }
-    if (dm && !isMob) dm.setAttribute('scale', (30 + 12 * (oi >= 0 ? 1 : 0) * state.pm + 10 * Math.min(1, Math.abs(state.imp) + state.waves.length * 0.3)).toFixed(1));
+    if (dm && !isMob && !(typeof PIQPerf !== 'undefined' && PIQPerf.isTransitioning && PIQPerf.isTransitioning())) {
+      const dmS = (30 + 12 * (oi >= 0 ? 1 : 0) * state.pm + 10 * Math.min(1, Math.abs(state.imp) + state.waves.length * 0.3)).toFixed(1);
+      if (dm._sc !== dmS) {
+        dm._sc = dmS;
+        dm.setAttribute('scale', dmS);
+      }
+    }
     if (state.holding || state.hp > 0) {
       state.hp = clamp(state.hp + (state.holding ? rdt / 1.4 : -rdt * 2.4));
       state.hb.style.setProperty('--p', state.hp.toFixed(3));
@@ -2944,9 +2916,6 @@ function boot_you(core, PG) {
       nin.value = prof.name || '';
       if (bday) bday.value = prof.birthday || '';
       if (wkg) wkg.value = prof.weightKg != null ? String(prof.weightKg) : '';
-      ypDays = prof.typicalCycleDays != null ? prof.typicalCycleDays : null;
-      ypReg = prof.selfRegularity || null;
-      syncProfilePriorChips();
       syncBdayEmpty();
       count();
       preview();

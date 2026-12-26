@@ -249,6 +249,10 @@ const applyHydrate = function applyHydrate(h) {
   });
   HP = (h && h.predictions) || null;
   SNAPSHOT = (h && h.snapshot) || null;
+  if (SNAPSHOT && typeof SNAPSHOT === 'object') {
+    const td = SNAPSHOT.traceDiagnostics;
+    SNAPSHOT.traceDiagnostics = td && typeof td === 'object' && !Array.isArray(td) ? td : null;
+  }
   m.v2Meta = {
     modelVersion: SNAPSHOT && typeof SNAPSHOT.modelVersion === 'string' ? SNAPSHOT.modelVersion : null,
     activeModalityMask:
@@ -551,6 +555,10 @@ const clearAllSensitiveState = function clearAllSensitiveState() {
   P.clear();
   for (const k in LOG) delete LOG[k];
   HP = null;
+  if (SNAPSHOT && typeof SNAPSHOT === 'object') {
+    SNAPSHOT.traceDiagnostics = null;
+    SNAPSHOT.trace = null;
+  }
   SNAPSHOT = null;
   m.v2Meta = {
     modelVersion: null,
