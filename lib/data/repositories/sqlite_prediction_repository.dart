@@ -204,6 +204,67 @@ final class SqlitePredictionRepository implements PredictionRepository {
     return res.latestPrediction;
   }
 
+  /// Replaces ONLY unverified prediction rows (`actual_date IS NULL`) with the
+  /// latest prediction computed at [today], strictly preserving all verified
+  /// rows (`actual_date IS NOT NULL`).
+  ///
+  /// Invoked after S1 prior, `#3` weight, `#4` timezone, `#5` mucus, or
+  /// accepted `#6` PPG updates so `getCurrentFutureWindow` /
+  /// `analysis.snapshot.currentFuturePrediction` never stay stale.
+  Future<Prediction?> refreshUnverifiedPrediction({
+    required CalendarDate today,
+    required CyclePredictionEngine engine,
+  }) async {
+    final db = _vault.requireOpenDatabase();
+    return db.runInTransaction((Database raw) {
+      final latestCycle = _readLatestCycleSync(raw);
+      if (latestCycle == null) {
+        return null;
+      }
+
+      final context = _buildPredictionContextSync(raw, engine, today);
+      final fresh = engine.predict(context);
+      if (fresh == null) {
+        return _readLatestPredictionSync(raw);
+      }
+
+      final existingRows = raw.select(
+        'SELECT * FROM predictions WHERE actual_date IS NULL '
+        'ORDER BY created_at DESC, id DESC LIMIT 1;',
+      );
+      if (existingRows.isNotEmpty) {
+        final existing = SqliteRowMappers.predictionFromRow(existingRows.first);
+        final bool unchanged = existing.predictedDate == fresh.predictedDate &&
+            existing.predictedStartLower == fresh.windowLower &&
+            existing.predictedStartUpper == fresh.windowUpper &&
+            (existing.confidence - fresh.confidence).abs() <= 1e-9 &&
+            existing.modelVersion == fresh.modelVersion &&
+            existing.modelParamsJson == fresh.modelParamsJson;
+        if (unchanged) {
+          return existing;
+        }
+      }
+
+      raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
+      final nowUtc = PyMath.formatSqliteUtc(_clock());
+      final newId = SqliteRowMappers.insertPrediction(
+        raw,
+        result: fresh,
+        createdAtUtc: nowUtc,
+      );
+      return Prediction(
+        id: newId,
+        predictedDate: fresh.predictedDate,
+        predictedStartLower: fresh.windowLower,
+        predictedStartUpper: fresh.windowUpper,
+        confidence: fresh.confidence,
+        modelVersion: fresh.modelVersion,
+        modelParamsJson: fresh.modelParamsJson,
+        createdAtUtc: nowUtc,
+      );
+    });
+  }
+
   /// Ensures the latest prediction is fresh (appending a NEW row with
   /// `stale_correction` metadata if stale, NEVER updating the old row's
   /// `predicted_date`), and self-heals `model_params` cache drift.

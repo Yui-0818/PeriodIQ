@@ -19,6 +19,7 @@ import '../app/state/vault_session_notifier.dart';
 import '../core/calendar_date.dart';
 import '../core/ppg_signal_processor.dart';
 import '../data/prefs/device_prefs_store.dart';
+import '../data/repositories/sqlite_prediction_repository.dart';
 import '../domain/algo/algo_eval.dart';
 import '../domain/algo/v2/contracts_v2.dart';
 import '../domain/entities/entities.dart';
@@ -1180,6 +1181,14 @@ final class BridgeDispatcher {
             ),
           );
       if (accepted && _container.read(vaultSessionProvider).isUnlocked) {
+        final PredictionRepository predRepo =
+            _container.read(predictionRepositoryProvider);
+        if (predRepo is SqlitePredictionRepository) {
+          await predRepo.refreshUnverifiedPrediction(
+            today: today,
+            engine: _container.read(cyclePredictionEngineProvider),
+          );
+        }
         await _container.read(cycleDataProvider.notifier).refreshAll();
       }
     } catch (_) {

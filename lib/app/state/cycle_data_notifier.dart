@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/calendar_date.dart';
 import '../../data/prefs/device_prefs_store.dart';
+import '../../data/repositories/sqlite_prediction_repository.dart';
 import '../../domain/algo/algo_eval.dart';
 import '../../domain/algo/cycle_prediction_engine.dart';
 import '../../domain/algo/prediction_result.dart';
@@ -446,6 +447,17 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
     return updated;
   }
 
+  Future<void> _refreshPredictionForSignalChange() async {
+    final PredictionRepository predRepo =
+        ref.read(predictionRepositoryProvider);
+    if (predRepo is SqlitePredictionRepository) {
+      await predRepo.refreshUnverifiedPrediction(
+        today: today,
+        engine: ref.read(cyclePredictionEngineProvider),
+      );
+    }
+  }
+
   Future<WeightLog> upsertWeightLog({
     required CalendarDate recordedDate,
     required double weightKg,
@@ -455,6 +467,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
               recordedDate: recordedDate,
               weightKg: weightKg,
             );
+    await _refreshPredictionForSignalChange();
     await refreshAll();
     return saved;
   }
@@ -463,6 +476,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
     final bool deleted =
         await ref.read(weightLogRepositoryProvider).deleteWeightLog(recordedDate);
     if (deleted) {
+      await _refreshPredictionForSignalChange();
       await refreshAll();
     }
     return deleted;
@@ -478,6 +492,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         recordedDate: recordedDate,
         signalType: CycleSignal.typeCervicalMucus,
       );
+      await _refreshPredictionForSignalChange();
       await refreshAll();
       return null;
     }
@@ -489,6 +504,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         accepted: true,
       ),
     );
+    await _refreshPredictionForSignalChange();
     await refreshAll();
     return saved;
   }
@@ -568,6 +584,9 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
       }
     }
 
+    if (jumpDetected) {
+      await _refreshPredictionForSignalChange();
+    }
     await refreshAll();
     return (
       jumpDetected: true,
@@ -747,6 +766,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
     if (_isUnlocked) {
       state = state.copyWith(profile: updated);
       ref.read(vaultSessionProvider.notifier).syncNickname(updated.nickname);
+      await _refreshPredictionForSignalChange();
       await refreshAll();
     }
     return updated;

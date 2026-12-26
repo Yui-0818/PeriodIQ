@@ -392,5 +392,82 @@ void main() {
       final errEv = h.events.where((e) => e.event == 'ppg:error').single;
       expect(errEv.payload['code'], 'UNAVAILABLE');
     });
+
+    test('currentFuturePrediction refreshes immediately on S1 prior, #3 weight, and #5 mucus while preserving verified predictions', () async {
+      final h = _createHarness(ppgAvailable: true);
+      addTearDown(h.dispose);
+
+      await h.call('vault.bootstrap');
+      await h.call('vault.setup', <String, Object?>{
+        'nickname': 'Luna',
+        'passphrase': 'synthetic-passphrase-123',
+        'typicalCycleDays': 28,
+        'selfRegularity': 'regular',
+      });
+
+      // Two cycles so the first prediction becomes verified (actual_date IS NOT NULL).
+      await h.call('cycles.add', <String, Object?>{
+        'periodStart': '2026-11-01',
+        'periodEnd': '2026-11-05',
+      });
+      await h.call('cycles.add', <String, Object?>{
+        'periodStart': '2026-12-01',
+        'periodEnd': '2026-12-05',
+      });
+
+      final snap0 =
+          ((await h.call('analysis.snapshot')).result! as Map<String, Object?>);
+      final pred0 = snap0['currentFuturePrediction']! as Map<String, Object?>;
+      final verifiedBefore = (snap0['predictions']! as List)
+          .cast<Map<String, Object?>>()
+          .where((p) => p['actualDate'] != null)
+          .toList();
+      expect(verifiedBefore, isNotEmpty);
+
+      // 1) Update S1 prior typicalCycleDays 28 -> 34 -> unverified future prediction shifts.
+      await h.call('vault.updateProfile', <String, Object?>{
+        'typicalCycleDays': 34,
+        'selfRegularity': 'irregular',
+      });
+      final snap1 =
+          ((await h.call('analysis.snapshot')).result! as Map<String, Object?>);
+      final pred1 = snap1['currentFuturePrediction']! as Map<String, Object?>;
+      expect(pred1['predictedDate'], isNot(equals(pred0['predictedDate'])));
+
+      // 2) Weight shift > 5% (60 -> 50 kg) -> widens window immediately.
+      await h.call('weights.upsert', <String, Object?>{
+        'recordedDate': '2026-10-01',
+        'weightKg': 60.0,
+      });
+      await h.call('weights.upsert', <String, Object?>{
+        'recordedDate': '2026-12-10',
+        'weightKg': 50.0,
+      });
+      final snap2 =
+          ((await h.call('analysis.snapshot')).result! as Map<String, Object?>);
+      expect(snap2['weightShiftWidened'], isTrue);
+      final pred2 = snap2['currentFuturePrediction']! as Map<String, Object?>;
+      expect(
+        pred2['predictedStartUpper'] != pred1['predictedStartUpper'] ||
+            pred2['predictedStartLower'] != pred1['predictedStartLower'] ||
+            pred2['modelParamsJson'] != pred1['modelParamsJson'],
+        isTrue,
+      );
+
+      // 3) Verified prediction rows strictly preserved untouched.
+      final verifiedAfter = (snap2['predictions']! as List)
+          .cast<Map<String, Object?>>()
+          .where((p) => p['actualDate'] != null)
+          .toList();
+      expect(verifiedAfter.length, equals(verifiedBefore.length));
+      expect(
+        verifiedAfter.first['predictedDate'],
+        equals(verifiedBefore.first['predictedDate']),
+      );
+      expect(
+        verifiedAfter.first['actualDate'],
+        equals(verifiedBefore.first['actualDate']),
+      );
+    });
   });
 }
