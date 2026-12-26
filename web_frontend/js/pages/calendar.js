@@ -396,7 +396,9 @@ function boot_cal(core, PG) {
     orbStops = [...PG.querySelectorAll('#orb-cal-panel [data-s1-days]')],
     orbWaves = [...PG.querySelectorAll('#orb-cal-panel [data-s1-reg]')],
     ppgRow = PG.querySelector('#ppg-optin-row'),
-    ppgBtn = PG.querySelector('#s-ppg');
+    ppgBtn = PG.querySelector('#s-ppg'),
+    ppgInfoBtn = PG.querySelector('#ppg-optin-info-btn'),
+    ppgInfoPop = PG.querySelector('#ppg-optin-info-pop');
   const ORB_MIN = 18,
     ORB_MAX = 60,
     ORB_ARC_LEN = 228;
@@ -483,9 +485,43 @@ function boot_cal(core, PG) {
     paintCalPpg();
   }
 
+  function closePpgInfo(instant) {
+    if (!ppgInfoPop) return;
+    if (instant || ppgInfoPop.hidden) {
+      if (ppgInfoBtn) ppgInfoBtn.setAttribute('aria-expanded', 'false');
+      if (typeof ppgInfoPop.getAnimations === 'function') {
+        try {
+          ppgInfoPop.getAnimations().forEach(a => {
+            a.onfinish = null;
+            a.cancel();
+          });
+        } catch (_) {}
+      }
+      ppgInfoPop.hidden = true;
+      ppgInfoPop.style.clipPath = '';
+      ppgInfoPop.style.opacity = '';
+      ppgInfoPop.style.transform = '';
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(ppgInfoPop, false, {
+        trigger: ppgInfoBtn,
+        tier: 'popover',
+        durClose: 200,
+        onClose: () => {
+          rectDirty = true;
+        }
+      });
+    } else {
+      if (ppgInfoBtn) ppgInfoBtn.setAttribute('aria-expanded', 'false');
+      ppgInfoPop.hidden = true;
+    }
+  }
+
   function paintCalPpg() {
     const canPpg = !!(core.platform && typeof core.platform.has === 'function' && core.platform.has('supportsPpg'));
     if (ppgRow) ppgRow.hidden = !canPpg;
+    if (!canPpg) closePpgInfo(true);
     if (ppgBtn && canPpg && core.api && typeof core.api.devicePrefs === 'function') {
       const dp = core.api.devicePrefs();
       ppgBtn.setAttribute('aria-checked', dp && dp.ppgEnabled ? 'true' : 'false');
@@ -516,6 +552,7 @@ function boot_cal(core, PG) {
     if (!orbPanel || !orbBtn) return;
     orbOpen = false;
     clearTimeout(orbSaveTm);
+    closePpgInfo(true);
     if (instant) {
       orbPanel.hidden = true;
       orbBtn.setAttribute('aria-expanded', 'false');
@@ -547,6 +584,7 @@ function boot_cal(core, PG) {
       const next = orbPanel.hidden || orbBtn.getAttribute('aria-expanded') !== 'true';
       orbOpen = next;
       if (next) syncOrbitalFromProfile();
+      else closePpgInfo(true);
       if (next && core.glassLightPrime) core.glassLightPrime(orbPanel);
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(orbPanel, next, {
@@ -669,6 +707,33 @@ function boot_cal(core, PG) {
       wave(r.left + r.width / 2, r.top + r.height / 2);
       buzz(6);
       commitOrbital(true);
+    });
+  }
+
+  if (ppgInfoBtn && ppgInfoPop) {
+    ppgInfoBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      const next = ppgInfoPop.hidden || ppgInfoBtn.getAttribute('aria-expanded') !== 'true';
+      if (next && core.glassLightPrime) core.glassLightPrime(ppgInfoPop);
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        PIQMotion.disclosure(ppgInfoPop, next, {
+          trigger: ppgInfoBtn,
+          tier: 'popover',
+          durOpen: 300,
+          durClose: 200,
+          onOpen: () => {
+            rectDirty = true;
+          },
+          onClose: () => {
+            rectDirty = true;
+          }
+        });
+      } else {
+        ppgInfoPop.hidden = !next;
+        ppgInfoBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+      }
+      buzz(4);
+      rectDirty = true;
     });
   }
 

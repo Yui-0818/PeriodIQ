@@ -370,7 +370,7 @@ body:not(.piq-shell) #pg-cal #mh{margin-top:14px;margin-bottom:18px}
 body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
 /* ---- #1 collapsible disruptor pills, persistent celestial orbital calibration (#orb-cal), & inline #5 body observation (#mucus-box) ---- */
 #pg-cal .disrupt-box{margin-top:10px;padding-top:10px;border-top:1px solid rgba(var(--ink),.12)}
-#pg-cal .disrupt-box[hidden],#pg-cal .disrupt-panel[hidden],#pg-cal .mucus-box[hidden],#pg-cal .mucus-pop[hidden],#pg-cal #orb-cal-panel[hidden],#pg-cal #orb-cal-reset[hidden],#pg-cal #ppg-optin-row[hidden],#pg-cal #nt-rd[hidden],#pg-cal #sv[hidden]{display:none!important}
+#pg-cal .disrupt-box[hidden],#pg-cal .disrupt-panel[hidden],#pg-cal .mucus-box[hidden],#pg-cal .mucus-pop[hidden],#pg-cal #orb-cal-panel[hidden],#pg-cal #orb-cal-reset[hidden],#pg-cal #ppg-optin-row[hidden],#pg-cal #ppg-optin-info-pop[hidden],#pg-cal #nt-rd[hidden],#pg-cal #sv[hidden]{display:none!important}
 #pg-cal .disrupt-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:0;border:0;background:none;color:inherit;font-size:12px;font-weight:700;opacity:.76;text-align:left;cursor:pointer}
 #pg-cal .disrupt-toggle:hover,#pg-cal .disrupt-toggle[aria-expanded=true]{opacity:1}
 #pg-cal .disrupt-chev{width:7px;height:7px;flex:none;border-right:1.4px solid currentColor;border-bottom:1.4px solid currentColor;transform:rotate(45deg);transition:transform .28s var(--e)}
@@ -421,9 +421,13 @@ body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
 #pg-cal .orb-wave[aria-pressed=true]{background:rgb(var(--ink));color:rgb(var(--bg));border-color:rgb(var(--ink))}
 #pg-cal .orb-wave[aria-pressed=true] svg{opacity:1}
 #pg-cal .orb-cal-ppg{padding-top:12px;border-top:1px solid rgba(var(--ink),.12)}
-#pg-cal .orb-ppg-sw{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:2px 0;border:0;background:none;color:inherit;text-align:left;cursor:pointer}
-#pg-cal .orb-ppg-lbl b{display:block;font-size:13px;font-weight:700;line-height:1.3}
-#pg-cal .orb-ppg-lbl small{display:block;margin-top:2px;font-size:11px;font-weight:600;opacity:.55;line-height:1.35}
+#pg-cal .orb-ppg-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+#pg-cal .orb-ppg-hd{display:flex;align-items:center;gap:2px;min-width:0}
+#pg-cal .orb-ppg-hd b{font-size:13px;font-weight:700;line-height:1.3}
+#pg-cal .orb-ppg-hd .info-btn{flex:none;width:44px;height:44px;margin:-10px 0 -10px -2px;border:0;border-radius:50%;background:none;color:inherit;font-size:14px;line-height:1;opacity:.55;cursor:pointer;display:grid;place-items:center;transition:opacity .3s var(--e),background .3s var(--e)}
+#pg-cal .orb-ppg-hd .info-btn:hover,#pg-cal .orb-ppg-hd .info-btn[aria-expanded=true]{opacity:1;background:rgba(var(--ink),.08)}
+#pg-cal .orb-ppg-sw{flex:none;display:inline-flex;align-items:center;justify-content:flex-end;min-width:48px;min-height:44px;padding:0;border:0;background:none;color:inherit;cursor:pointer}
+#pg-cal .orb-ppg-pop{margin-top:8px;padding:10px 14px;border-radius:16px;font-size:11.5px;font-weight:600;line-height:1.45;color:rgba(var(--ink),.82);overflow:hidden}
 #pg-cal .orb-ppg-tk{flex:none;position:relative;width:44px;height:24px;border-radius:99px;background:rgba(var(--ink),.06);box-shadow:inset 0 0 0 1px rgba(var(--ink),.42);transition:background .3s var(--e),box-shadow .3s var(--e)}
 #pg-cal .orb-ppg-tk i{position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:rgba(var(--ink),.75);transition:transform .38s var(--e),background .3s var(--e)}
 #pg-cal .orb-ppg-sw[aria-checked=true] .orb-ppg-tk{background:rgb(var(--ink));box-shadow:inset 0 0 0 1px rgb(var(--ink))}
@@ -448,4 +452,4 @@ body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
 #pg-cal .mucus-box.is-ro .rh b{font-size:20px}
 body.piq-shell #pg-cal .orb-cal{margin-top:12px}
 body.piq-shell #pg-cal .orb-cal-panel{border-radius:22px}
-body:not(.piq-shell) #pg-cal .mucus-pop{-webkit-backdrop-filter:none;backdrop-filter:none;background:linear-gradient(155deg,rgba(var(--bg),.42),rgba(var(--bg),.26)),linear-gradient(155deg,rgba(var(--ink),.09),rgba(var(--ink),.03))}
+body:not(.piq-shell) #pg-cal :is(.mucus-pop,.orb-ppg-pop){-webkit-backdrop-filter:none;backdrop-filter:none;background:linear-gradient(155deg,rgba(var(--bg),.42),rgba(var(--bg),.26)),linear-gradient(155deg,rgba(var(--ink),.09),rgba(var(--ink),.03))}

@@ -466,7 +466,11 @@ function boot_ins(core, PG) {
     rhrCw = $('#rhr-cw'),
     rhrCv = $('#rhr-chart'),
     rhrCtx = rhrCv && rhrCv.getContext ? rhrCv.getContext('2d') : null,
-    rhrTip = $('#rhr-tip');
+    rhrTip = $('#rhr-tip'),
+    rhrInfoBtn = PG.querySelector('#rhr-info-btn'),
+    rhrInfoPop = PG.querySelector('#rhr-info-pop'),
+    v2NotesBtn = PG.querySelector('#ins-v2-btn'),
+    v2NotesEl = PG.querySelector('#ins-v2-notes');
   const xe = document.createElement('div');
   xe.className = 'x-empty';
   xe.setAttribute('aria-hidden', 'true');
@@ -1189,6 +1193,117 @@ function boot_ins(core, PG) {
     traceBody.innerHTML = parts.join('');
   }
 
+  function closePopInstant(el, btn) {
+    if (btn && btn.tagName === 'BUTTON') btn.setAttribute('aria-expanded', 'false');
+    if (!el) return;
+    if (typeof el.getAnimations === 'function') {
+      try {
+        el.getAnimations().forEach(a => {
+          a.onfinish = null;
+          a.cancel();
+        });
+      } catch (_) {}
+    }
+    el.hidden = true;
+    el.style.clipPath = '';
+    el.style.opacity = '';
+    el.style.transform = '';
+  }
+
+  function closeRhrPop(instant) {
+    if (!rhrInfoPop) return;
+    if (instant || rhrInfoPop.hidden) {
+      closePopInstant(rhrInfoPop, rhrInfoBtn);
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(rhrInfoPop, false, {
+        trigger: rhrInfoBtn,
+        tier: 'popover',
+        durClose: 220,
+        onClose: () => {
+          rectDirty = true;
+        }
+      });
+    } else {
+      closePopInstant(rhrInfoPop, rhrInfoBtn);
+    }
+  }
+
+  function closeV2Notes(instant) {
+    if (!v2NotesEl) return;
+    if (instant || v2NotesEl.hidden) {
+      closePopInstant(v2NotesEl, v2NotesBtn);
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(v2NotesEl, false, {
+        trigger: v2NotesBtn,
+        tier: 'popover',
+        durClose: 210,
+        onClose: () => {
+          rectDirty = true;
+        }
+      });
+    } else {
+      closePopInstant(v2NotesEl, v2NotesBtn);
+    }
+  }
+
+  if (rhrInfoBtn && rhrInfoPop) {
+    rhrInfoBtn.addEventListener('click', () => {
+      const nextOpen = rhrInfoPop.hidden || rhrInfoBtn.getAttribute('aria-expanded') !== 'true';
+      if (nextOpen && core.glassLightPrime) core.glassLightPrime(rhrInfoPop);
+      rectDirty = true;
+      rectUntil = state.now + 0.5;
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        PIQMotion.disclosure(rhrInfoPop, nextOpen, {
+          trigger: rhrInfoBtn,
+          tier: 'popover',
+          durOpen: 320,
+          durClose: 220,
+          onOpen: () => {
+            rectDirty = true;
+          },
+          onClose: () => {
+            rectDirty = true;
+          }
+        });
+      } else {
+        rhrInfoPop.hidden = !nextOpen;
+        rhrInfoBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      }
+      core.buzz(4);
+    });
+  }
+
+  if (v2NotesBtn && v2NotesEl) {
+    v2NotesBtn.addEventListener('click', () => {
+      const nextOpen = v2NotesEl.hidden || v2NotesBtn.getAttribute('aria-expanded') !== 'true';
+      if (nextOpen && core.glassLightPrime) core.glassLightPrime(v2NotesEl);
+      rectDirty = true;
+      rectUntil = state.now + 0.45;
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        PIQMotion.disclosure(v2NotesEl, nextOpen, {
+          trigger: v2NotesBtn,
+          tier: 'popover',
+          durOpen: 300,
+          durClose: 210,
+          onOpen: () => {
+            rectDirty = true;
+          },
+          onClose: () => {
+            rectDirty = true;
+          }
+        });
+      } else {
+        v2NotesEl.hidden = !nextOpen;
+        v2NotesBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      }
+      core.buzz(4);
+    });
+  }
+
   function scrubTraceDrawer() {
     liveTrace = null;
     liveDiag = null;
@@ -1621,7 +1736,6 @@ function boot_ins(core, PG) {
     }
     renderTrace(liveTrace, liveDiag);
 
-    const v2NotesEl = PG.querySelector('#ins-v2-notes');
     if (v2NotesEl) {
       const notes = [];
       const hasFlagged = (core.m.CYC || []).some(q => (q.disruptorFlags | 0) > 0);
@@ -1633,10 +1747,13 @@ function boot_ins(core, PG) {
       if (hasPrior && (st.complete || 0) < 2) notes.push(t('s1.priorNote'));
       if (notes.length) {
         v2NotesEl.innerHTML = notes.map(n => `<p class="ins-v2-note">${esc(n)}</p>`).join('');
-        v2NotesEl.hidden = false;
+        if (v2NotesBtn) v2NotesBtn.hidden = false;
+        const keepOpen = !!(fromLang && v2NotesBtn && v2NotesBtn.getAttribute('aria-expanded') === 'true');
+        if (!keepOpen) closeV2Notes(true);
       } else {
+        closeV2Notes(true);
+        if (v2NotesBtn) v2NotesBtn.hidden = true;
         v2NotesEl.textContent = '';
-        v2NotesEl.hidden = true;
       }
     }
   }
@@ -1655,11 +1772,11 @@ function boot_ins(core, PG) {
     }
     all.sort((a, b) => a.n - b.n);
     if (!all.length) {
+      closeRhrPop(true);
       rhrSec.hidden = true;
       rhrRect = null;
       state.chart.resetRhr(true);
       $('#rhr-ht').textContent = '';
-      $('#rhr-sub').textContent = '';
       $('#rhr-strip').textContent = '';
       $('#rhr-t1').textContent = '';
       $('#rhr-t2').textContent = '';
@@ -1737,8 +1854,6 @@ function boot_ins(core, PG) {
           : delta > 0
             ? t('ins.rhrHtUp', { b: bStr })
             : t('ins.rhrHtDown', { b: bStr });
-    $('#rhr-sub').textContent =
-      pts.length === 1 ? t('ins.rhrSubOne') : t('ins.rhrSubN', { n: pts.length });
     $('#rhr-strip').innerHTML =
       `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrLatest'))}</span><b class="rhr-v">${esc(
         lStr
@@ -1826,6 +1941,8 @@ function boot_ins(core, PG) {
     sv = 0;
     HP = 0;
     scrubTraceDrawer();
+    closeRhrPop(true);
+    closeV2Notes(true);
     const rawRhr = core.m.SIGNALS && core.m.SIGNALS.ppg_rhr ? core.m.SIGNALS.ppg_rhr : null;
     const hasRhr = !!(
       rawRhr &&
@@ -1839,7 +1956,6 @@ function boot_ins(core, PG) {
       rhrSec.hidden = true;
       rhrRect = null;
       $('#rhr-ht').textContent = '';
-      $('#rhr-sub').textContent = '';
       $('#rhr-strip').textContent = '';
       $('#rhr-t1').textContent = '';
       $('#rhr-t2').textContent = '';

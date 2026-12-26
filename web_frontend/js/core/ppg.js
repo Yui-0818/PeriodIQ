@@ -44,7 +44,9 @@
     btnStop = null,
     btnRetry = null,
     btnDone = null,
-    btnClose = null;
+    btnClose = null,
+    infoBtn = null,
+    infoPop = null;
 
   // Single pre-allocated offscreen decode buffer (RAM-only, wiped on close/scrub/resize).
   let offCanvas = null,
@@ -339,12 +341,32 @@
     btnRetry = document.getElementById('ppg-retry');
     btnDone = document.getElementById('ppg-done');
     btnClose = document.getElementById('ppg-close');
+    infoBtn = document.getElementById('ppg-info-btn');
+    infoPop = document.getElementById('ppg-info-pop');
 
     if (btnStart) btnStart.onclick = startCapture;
     if (btnStop) btnStop.onclick = stopCapture;
     if (btnRetry) btnRetry.onclick = startCapture;
     if (btnDone) btnDone.onclick = dismiss;
     if (btnClose) btnClose.onclick = dismiss;
+    if (infoBtn && infoPop) {
+      infoBtn.onclick = () => {
+        const nextOpen = infoPop.hidden || infoBtn.getAttribute('aria-expanded') !== 'true';
+        if (nextOpen && core.glassLightPrime) core.glassLightPrime(infoPop);
+        if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+          PIQMotion.disclosure(infoPop, nextOpen, {
+            trigger: infoBtn,
+            tier: 'popover',
+            durOpen: 300,
+            durClose: 200
+          });
+        } else {
+          infoPop.hidden = !nextOpen;
+          infoBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        }
+        if (core.buzz) core.buzz(4);
+      };
+    }
     sheet.addEventListener('click', e => {
       if (e.target === sheet && phase !== 'capturing' && phase !== 'requesting') {
         dismiss();
@@ -880,6 +902,36 @@
     }
   }
 
+  function closeInfoPop(instant) {
+    if (!infoPop) return;
+    if (instant || infoPop.hidden) {
+      if (infoBtn) infoBtn.setAttribute('aria-expanded', 'false');
+      if (typeof infoPop.getAnimations === 'function') {
+        try {
+          infoPop.getAnimations().forEach(a => {
+            a.onfinish = null;
+            a.cancel();
+          });
+        } catch (_) {}
+      }
+      infoPop.hidden = true;
+      infoPop.style.clipPath = '';
+      infoPop.style.opacity = '';
+      infoPop.style.transform = '';
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(infoPop, false, {
+        trigger: infoBtn,
+        tier: 'popover',
+        durClose: 200
+      });
+    } else {
+      if (infoBtn) infoBtn.setAttribute('aria-expanded', 'false');
+      infoPop.hidden = true;
+    }
+  }
+
   function cancelDismiss() {
     if (dismissTimer) {
       clearTimeout(dismissTimer);
@@ -891,6 +943,7 @@
     if (!bindEls()) return;
     if (isClosing || phase === 'requesting' || phase === 'capturing') return;
     cancelDismiss();
+    closeInfoPop(false);
     readThemeTokens();
     sizeCanvases();
     wipeOpticalBuffers();
@@ -991,6 +1044,7 @@
     if (!bindEls()) return;
     if (!core.platform || !core.platform.has('supportsPpg')) return;
     cancelDismiss();
+    closeInfoPop(true);
     stopLoop();
     readThemeTokens();
     sizeCanvases();
@@ -1076,6 +1130,7 @@
       } catch (_) {}
     }
     stopLoop();
+    closeInfoPop(true);
     wipeOpticalBuffers();
     if (isReduced() || !sheet) {
       close();
@@ -1101,6 +1156,7 @@
   // Strictly synchronous close & optical buffer wipe (used by scrubOnLock & post-dismiss).
   function close() {
     cancelDismiss();
+    closeInfoPop(true);
     const wasCapturing = phase === 'capturing' || phase === 'requesting';
     isOpenFlag = false;
     isClosing = false;

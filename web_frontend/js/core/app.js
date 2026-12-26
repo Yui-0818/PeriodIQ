@@ -109,6 +109,10 @@ const scrubOnLock = function scrubOnLock(reason) {
       orbBtn.setAttribute('aria-expanded', 'false');
       orbBtn.classList.remove('is-set');
     }
+    const ppgOptPop = document.getElementById('ppg-optin-info-pop');
+    if (ppgOptPop) ppgOptPop.hidden = true;
+    const ppgOptBtn = document.getElementById('ppg-optin-info-btn');
+    if (ppgOptBtn) ppgOptBtn.setAttribute('aria-expanded', 'false');
     const trBtn = document.getElementById('x-trace-btn');
     if (trBtn) trBtn.setAttribute('aria-expanded', 'false');
     const trBody = document.getElementById('x-trace-body');
@@ -118,6 +122,11 @@ const scrubOnLock = function scrubOnLock(reason) {
     }
     document.querySelectorAll('.mucus-seg').forEach(el => el.setAttribute('aria-pressed', 'false'));
     document.querySelectorAll('[data-s1-days], [data-s1-reg]').forEach(el => el.setAttribute('aria-pressed', 'false'));
+    const insNotesBtn = document.getElementById('ins-v2-btn');
+    if (insNotesBtn) {
+      insNotesBtn.hidden = true;
+      insNotesBtn.setAttribute('aria-expanded', 'false');
+    }
     const insNotes = document.getElementById('ins-v2-notes');
     if (insNotes) {
       insNotes.hidden = true;
@@ -125,7 +134,11 @@ const scrubOnLock = function scrubOnLock(reason) {
     }
     const rhrSec = document.getElementById('ins-rhr-sec');
     if (rhrSec) rhrSec.hidden = true;
-    ['rhr-ht', 'rhr-sub', 'rhr-strip', 'rhr-t1', 'rhr-t2', 'rhr-cap'].forEach(id => {
+    const rhrPop = document.getElementById('rhr-info-pop');
+    if (rhrPop) rhrPop.hidden = true;
+    const rhrInfoBtn = document.getElementById('rhr-info-btn');
+    if (rhrInfoBtn) rhrInfoBtn.setAttribute('aria-expanded', 'false');
+    ['rhr-ht', 'rhr-strip', 'rhr-t1', 'rhr-t2', 'rhr-cap'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.textContent = '';
     });

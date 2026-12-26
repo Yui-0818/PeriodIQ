@@ -33,7 +33,7 @@
 <div class="chips" id="chips" role="group" data-i18n-attr="aria-label:today.chipsAria" aria-label="Highlight a segment on the ring"></div>
 <div class="ppg-entry-wrap" id="ppg-entry-wrap" hidden><button type="button" class="ppg-pill glass" id="ppg-trigger" hidden data-i18n-attr="aria-label:ppg.title" aria-label="Heart rate"><svg class="ppg-pill-star" viewBox="-12 -12 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M0-10Q0.55-0.55 10 0 0.55 0.55 0 10-0.55 0.55-10 0-0.55-0.55 0-10Z"/></svg><svg class="ppg-pill-wave" viewBox="0 0 26 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h5.2l2.3-5.2 3.4 8.6 2.4-4.8 1.9 1.4h7.8"/></svg><span class="ppg-pill-lbl" data-i18n="ppg.entryPill">Heart rate</span><i class="ppg-pill-dot" aria-hidden="true"></i></button></div>
 <section class="grid">
-<article class="card glass" id="k1" data-u><div class="card-hd"><h2 id="c1t"></h2><button type="button" class="info-btn" data-info="k1" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c1s"></div><div class="ticks" id="tk"></div><div class="tl"><span data-i18n="today.todayMark">Today</span><span id="c1e"></span></div><p class="k1-prior" id="k1-prior-note" hidden data-i18n="s1.priorNote">Using initial reference; refines automatically with records</p><button type="button" class="k1-overdue-cta" id="k1-overdue-cta" hidden data-i18n="disrupt.overdueCta">Note unusual factor</button><div class="src-pop glass" hidden data-i18n="today.src1">One tick = one day · statistical interval from local records</div></article>
+<article class="card glass" id="k1" data-u><div class="card-hd"><h2 id="c1t"></h2><button type="button" class="info-btn" data-info="k1" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c1s"></div><div class="ticks" id="tk"></div><div class="tl"><span data-i18n="today.todayMark">Today</span><span id="c1e"></span></div><button type="button" class="k1-overdue-cta" id="k1-overdue-cta" hidden data-i18n="disrupt.overdueCta">Note unusual factor</button><div class="src-pop glass" hidden><span data-i18n="today.src1">One tick = one day · statistical interval from local records</span><p class="k1-prior" id="k1-prior-note" hidden data-i18n="s1.priorNote">Using initial reference; refines automatically with records</p></div></article>
 <article class="card glass" id="k2" data-d><div class="card-hd"><h2 id="c2t"></h2><button type="button" class="info-btn" data-info="k2" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c2s"></div><div class="fw" id="fw"></div><div class="ov-det" id="k2-ov" hidden><div class="ov-grid"><div class="ov-cell"><span class="ov-k" data-i18n="today.ovSpanLbl">Estimated window</span><b class="ov-v" id="k2-ov-span">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovPeakLbl">Peak day</span><b class="ov-v" id="k2-ov-peak">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovSpreadLbl">Spread</span><b class="ov-v" id="k2-ov-sigma">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovConfLbl">Confidence</span><b class="ov-v" id="k2-ov-conf">—</b></div></div><p class="ov-note" id="k2-ov-note" data-i18n="today.ovStatNote">Estimated statistically from your local cycle history; timing shifts naturally.</p></div><div class="src-pop glass" hidden data-i18n="today.src2">Filled = elapsed · dashed = projected · ring = ovulation</div></article>
 <article class="card glass" id="k3"><div class="card-hd"><h2 id="c3t"></h2><button type="button" class="info-btn" data-info="k3" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c3s"></div><div id="hist"></div><div class="src-pop glass" hidden data-i18n="today.src3">Start date · length in days · * projected · + ongoing</div></article>
 </section></main>
@@ -63,7 +63,7 @@
 <button type="button" class="orb-wave" data-s1-reg="moderate" aria-pressed="false"><svg viewBox="0 0 44 14" width="44" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true"><path d="M2 7 Q8 3 14 7 T26 7 T38 7 L42 6.4"/></svg><span data-i18n="s1.regModerate">Some shifts</span></button>
 <button type="button" class="orb-wave" data-s1-reg="irregular" aria-pressed="false"><svg viewBox="0 0 44 14" width="44" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true"><path d="M2 8 Q7 1.5 13 9 T25 4 T35 11 L42 4.5"/></svg><span data-i18n="s1.regIrregular">Variable</span></button>
 </div></div>
-<div class="orb-cal-ppg" id="ppg-optin-row" hidden><button type="button" class="orb-ppg-sw" id="s-ppg" role="switch" aria-checked="false"><span class="orb-ppg-lbl"><b data-i18n="optin.ppgTitle">Morning heart rate</b><small data-i18n="optin.ppgSub">Off by default · local-only scalar math, zero frames saved</small></span><span class="orb-ppg-tk" aria-hidden="true"><i></i></span></button></div>
+<div class="orb-cal-ppg" id="ppg-optin-row" hidden><div class="orb-ppg-row"><div class="orb-ppg-hd"><b id="s-ppg-lbl" data-i18n="optin.ppgTitle">Morning heart rate</b><button type="button" class="info-btn" id="ppg-optin-info-btn" aria-expanded="false" aria-controls="ppg-optin-info-pop" data-i18n-attr="aria-label:optin.ppgInfoAria" aria-label="Morning heart rate note">&#9432;</button></div><button type="button" class="orb-ppg-sw" id="s-ppg" role="switch" aria-checked="false" aria-labelledby="s-ppg-lbl"><span class="orb-ppg-tk" aria-hidden="true"><i></i></span></button></div><div class="orb-ppg-pop glass" id="ppg-optin-info-pop" hidden data-i18n="optin.ppgSub">Off by default · local-only scalar math, zero frames saved</div></div>
 </div></div>
 <p class="unm" id="unm"></p>
 <div class="dpw" id="dpw"><section class="dp glass" id="dp" aria-live="polite"><div class="dpi">
@@ -145,13 +145,12 @@
 <div id="tip" class="glass tip"><div class="t1 rl" id="t1"></div><div class="t2 rl" id="t2"></div></div></div>
 <div id="cap" class="rl" aria-live="polite"></div></section>
 
-<section id="ins-rhr-sec" hidden><div class="eb rv" data-i18n="ins.rhrEb">Resting pulse · 30 days</div><h2 class="rv" id="rhr-ht"></h2>
-<p class="lede rv" id="rhr-sub" style="--d:.1s"></p>
-<div class="rhr-strip rv" id="rhr-strip" style="--d:.14s"></div>
+<section id="ins-rhr-sec" hidden>
+<div class="rhr-hd"><div><div class="eb rv" data-i18n="ins.rhrEb">Resting heart rate</div><h2 class="rv" id="rhr-ht"></h2></div><button type="button" class="info-btn" id="rhr-info-btn" aria-expanded="false" aria-controls="rhr-info-pop" data-i18n-attr="aria-label:ins.rhrInfoAria" aria-label="Resting heart rate note">&#9432;</button></div>
+<div class="rhr-pop glass" id="rhr-info-pop" hidden><div class="rhr-strip" id="rhr-strip"></div><p class="rhr-pop-note" data-i18n="ins.rhrSrc">Personal resting trend · dashed line = baseline · ticks = cycle markers</p></div>
 <div id="rhr-cw" class="glass"><canvas id="rhr-chart" role="img" tabindex="0" data-i18n-attr="aria-label:ins.rhrAria" aria-label="Resting heart rate trend over the last 30 days, interactive with pointer or arrow keys"></canvas>
 <div id="rhr-tip" class="glass tip x-off"><div class="t1 rl" id="rhr-t1"></div><div class="t2 rl" id="rhr-t2"></div></div></div>
-<div id="rhr-cap" class="rl" aria-live="polite"></div>
-<p class="src" data-i18n="ins.rhrSrc">Personal resting trend · dashed line = baseline · ticks = cycle markers</p></section>
+<div id="rhr-cap" class="rl sr-only" aria-live="polite"></div></section>
 
 <section><div class="eb rv" data-i18n="ins.nextEb">Next observation</div><h2 class="rv" id="nxt"></h2>
 <p class="lede rv" id="nxl" style="--d:.1s"></p>
@@ -163,8 +162,8 @@
 <h2 id="x-fc-title" data-i18n="ins.fcTitle">How the shape lands.</h2>
 <p class="lede" data-i18n="ins.fcLede">Every past forecast, replayed against the day that cycle actually began.</p>
 <div class="x-fc-miss"><b data-fc="median-error"></b><small data-i18n="ins.fcMedian">Median miss · days</small></div>
-<div class="x-fc-trust"><small data-i18n="ins.fcTrust">Trust in the next date</small><b data-fc="confidence"></b><span data-fc="confidence-reason"></span></div>
-<div class="ins-v2-notes" id="ins-v2-notes" hidden></div>
+<div class="x-fc-trust"><div class="x-fc-trust-hd"><small data-i18n="ins.fcTrust">Trust in the next date</small><button type="button" class="info-btn" id="ins-v2-btn" hidden aria-expanded="false" aria-controls="ins-v2-notes" data-i18n-attr="aria-label:ins.v2NotesAria" aria-label="Signal adjustment notes">&#9432;</button></div><b data-fc="confidence"></b><span data-fc="confidence-reason"></span></div>
+<div class="ins-v2-notes glass" id="ins-v2-notes" hidden></div>
 </div>
 <div class="x-fc-r">
 <div class="x-fc-stage glass">
@@ -325,9 +324,15 @@
   <div class="ppg-inner glass">
     <header class="ppg-hd">
       <div class="brand"><b>PeriodIQ</b><small id="ppg-title" data-i18n="ppg.title">Heart rate</small></div>
-      <button type="button" class="x" id="ppg-close" data-i18n-attr="aria-label:ui.close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div class="ppg-hd-acts">
+        <button type="button" class="x ppg-info" id="ppg-info-btn" aria-expanded="false" aria-controls="ppg-info-pop" data-i18n-attr="aria-label:ppg.infoAria" aria-label="Heart rate observation guide">&#9432;</button>
+        <button type="button" class="x" id="ppg-close" data-i18n-attr="aria-label:ui.close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
     </header>
-    <p class="ppg-guide" data-i18n="ppg.guide">Cover rear camera and flash lightly; stay still for ~18 s</p>
+    <div class="ppg-info-pop glass" id="ppg-info-pop" hidden>
+      <p class="ppg-guide" data-i18n="ppg.guide">Cover rear camera and flash lightly; stay still for ~18 s</p>
+      <p class="ppg-disc" data-i18n="ppg.disclaimer">Personal statistical trend reference only; not medical diagnosis.</p>
+    </div>
     <div class="ppg-stage">
       <div class="ppg-aperture" aria-hidden="true">
         <canvas id="ppg-finder" class="ppg-finder"></canvas>
@@ -350,8 +355,7 @@
       </div>
     </div>
     <div class="ppg-status-strip">
-      <div class="ppg-cue" id="ppg-cue"><i class="ppg-cue-dot" aria-hidden="true"></i><span id="ppg-cue-txt" data-i18n="ppg.cueReady">Lens ready</span></div>
-      <p class="ppg-state" id="ppg-state" role="status" aria-live="polite" data-i18n="ppg.finderWait">Start to open the live monochrome lens finder</p>
+      <div class="ppg-cue" id="ppg-cue"><i class="ppg-cue-dot" aria-hidden="true"></i><span id="ppg-state" role="status" aria-live="polite" data-i18n="ppg.finderWait">Cover lens to start</span></div>
     </div>
     <div class="ppg-acts">
       <button type="button" class="pb solid" id="ppg-start" data-i18n="ppg.start">Start</button>
@@ -359,7 +363,6 @@
       <button type="button" class="pb" id="ppg-retry" hidden data-i18n="ppg.retry">Retry</button>
       <button type="button" class="pb solid" id="ppg-done" hidden data-i18n="ppg.done">Done</button>
     </div>
-    <p class="ppg-disc" data-i18n="ppg.disclaimer">Personal statistical trend reference only; not medical diagnosis.</p>
   </div>
 </section>
 <canvas id="fx"></canvas>

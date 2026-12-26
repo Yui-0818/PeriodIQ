@@ -374,12 +374,57 @@ void main() {
       expect(html, contains('id="rhr-strip"'));
       expect(html, contains('id="rhr-tip"'));
       expect(html, contains('id="rhr-cap"'));
+      expect(html, contains('id="rhr-info-btn"'));
+      expect(html, contains('id="rhr-info-pop"'));
+      expect(html, isNot(contains('id="rhr-sub"')));
+
+      // Editorial Restraint & Progressive Disclosure sweep contracts (DNA.md §II).
+      final int rhrPopIdx = html.indexOf('id="rhr-info-pop"', rhrSecIdx);
+      final int rhrStripIdx = html.indexOf('id="rhr-strip"', rhrSecIdx);
+      final int rhrCwIdx = html.indexOf('id="rhr-cw"', rhrSecIdx);
+      expect(rhrPopIdx, greaterThan(rhrSecIdx));
+      expect(rhrStripIdx, greaterThan(rhrPopIdx),
+          reason: '#rhr-strip must live inside collapsible #rhr-info-pop');
+      expect(rhrStripIdx, lessThan(rhrCwIdx));
+      expect(html, contains('id="rhr-cap" class="rl sr-only"'));
+
+      // PPG optical sheet progressive disclosure (#ppg-info-btn / #ppg-info-pop).
+      final int ppgSheetIdx = html.indexOf('id="ppg-sheet"');
+      final int ppgInfoBtnIdx = html.indexOf('id="ppg-info-btn"', ppgSheetIdx);
+      final int ppgInfoPopIdx = html.indexOf('id="ppg-info-pop"', ppgSheetIdx);
+      final int ppgGuideIdx = html.indexOf('class="ppg-guide"', ppgSheetIdx);
+      final int ppgDiscIdx = html.indexOf('class="ppg-disc"', ppgSheetIdx);
+      final int ppgStageIdx = html.indexOf('class="ppg-stage"', ppgSheetIdx);
+      expect(ppgInfoBtnIdx, greaterThan(ppgSheetIdx));
+      expect(ppgInfoPopIdx, greaterThan(ppgInfoBtnIdx));
+      expect(ppgGuideIdx, greaterThan(ppgInfoPopIdx));
+      expect(ppgDiscIdx, greaterThan(ppgGuideIdx));
+      expect(ppgDiscIdx, lessThan(ppgStageIdx),
+          reason: 'PPG guide & disclaimer must be tucked inside #ppg-info-pop');
+
+      // Calendar orbital PPG opt-in disclosure (#ppg-optin-info-btn / #ppg-optin-info-pop).
+      expect(html, contains('id="ppg-optin-info-btn"'));
+      expect(html, contains('id="ppg-optin-info-pop"'));
+
+      // Insights #x-forecast multi-signal notes disclosure (#ins-v2-btn -> #ins-v2-notes).
+      expect(html, contains('id="ins-v2-btn"'));
+
+      // Today #k1 initial prior note tucked inside .src-pop.
+      final int k1Idx = html.indexOf('id="k1"');
+      final int k1PopIdx = html.indexOf('class="src-pop glass"', k1Idx);
+      final int k1PriorIdx = html.indexOf('id="k1-prior-note"', k1Idx);
+      final int k2Idx = html.indexOf('id="k2"');
+      expect(k1PriorIdx, greaterThan(k1PopIdx),
+          reason: '#k1-prior-note must sit inside #k1 .src-pop');
+      expect(k1PriorIdx, lessThan(k2Idx));
 
       final String insJs = readRepoFile('web_frontend/js/pages/insights.js');
       expect(insJs, contains('SIGNALS.ppg_rhr'));
       expect(insJs, contains('bindRhr'));
       expect(insJs, contains('drawRhr'));
       expect(insJs, contains('resetRhr'));
+      expect(insJs, contains('closeRhrPop'));
+      expect(insJs, contains('closeV2Notes'));
 
       final String insChartJs = readRepoFile('web_frontend/js/pages/insights.chart.js');
       expect(insChartJs, contains('function drawRhr('));
@@ -394,6 +439,10 @@ void main() {
       expect(scrubEnd, greaterThan(scrubIdx));
       final String scrubSlice = appJs.substring(scrubIdx, scrubEnd);
       expect(scrubSlice, contains("getElementById('ins-rhr-sec')"));
+      expect(scrubSlice, contains("getElementById('rhr-info-pop')"));
+      expect(scrubSlice, contains("getElementById('rhr-info-btn')"));
+      expect(scrubSlice, contains("getElementById('ppg-optin-info-pop')"));
+      expect(scrubSlice, contains("getElementById('ins-v2-btn')"));
       expect(scrubSlice, contains("getElementById('rhr-chart')"));
       expect(scrubSlice, contains('clearRect('));
 

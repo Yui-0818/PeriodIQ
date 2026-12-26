@@ -411,19 +411,69 @@ const InsightsChart = (core, PG, state) => {
     RY = v => RT + (R.H - RT - RBM) * (1 - (v - R.y0) / Math.max(1, R.y1 - R.y0)),
     rDayOf = x =>
       R.winStart + state.clamp((x - RL) / Math.max(1, R.cw - RL - RR2), 0, 1) * Math.max(1, R.winEnd - R.winStart);
-  const rVal = d => {
-    const pts = R.pts;
-    if (!pts.length) return 0;
-    if (d <= pts[0].n) return pts[0].v;
-    for (let i = 1; i < pts.length; i++) {
-      if (d <= pts[i].n) {
-        const a = pts[i - 1],
-          b = pts[i],
-          u = (d - a.n) / Math.max(1e-6, b.n - a.n);
-        return a.v + ((b.v - a.v) * (1 - Math.cos(u * Math.PI))) / 2;
+  let rTangents = [];
+  function buildRhrSpline() {
+    const pts = R.pts,
+      n = pts.length;
+    rTangents = new Array(n).fill(0);
+    if (n < 2) return;
+    const h = new Array(n - 1),
+      d = new Array(n - 1);
+    for (let i = 0; i < n - 1; i++) {
+      h[i] = Math.max(1e-6, pts[i + 1].n - pts[i].n);
+      d[i] = (pts[i + 1].v - pts[i].v) / h[i];
+    }
+    rTangents[0] = d[0];
+    rTangents[n - 1] = d[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      if (d[i - 1] * d[i] <= 0) {
+        rTangents[i] = 0;
+      } else {
+        const w1 = 2 * h[i] + h[i - 1],
+          w2 = h[i] + 2 * h[i - 1];
+        rTangents[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
       }
     }
-    return pts[pts.length - 1].v;
+    for (let i = 0; i < n - 1; i++) {
+      if (Math.abs(d[i]) < 1e-9) {
+        rTangents[i] = 0;
+        rTangents[i + 1] = 0;
+      } else {
+        const a = rTangents[i] / d[i],
+          b = rTangents[i + 1] / d[i],
+          s2 = a * a + b * b;
+        if (s2 > 9) {
+          const tau = 3 / Math.sqrt(s2);
+          rTangents[i] = tau * a * d[i];
+          rTangents[i + 1] = tau * b * d[i];
+        }
+      }
+    }
+  }
+  const rVal = d => {
+    const pts = R.pts,
+      n = pts.length;
+    if (!n) return 0;
+    if (n === 1 || d <= pts[0].n) return pts[0].v;
+    if (d >= pts[n - 1].n) return pts[n - 1].v;
+    if (rTangents.length !== n) buildRhrSpline();
+    for (let i = 0; i < n - 1; i++) {
+      if (d <= pts[i + 1].n) {
+        const a = pts[i],
+          b = pts[i + 1],
+          h = Math.max(1e-6, b.n - a.n),
+          u = (d - a.n) / h,
+          u2 = u * u,
+          u3 = u2 * u;
+        return (
+          (2 * u3 - 3 * u2 + 1) * a.v +
+          (u3 - 2 * u2 + u) * h * rTangents[i] +
+          (-2 * u3 + 3 * u2) * b.v +
+          (u3 - u2) * h * rTangents[i + 1]
+        );
+      }
+    }
+    return pts[n - 1].v;
   };
   const fmtBpm = v => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
   const deltaLabel = (v, base) => {
@@ -436,6 +486,8 @@ const InsightsChart = (core, PG, state) => {
 
   let rBlank = 1,
     rSnapT = -9,
+    rAmp = 0,
+    rAv = 0,
     rTv = 0,
     rTipY = 8,
     rTipW = 0,
@@ -529,6 +581,9 @@ const InsightsChart = (core, PG, state) => {
     rTipW = 0;
     rTipH = 0;
     rTv = 0;
+    rAmp = 0;
+    rAv = 0;
+    buildRhrSpline();
     if (!R.pts.length) {
       if (rhrTip) rhrTip.classList.add('x-off');
       return;
@@ -543,10 +598,13 @@ const InsightsChart = (core, PG, state) => {
   function resetRhr(clearData) {
     R.hold = false;
     rTv = 0;
+    rAmp = 0;
+    rAv = 0;
     rTipDirty = true;
     if (clearData) {
       R.pts = [];
       R.lit = [];
+      rTangents = [];
       R.selI = 0;
       if (rhrTip) rhrTip.classList.add('x-off');
       if (rhrCtx && rhrCv) {
@@ -586,9 +644,16 @@ const InsightsChart = (core, PG, state) => {
     c.lineCap = 'round';
 
     const tgt = R.hold && pts.length > 1 ? state.clamp(R.ttx, RX(pts[0].n), RX(pts[pts.length - 1].n)) : sx;
-    R.trx = rd ? tgt : R.trx + (tgt - R.trx) * (1 - Math.exp(-dt * (R.hold ? 20 : 9)));
+    if (rd) {
+      R.trx = tgt;
+      rAmp = rAv = 0;
+    } else {
+      R.trx += (tgt - R.trx) * (1 - Math.exp(-dt * (R.hold ? 22 : 8)));
+      rAv += ((R.hold ? 7.5 : 0) - rAmp) * 165 * dt - rAv * 13 * dt;
+      rAmp += rAv * dt;
+    }
     for (let i = 0; i < pts.length; i++) {
-      const g = i === R.selI ? 1 : R.hold ? gauss(RX(pts[i].n) - R.trx, 48) * 0.65 : 0;
+      const g = i === R.selI ? 1 : R.hold ? gauss(RX(pts[i].n) - R.trx, 54) * 0.72 : 0;
       R.lit[i] = (R.lit[i] || 0) + (Math.max(g, 0.08) - (R.lit[i] || 0)) * (rd ? 1 : 1 - Math.exp(-dt * 10));
     }
 
@@ -616,9 +681,21 @@ const InsightsChart = (core, PG, state) => {
       c.fillStyle = ik(0.92);
       c.fillText(fmtBpm(R.baseline), RL - 8, yBase);
       c.font = "600 9px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
-      c.textAlign = 'left';
       c.fillStyle = ik(0.42);
-      c.fillText(core.i18n.t('ins.rhrBaseLbl'), RL + 6, yBase - 9);
+      const firstPt = pts[0],
+        lastPt = pts[pts.length - 1],
+        leftNear = firstPt && RX(firstPt.n) < RL + 52 && Math.abs(RY(firstPt.v) - (yBase - 7)) < 16,
+        rightNear = lastPt && RX(lastPt.n) > R.cw - RR2 - 52 && Math.abs(RY(lastPt.v) - (yBase - 7)) < 16;
+      if (!rightNear) {
+        c.textAlign = 'right';
+        c.fillText(core.i18n.t('ins.rhrBaseLbl'), R.cw - RR2 - 2, yBase - 7);
+      } else if (!leftNear) {
+        c.textAlign = 'left';
+        c.fillText(core.i18n.t('ins.rhrBaseLbl'), RL + 6, yBase - 7);
+      } else {
+        c.textAlign = 'right';
+        c.fillText(core.i18n.t('ins.rhrBaseLbl'), R.cw - RR2 - 2, yBase + 11);
+      }
     }
 
     // X-axis daily ticks + cycle markers (period micro-dots, ovulation micro-star)
@@ -675,46 +752,111 @@ const InsightsChart = (core, PG, state) => {
     putLbl(R.winStart, 'left', 0.44);
     if (pts.length > 1) putLbl(Math.round((R.winStart + R.winEnd) / 2), 'center', 0.36);
 
-    // Smooth monochrome curve + translucent under-curve fill when >= 2 points
+    // Fluid monotone cubic Hermite ribbon + feathered aura + drifting starlight motes
+    const rDy = x => -rAmp * gauss(x - R.trx, 36) * (0.72 + 0.28 * Math.cos((x - R.trx) / 18 - tm * 7.5)),
+      rCy = x => RY(rVal(rDayOf(x))) + rDy(x),
+      selY = sy + rDy(sx);
     if (pts.length >= 2) {
       const x0 = RX(pts[0].n),
         x1 = RX(pts[pts.length - 1].n),
-        step = 2.5;
+        spanX = Math.max(1, x1 - x0),
+        step = 1.5;
+      c.lineJoin = 'round';
       c.beginPath();
       c.moveTo(x0, RYA);
-      for (let x = x0; x <= x1; x += step) c.lineTo(x, RY(rVal(rDayOf(x))));
-      c.lineTo(x1, RY(pts[pts.length - 1].v));
+      for (let x = x0; x < x1; x += step) c.lineTo(x, rCy(x));
+      c.lineTo(x1, rCy(x1));
       c.lineTo(x1, RYA);
       c.closePath();
       const fg = c.createLinearGradient(0, RT, 0, RYA);
-      fg.addColorStop(0, ik(0.09));
+      fg.addColorStop(0, ik(0.11));
+      fg.addColorStop(0.68, ik(0.035));
       fg.addColorStop(1, ik(0));
       c.fillStyle = fg;
       c.fill();
 
-      const strokeCurve = (a, b) => {
+      const traceRibbon = () => {
         c.beginPath();
-        for (let x = a; x <= b; x += step) {
-          const y = RY(rVal(rDayOf(x)));
-          x === a ? c.moveTo(x, y) : c.lineTo(x, y);
-        }
-        c.lineTo(b, RY(rVal(rDayOf(b))));
+        c.moveTo(x0, rCy(x0));
+        for (let x = x0 + step; x < x1; x += step) c.lineTo(x, rCy(x));
+        c.lineTo(x1, rCy(x1));
         c.stroke();
       };
-      c.strokeStyle = ik(0.08);
-      c.lineWidth = 6.5;
-      strokeCurve(x0, x1);
-      c.strokeStyle = ik(0.92);
-      c.lineWidth = 1.65;
-      strokeCurve(x0, x1);
-      c.strokeStyle = ik(1);
-      c.lineWidth = 2.5;
-      strokeCurve(state.clamp(R.trx - 32, x0, x1), state.clamp(R.trx + 32, x0, x1));
 
+      const fTr = state.clamp((R.trx - x0) / spanX, 0, 1),
+        fLo = Math.max(0, fTr - 0.28),
+        fHi = Math.min(1, fTr + 0.28);
+
+      // Soft feathered atmospheric halo (zero abrupt cutoff)
+      const haloG = c.createLinearGradient(x0, 0, x1, 0);
+      haloG.addColorStop(0, ik(0.035));
+      haloG.addColorStop(fLo, ik(0.055));
+      haloG.addColorStop(fTr, ik(0.16));
+      haloG.addColorStop(fHi, ik(0.055));
+      haloG.addColorStop(1, ik(0.05));
+      c.strokeStyle = haloG;
+      c.lineWidth = 7.5;
+      traceRibbon();
+
+      // Primary fluid calligraphic silk stroke
+      const lineG = c.createLinearGradient(x0, 0, x1, 0);
+      lineG.addColorStop(0, ik(0.56));
+      lineG.addColorStop(fLo, ik(0.84));
+      lineG.addColorStop(fTr, ik(1));
+      lineG.addColorStop(fHi, ik(0.88));
+      lineG.addColorStop(1, ik(0.92));
+      c.strokeStyle = lineG;
+      c.lineWidth = 1.75;
+      traceRibbon();
+
+      // Seamless feathered crest glow near tracker (alpha tapers smoothly to 0)
+      const crestG = c.createLinearGradient(R.trx - 58, 0, R.trx + 58, 0);
+      crestG.addColorStop(0, ik(0));
+      crestG.addColorStop(0.5, ik(0.88));
+      crestG.addColorStop(1, ik(0));
+      c.strokeStyle = crestG;
+      c.lineWidth = 2.6;
+      traceRibbon();
+
+      // Drifting starlight motes gliding gently along the spline
+      if (!rd) {
+        for (let i = 0; i < 14; i++) {
+          const u = (tm * 0.048 + i / 14) % 1,
+            mx = x0 + spanX * u,
+            edgeFade = Math.sin(u * Math.PI),
+            prox = gauss(mx - R.trx, 56);
+          c.fillStyle = ik(edgeFade * (0.24 + 0.54 * prox));
+          c.beginPath();
+          c.arc(mx, rCy(mx), 0.95 + 1.05 * prox, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+
+      // Delicate luminous micro-pearls at recorded observations (never interrupting the ribbon)
+      const isDay = state.root.dataset.theme === 'astral_day' || state.root.dataset.theme === 'light',
+        bgRgb = isDay ? '255,255,255' : '0,0,0';
       for (let i = 0; i < pts.length; i++) {
         if (i === R.selI) continue;
-        const p = pts[i];
-        PIQStarAtlas.drawDot(c, ink, RX(p.n), RY(p.v), 2.5 + 1.1 * (R.lit[i] || 0), 0.55 + 0.38 * (R.lit[i] || 0));
+        const p = pts[i],
+          px = RX(p.n),
+          py = rCy(px),
+          lit = R.lit[i] || 0,
+          pr = 1.8 + 0.9 * lit;
+        c.fillStyle = `rgb(${bgRgb})`;
+        c.beginPath();
+        c.arc(px, py, pr + 0.4, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = ik(0.46 + 0.46 * lit);
+        c.lineWidth = 1.1;
+        c.beginPath();
+        c.arc(px, py, pr, 0, Math.PI * 2);
+        c.stroke();
+        if (lit > 0.25) {
+          c.fillStyle = ik(0.75 * lit);
+          c.beginPath();
+          c.arc(px, py, pr * 0.52, 0, Math.PI * 2);
+          c.fill();
+        }
       }
     }
 
@@ -732,20 +874,22 @@ const InsightsChart = (core, PG, state) => {
 
     const fl = rd ? 0 : Math.exp(-(t - rSnapT) * 4.5),
       orbR = (pts.length === 1 ? 8.5 : 7.2) + 3 * fl;
-    PIQStarAtlas.drawGlow(c, ink, sx, sy, pts.length === 1 ? 32 : 24, 0.56);
+    PIQStarAtlas.drawGlow(c, ink, sx, selY, pts.length === 1 ? 32 : 24, 0.56);
     c.strokeStyle = ik(0.68);
     c.lineWidth = 0.9;
     c.beginPath();
-    c.arc(sx, sy, orbR + 4.5, 0, Math.PI * 2);
+    c.arc(sx, selY, orbR + 4.5, 0, Math.PI * 2);
     c.stroke();
     if (!rd) {
-      const u = (tm * 0.52) % 1;
-      c.strokeStyle = ik(0.36 * (1 - u));
-      c.beginPath();
-      c.arc(sx, sy, orbR + 5 + 18 * u, 0, Math.PI * 2);
-      c.stroke();
+      for (let j = 0; j < 2; j++) {
+        const u = (tm * 0.44 + j * 0.5) % 1;
+        c.strokeStyle = ik(0.34 * (1 - u));
+        c.beginPath();
+        c.arc(sx, selY, orbR + 5 + 20 * u, 0, Math.PI * 2);
+        c.stroke();
+      }
     }
-    PIQStarAtlas.drawFlare(c, ink, sx, sy, orbR, 0.98);
+    PIQStarAtlas.drawFlare(c, ink, sx, selY, orbR, 0.98);
 
     // Floating monochrome tooltip + hairline leader
     if (rhrTip) {
@@ -767,13 +911,13 @@ const InsightsChart = (core, PG, state) => {
         }
         rhrTip.style.transform = `translate(${(R.tipX - rTipW / 2).toFixed(1)}px,${rTipY.toFixed(1)}px)`;
         rhrTip.classList.remove('x-off');
-        if (sy - orbR - 8 > rTipY + rTipH) {
+        if (selY - orbR - 8 > rTipY + rTipH) {
           c.strokeStyle = ik(0.45);
           c.lineWidth = 0.8;
           c.setLineDash([1, 3]);
           c.beginPath();
           c.moveTo(R.tipX, rTipY + rTipH);
-          c.lineTo(sx, sy - orbR - 7);
+          c.lineTo(sx, selY - orbR - 7);
           c.stroke();
           c.setLineDash([]);
         }
