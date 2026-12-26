@@ -344,11 +344,18 @@ function boot_ins(core, PG) {
       return d;
     });
   let SL = 1,
-    pg = 0;
+    pg = 0,
+    spinePts = [],
+    lastSpineW = 0,
+    lastSpineH = 0;
   function buildSpine() {
     const w = sixBox.clientWidth,
-      h = sixBox.clientHeight,
-      p = [[w / 2, 0], ...six.map((_, i) => [w / 2 + (i % 2 ? 16 : -16), 92 + 150 * i]), [w / 2, h]];
+      h = sixBox.clientHeight;
+    if (!w || !h) return;
+    if (w === lastSpineW && h === lastSpineH && SL > 1) return;
+    lastSpineW = w;
+    lastSpineH = h;
+    const p = [[w / 2, 0], ...six.map((_, i) => [w / 2 + (i % 2 ? 16 : -16), 92 + 150 * i]), [w / 2, h]];
     let d = `M${p[0]}`;
     for (let i = 0; i < p.length - 1; i++) {
       const a = p[Math.max(0, i - 1)],
@@ -359,23 +366,46 @@ function boot_ins(core, PG) {
         c[1] - (e[1] - b[1]) / 6
       } ${c[0]},${c[1]}`;
     }
-    $('#p0').setAttribute('d', d);
-    $('#p1').setAttribute('d', d);
-    SL = $('#p1').getTotalLength();
-    $('#p1').style.strokeDasharray = SL;
+    const p0El = $('#p0'),
+      p1El = $('#p1');
+    p0El.setAttribute('d', d);
+    p1El.setAttribute('d', d);
+    SL = p1El.getTotalLength();
+    p1El.style.strokeDasharray = SL;
+    spinePts = [];
+    const SAMPLES = 64;
+    for (let i = 0; i <= SAMPLES; i++) {
+      const pt = p1El.getPointAtLength((SL * i) / SAMPLES);
+      spinePts.push([pt.x, pt.y]);
+    }
   }
-  let _pg = -1;
+  function sampleSpinePt(u) {
+    if (!spinePts.length) return { x: 0, y: 0 };
+    const s = clamp(u) * (spinePts.length - 1),
+      i0 = Math.floor(s),
+      i1 = Math.min(spinePts.length - 1, i0 + 1),
+      f = s - i0;
+    return {
+      x: spinePts[i0][0] + (spinePts[i1][0] - spinePts[i0][0]) * f,
+      y: spinePts[i0][1] + (spinePts[i1][1] - spinePts[i0][1]) * f
+    };
+  }
+  let _pg = -1,
+    _hpStr = '';
+  const p1ElCache = $('#p1'),
+    hdElCache = $('#hd');
   function spine() {
-    const r = sixRect || sixBox.getBoundingClientRect();
-    if (!r.height) return;
+    const r = sixRect;
+    if (!r || !r.height) return;
+    if (r.bottom < -120 || r.top > SH + 120) return;
     const p = clamp((SH * 0.66 - r.top) / r.height);
     pg = reduce ? p : pg + (p - pg) * 0.14;
-    if (Math.abs(pg - _pg) < 0.0005 && !rectDirty) return;
+    if (Math.abs(pg - _pg) < 0.001 && !rectDirty) return;
     _pg = pg;
-    $('#p1').style.strokeDashoffset = SL * (1 - pg);
-    const q = $('#p1').getPointAtLength(SL * pg);
-    $('#hd').setAttribute('cx', q.x);
-    $('#hd').setAttribute('cy', q.y);
+    p1ElCache.style.strokeDashoffset = (SL * (1 - pg)).toFixed(1);
+    const q = sampleSpinePt(pg);
+    hdElCache.setAttribute('cx', q.x.toFixed(1));
+    hdElCache.setAttribute('cy', q.y.toFixed(1));
     nodes.forEach((n, i) => {
       const on = pg * r.height >= 92 + 150 * i - 16;
       if (on != n.classList.contains('lit')) {
@@ -727,19 +757,21 @@ function boot_ins(core, PG) {
     lsy = 0,
     vis = r => !!r && r.bottom > -60 && r.top < SH + 60;
   function loop(ts) {
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+    const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
     const t = ts / 1000;
     const dt = Math.min(0.05, t - last || 0.016);
     last = t;
     state.now = t;
-    if (!state.cw && cw$.clientWidth) size();
-    if (!document.body.classList.contains('busy') && window.scrollY !== scrollY) {
+    if (!inTrans && !state.cw && cw$.clientWidth) size();
+    if (!inTrans && !document.body.classList.contains('busy') && window.scrollY !== scrollY) {
       scrollY = window.scrollY;
       rectDirty = true;
     }
-    if (rectDirty || (t < rectUntil && t >= nextRectAt)) {
+    if (!inTrans && (rectDirty || (t < rectUntil && t >= nextRectAt))) {
       syncRects();
       nextRectAt = t + 0.11;
-    } else if (rectUntil > 0 && t >= rectUntil) {
+    } else if (!inTrans && rectUntil > 0 && t >= rectUntil) {
       rectUntil = 0;
       syncRects();
     }
@@ -747,7 +779,11 @@ function boot_ins(core, PG) {
     sv += ((sy - lsy) / dt - sv) * 0.15;
     lsy = sy;
     HP = hh ? clamp(sy / (hh * 0.9)) : 0;
-    root.style.setProperty('--hp', HP.toFixed(3));
+    const hpStr = HP.toFixed(3);
+    if (!inTrans && hpStr !== _hpStr) {
+      _hpStr = hpStr;
+      root.style.setProperty('--hp', hpStr);
+    }
     if (t - lastMove > 2.5) {
       if (reduce) {
         px = 0.5;
@@ -762,22 +798,30 @@ function boot_ins(core, PG) {
     spy += (py - spy) * pEase;
     const gx = spx * SW,
       gy = spy * SH;
-    for (let i = 0; i < glassRects.length; i++) {
-      const { el, r } = glassRects[i];
-      if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > SH) continue;
-      core.glassLight(
-        el,
-        gx - r.left,
-        gy - r.top,
-        Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
-        r.width,
-        r.height
-      );
+    if (!inTrans) {
+      for (let i = 0; i < glassRects.length; i++) {
+        const { el, r } = glassRects[i];
+        if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > SH) continue;
+        core.glassLight(
+          el,
+          gx - r.left,
+          gy - r.top,
+          Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
+          r.width,
+          r.height
+        );
+      }
+      if (dm) {
+        const dmS = (30 + (reduce ? 0 : 10 * Math.min(1, Math.abs(sv) / 900) + (state.hold ? 12 : 0))).toFixed(1);
+        if (dm._sc !== dmS) {
+          dm._sc = dmS;
+          dm.setAttribute('scale', dmS);
+        }
+      }
     }
-    if (dm) dm.setAttribute('scale', (30 + (reduce ? 0 : 10 * Math.min(1, Math.abs(sv) / 900) + (state.hold ? 12 : 0))).toFixed(1));
     drawSky(t);
     if (vis(orbitRect)) drawHero(t, dt);
-    spine();
+    if (!inTrans) spine();
     if (vis(cwRect)) state.chart.drawChart(t, dt);
     requestAnimationFrame(loop);
   }
@@ -785,39 +829,360 @@ function boot_ins(core, PG) {
   // ---- Algorithm Trace panel (#x-trace-btn + #x-trace-body)
   const traceBtn = $('#x-trace-btn'),
     traceBody = $('#x-trace-body');
-  let liveTrace = null;
+  let liveTrace = null,
+    liveDiag = null;
 
-  function renderTrace(tr) {
+  const isDiagObj = v => !!(v && typeof v === 'object' && !Array.isArray(v));
+  const fmtTrim = v => (typeof v === 'string' && v.trim() ? v.trim() : '');
+  const fmtNum = (v, dp) => {
+    if (!fin(v)) return '—';
+    const clean = Math.abs(v) < 1e-9 ? 0 : v;
+    const s = clean.toFixed(dp);
+    return clean < 0 ? '−' + s.slice(1) : s;
+  };
+  const fmtSigned = (v, dp) => {
+    if (!fin(v)) return '—';
+    const clean = Math.abs(v) < 1e-9 ? 0 : v;
+    const body = Math.abs(clean).toFixed(dp);
+    return (clean > 0 ? '+' : clean < 0 ? '−' : '') + body;
+  };
+  const fmtPct = (v, dp) => (fin(v) ? fmtNum(v * 100, dp) + '%' : '—');
+  const fmtSignedPct = (v, dp) => (fin(v) ? fmtSigned(v * 100, dp) + '%' : '—');
+  const fmtDay = (v, dp) => (fin(v) ? t('ins.trDayUnit', { v: fmtNum(v, dp) }) : '—');
+
+  function regimeText(regime) {
+    const r = fmtTrim(regime);
+    if (r === 'bayesian_layer12') return t('ins.trRegBayes');
+    if (r === 'mature_hybrid_ml') return t('ins.trRegHybrid');
+    if (r === 'fallback') return t('ins.trRegFallback');
+    return r || '—';
+  }
+
+  function driftInfo(stateVal) {
+    const s = fmtTrim(stateVal);
+    if (s === 'stable') return { key: 'stable', label: t('ins.trDriftStable') };
+    if (s === 'monitoring') return { key: 'monitoring', label: t('ins.trDriftMon') };
+    if (s === 'soft_reset') return { key: 'soft_reset', label: t('ins.trDriftReset') };
+    return { key: 'unknown', label: '—' };
+  }
+
+  function regLabelText(reg) {
+    const r = fmtTrim(reg);
+    if (r === 'regular') return t('s1.regRegular');
+    if (r === 'moderate') return t('s1.regModerate');
+    if (r === 'irregular') return t('s1.regIrregular');
+    return r;
+  }
+
+  function buildDiagnosticsHtml(diag) {
+    const post = isDiagObj(diag.posterior) ? diag.posterior : null;
+    const skip = isDiagObj(diag.skipTrack) ? diag.skipTrack : null;
+    const cp = isDiagObj(diag.changepoint) ? diag.changepoint : null;
+    const ci = isDiagObj(diag.conformalInterval) ? diag.conformalInterval : null;
+    const sig = isDiagObj(diag.signals) ? diag.signals : null;
+
+    // (1) Top telemetry strip — 4 hairline cells
+    const engineId = fmtTrim(diag.engineId);
+    const fbLevel = fmtTrim(diag.fallbackLevel);
+    const regTxt = regimeText(diag.regime);
+
+    const covVal =
+      ci && fin(ci.targetCoverage) && ci.targetCoverage > 0 && ci.targetCoverage <= 1
+        ? String(Math.round(ci.targetCoverage * 100))
+        : '80';
+    const ciRange =
+      ci && fin(ci.qLoDays) && fin(ci.qHiDays)
+        ? t('ins.trDayUnit', { v: fmtNum(ci.qLoDays, 1) + '–' + fmtNum(ci.qHiDays, 1) })
+        : '—';
+    const ciSubParts = [];
+    if (ci && fin(ci.widthDays)) {
+      ciSubParts.push(t('ins.trWidth', { w: fmtNum(ci.widthDays, 1) }));
+    }
+    const ciTier = ci ? fmtTrim(ci.tier) : '';
+    if (ciTier === 'calibrated') ciSubParts.push(t('ins.trTierCal'));
+    else if (ciTier === 'uncalibrated') ciSubParts.push(t('ins.trTierUncal'));
+    else if (ciTier) ciSubParts.push(ciTier);
+    const ciSub = ciSubParts.length ? ciSubParts.join(' · ') : '—';
+
+    const neffStr = fin(diag.effectiveSampleSize) ? fmtNum(diag.effectiveSampleSize, 1) : '—';
+    const sampleStr = fin(diag.sampleCount) && diag.sampleCount >= 0 ? String(Math.round(diag.sampleCount)) : '';
+    const hasGate = fin(diag.hermiteGate);
+    const gateStr = hasGate ? fmtNum(diag.hermiteGate, 2) : '—';
+    const gatePct = hasGate ? clamp(diag.hermiteGate, 0, 1) * 100 : 0;
+
+    const drift = driftInfo(cp ? cp.state : null);
+    const resetSub =
+      cp && fin(cp.resetCount) && cp.resetCount >= 0
+        ? t('ins.trResets', { n: String(Math.round(cp.resetCount)) })
+        : '—';
+
+    const stripHtml =
+      '<div class="x-tr-strip">' +
+      '<div class="x-tr-cell">' +
+      `<span class="x-tr-k">${esc(t('ins.trRegime'))}</span>` +
+      `<div class="x-tr-v x-tr-v-row"><span class="x-tr-reg">${esc(regTxt)}</span>${
+        fbLevel ? `<span class="x-tr-lvl">${esc(fbLevel)}</span>` : ''
+      }</div>` +
+      `<span class="x-tr-sub x-tr-code">${esc(engineId || '—')}</span>` +
+      '</div>' +
+      '<div class="x-tr-cell">' +
+      `<span class="x-tr-k">${esc(t('ins.trConformal', { cov: covVal }))}</span>` +
+      `<div class="x-tr-v">${esc(ciRange)}</div>` +
+      `<span class="x-tr-sub">${esc(ciSub)}</span>` +
+      '</div>' +
+      '<div class="x-tr-cell">' +
+      `<span class="x-tr-k">${esc(t('ins.trKish'))}</span>` +
+      `<div class="x-tr-v">${esc(neffStr)}${
+        sampleStr ? `<small class="x-tr-den">/ ${esc(sampleStr)}</small>` : ''
+      }</div>` +
+      `<span class="x-tr-sub">${esc(t('ins.trGate', { g: gateStr }))}</span>` +
+      `<span class="x-tr-gate" aria-hidden="true"><i style="width:${gatePct.toFixed(1)}%"></i></span>` +
+      '</div>' +
+      '<div class="x-tr-cell">' +
+      `<span class="x-tr-k">${esc(t('ins.trDrift'))}</span>` +
+      `<div class="x-tr-v x-tr-v-row"><i class="x-tr-dot" data-state="${esc(drift.key)}" aria-hidden="true"></i><span>${esc(
+        drift.label
+      )}</span></div>` +
+      `<span class="x-tr-sub">${esc(resetSub)}</span>` +
+      '</div>' +
+      '</div>';
+
+    // (2) Core telemetry ledger: Log-NIG posterior, SkipTrack adherence, Hawkins CUSUM channels
+    const muMain = post ? fmtDay(post.muDays, 1) : '—';
+    const muLog = post && fin(post.logMuN) ? `ln ${fmtNum(post.logMuN, 3)}` : '';
+    const sigMain = post
+      ? fin(post.sigmaDays)
+        ? fmtDay(post.sigmaDays, 2)
+        : fin(post.logSigmaPost)
+          ? `ln ${fmtNum(post.logSigmaPost, 3)}`
+          : '—'
+      : '—';
+    const sigLog = post && fin(post.sigmaDays) && fin(post.logSigmaPost) ? `ln ${fmtNum(post.logSigmaPost, 3)}` : '';
+    const priorMain = post ? fmtDay(post.priorMuDays, 1) : '—';
+
+    const pNormStr = skip ? fmtPct(skip.pNormal, 1) : '—';
+    const hasPSkip = !!(skip && fin(skip.pSkipped));
+    const pSkipStr = hasPSkip ? fmtPct(skip.pSkipped, 1) : '—';
+
+    const sPosStr = cp ? fmtNum(cp.sPos, 2) : '—';
+    const sNegStr = cp ? fmtNum(cp.sNeg, 2) : '—';
+    const sVarStr = cp ? fmtNum(cp.sVar, 2) : '—';
+
+    const ledgerHtml =
+      '<div class="x-tr-ledger">' +
+      '<div class="x-tr-row">' +
+      `<span class="x-tr-rk">${esc(t('ins.trPost'))}</span>` +
+      '<div class="x-tr-rv">' +
+      `<span class="x-tr-m"><em>μ<sub>n</sub></em><b>${esc(muMain)}</b>${
+        muLog ? `<small>${esc(muLog)}</small>` : ''
+      }</span>` +
+      `<span class="x-tr-m"><em>σ<sub>post</sub></em><b>${esc(sigMain)}</b>${
+        sigLog ? `<small>${esc(sigLog)}</small>` : ''
+      }</span>` +
+      `<span class="x-tr-m"><em>${esc(t('ins.trPrior'))}</em><b>${esc(priorMain)}</b></span>` +
+      '</div>' +
+      '</div>' +
+      '<div class="x-tr-row">' +
+      `<span class="x-tr-rk">${esc(t('ins.trSkip'))}</span>` +
+      '<div class="x-tr-rv">' +
+      `<span class="x-tr-m"><em>P(normal)</em><b>${esc(pNormStr)}</b><small>${esc(t('ins.trSkipNorm'))}</small></span>` +
+      (hasPSkip
+        ? `<span class="x-tr-m"><em>P(skip)</em><b>${esc(pSkipStr)}</b><small>${esc(t('ins.trSkipMiss'))}</small></span>`
+        : '') +
+      '</div>' +
+      '</div>' +
+      '<div class="x-tr-row">' +
+      `<span class="x-tr-rk">${esc(t('ins.trCusum'))}</span>` +
+      '<div class="x-tr-rv">' +
+      `<span class="x-tr-m"><em>S<sup>+</sup></em><b>${esc(sPosStr)}</b></span>` +
+      `<span class="x-tr-m"><em>S<sup>−</sup></em><b>${esc(sNegStr)}</b></span>` +
+      `<span class="x-tr-m"><em>S<sub>var</sub></em><b>${esc(sVarStr)}</b></span>` +
+      '</div>' +
+      '</div>' +
+      '</div>';
+
+    // (3) Active multi-signal fusion tags (ONLY genuinely active signals)
+    const sigTags = [];
+    if (sig) {
+      const s1Parts = [];
+      if (fin(sig.s1PriorDays) && sig.s1PriorDays > 0) {
+        s1Parts.push(t('ins.trDayUnit', { v: fmtNum(sig.s1PriorDays, 0) }));
+      }
+      const s1Reg = regLabelText(sig.s1Regularity);
+      if (s1Reg) s1Parts.push(s1Reg);
+      if (s1Parts.length) {
+        sigTags.push(t('ins.trSigS1', { v: s1Parts.join(' · ') }));
+      }
+
+      if (fin(sig.disruptorMaskedCount) && sig.disruptorMaskedCount > 0) {
+        sigTags.push(t('ins.trSigDisrupt', { n: String(Math.round(sig.disruptorMaskedCount)) }));
+      }
+
+      if (fin(sig.weightDeltaPct) || sig.weightShiftWidened === true) {
+        const wParts = [fin(sig.weightDeltaPct) ? fmtSignedPct(sig.weightDeltaPct, 1) : '—'];
+        if (sig.weightShiftWidened === true) wParts.push(t('ins.trSigWidened'));
+        sigTags.push(t('ins.trSigWeight', { v: wParts.join(' · ') }));
+      }
+
+      if (fin(sig.tzJumpHours) && Math.abs(sig.tzJumpHours) > 0) {
+        const absTz = Math.abs(sig.tzJumpHours);
+        const tzStr = fmtNum(absTz, Math.abs(absTz - Math.round(absTz)) < 1e-6 ? 0 : 1);
+        sigTags.push(t('ins.trSigTz', { h: tzStr }));
+      }
+
+      if ((fin(sig.mucusPeakDay) && sig.mucusPeakDay > 0) || sig.mucusNarrowed === true) {
+        const mBase =
+          fin(sig.mucusPeakDay) && sig.mucusPeakDay > 0
+            ? t('ins.trSigMucus', { day: String(Math.round(sig.mucusPeakDay)) })
+            : t('ins.trSigMucusAct');
+        sigTags.push(sig.mucusNarrowed === true ? `${mBase} · ${t('ins.trSigNarrowed')}` : mBase);
+      }
+
+      if (fin(sig.ppgRhrDeltaBpm) || (fin(sig.ppgAcceptedCount) && sig.ppgAcceptedCount > 0)) {
+        const pParts = [];
+        if (fin(sig.ppgRhrDeltaBpm)) pParts.push(`${fmtSigned(sig.ppgRhrDeltaBpm, 1)} bpm`);
+        if (fin(sig.ppgAcceptedCount) && sig.ppgAcceptedCount > 0) {
+          pParts.push(`n=${Math.round(sig.ppgAcceptedCount)}`);
+        }
+        sigTags.push(t('ins.trSigPpg', { v: pParts.join(' · ') }));
+      }
+    }
+
+    const fusionHtml =
+      '<div class="x-tr-fusion">' +
+      `<span class="x-tr-sec-k">${esc(t('ins.trFusion'))}</span>` +
+      (sigTags.length
+        ? `<div class="x-tr-tags">${sigTags.map(tag => `<span class="x-tr-tag">${esc(tag)}</span>`).join('')}</div>`
+        : `<span class="x-tr-none">${esc(t('ins.trSigNone'))}</span>`) +
+      '</div>';
+
+    // (4) TreeSHAP signed monochrome hairline bars (ONLY when treeShap.length > 0)
+    const shapList = Array.isArray(diag.treeShap)
+      ? diag.treeShap.filter(
+          item => isDiagObj(item) && fmtTrim(item.feature) && fin(item.contributionDays)
+        )
+      : [];
+    let shapHtml = '';
+    if (shapList.length) {
+      const maxAbs = Math.max(
+        ...shapList.map(item => Math.abs(item.contributionDays)),
+        0.05
+      );
+      const rows = shapList
+        .map(item => {
+          const rawFeat = fmtTrim(item.feature);
+          const dispFeat = rawFeat.replace(/_/g, ' ');
+          const val = Math.abs(item.contributionDays) < 1e-9 ? 0 : item.contributionDays;
+          const pct = clamp((Math.abs(val) / maxAbs) * 48, 2, 48);
+          const bar =
+            val > 1e-6
+              ? `<i class="x-tr-shap-bar is-pos" style="width:${pct.toFixed(1)}%" aria-hidden="true"></i>`
+              : val < -1e-6
+                ? `<i class="x-tr-shap-bar is-neg" style="width:${pct.toFixed(1)}%" aria-hidden="true"></i>`
+                : '<i class="x-tr-shap-zero" aria-hidden="true"></i>';
+          const valTxt = t('ins.trDayUnit', { v: fmtSigned(val, 2) });
+          return (
+            '<div class="x-tr-shap-row">' +
+            `<span class="x-tr-shap-f" title="${esc(rawFeat)}">${esc(dispFeat)}</span>` +
+            `<span class="x-tr-shap-track" aria-hidden="true"><i class="x-tr-shap-axis"></i>${bar}</span>` +
+            `<span class="x-tr-shap-v">${esc(valTxt)}</span>` +
+            '</div>'
+          );
+        })
+        .join('');
+      shapHtml =
+        '<div class="x-tr-shap">' +
+        `<div class="x-tr-shap-head"><span class="x-tr-sec-k">${esc(t('ins.trShap'))}</span><span class="x-tr-shap-note">${esc(
+          t('ins.trShapNote')
+        )}</span></div>` +
+        `<div class="x-tr-shap-list">${rows}</div>` +
+        '</div>';
+    }
+
+    return stripHtml + ledgerHtml + fusionHtml + shapHtml;
+  }
+
+  function renderTrace(tr, diag) {
     if (!traceBody) return;
-    if (!tr || !Array.isArray(tr.steps) || !tr.steps.length) {
+    const hasSteps = !!(tr && Array.isArray(tr.steps) && tr.steps.length);
+    const hasDiag = isDiagObj(diag);
+    if (!hasSteps && !hasDiag) {
       traceBody.innerHTML = `<p class="x-trace-empty">${esc(t('ins.traceEmpty'))}</p>`;
       return;
     }
-    const lenStr = fin(tr.predictedCycleLength) ? String(Math.round(tr.predictedCycleLength * 10) / 10) : '—',
-      ivStr = fin(tr.interval) ? String(Math.round(tr.interval * 10) / 10) : '—',
-      confStr = fin(tr.confidence) ? String(Math.round(tr.confidence * 100)) : '—',
-      meta = t('ins.traceMeta', {
-        stage: tr.stageLabel || '',
-        n: tr.sampleCount != null ? tr.sampleCount : 0,
-        len: lenStr,
-        iv: ivStr,
-        conf: confStr
-      });
-    const stepsHtml = tr.steps
-      .map(
-        (s, i) =>
-          `<div class="x-trace-step"><span class="x-trace-idx">${String(i + 1).padStart(2, '0')}</span><b>${esc(
-            s.name || ''
-          )} · ${esc(s.valueText || '')}</b><span>${esc(s.description || '')}</span></div>`
-      )
-      .join('');
-    traceBody.innerHTML = `<p class="x-trace-meta">${esc(meta)}</p><div class="x-trace-steps">${stepsHtml}</div>`;
+    const parts = [];
+    if (tr && typeof tr === 'object') {
+      const lenStr = fin(tr.predictedCycleLength) ? String(Math.round(tr.predictedCycleLength * 10) / 10) : '—',
+        ivStr = fin(tr.interval) ? String(Math.round(tr.interval * 10) / 10) : '—',
+        confStr = fin(tr.confidence) ? String(Math.round(tr.confidence * 100)) : '—',
+        nVal = fin(tr.sampleCount) && tr.sampleCount >= 0 ? Math.round(tr.sampleCount) : 0,
+        meta = t('ins.traceMeta', {
+          stage: fmtTrim(tr.stageLabel) || '—',
+          n: nVal,
+          len: lenStr,
+          iv: ivStr,
+          conf: confStr
+        });
+      parts.push(`<p class="x-trace-meta">${esc(meta)}</p>`);
+    }
+    if (hasDiag) {
+      parts.push(buildDiagnosticsHtml(diag));
+    }
+    if (hasSteps) {
+      const stepsHtml = tr.steps
+        .map(
+          (s, i) =>
+            `<div class="x-trace-step"><span class="x-trace-idx">${String(i + 1).padStart(2, '0')}</span><b>${esc(
+              (s && s.name) || ''
+            )} · ${esc((s && s.valueText) || '')}</b><span>${esc((s && s.description) || '')}</span></div>`
+        )
+        .join('');
+      if (hasDiag) {
+        parts.push(`<span class="x-tr-sec-k x-tr-steps-k">${esc(t('ins.trSteps'))}</span>`);
+      }
+      parts.push(`<div class="x-trace-steps">${stepsHtml}</div>`);
+    }
+    traceBody.innerHTML = parts.join('');
+  }
+
+  function scrubTraceDrawer() {
+    liveTrace = null;
+    liveDiag = null;
+    traceRect = null;
+    if (traceBtn && traceBtn.tagName === 'BUTTON') {
+      traceBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (traceBody) {
+      if (typeof traceBody.getAnimations === 'function') {
+        try {
+          traceBody.getAnimations().forEach(a => {
+            a.onfinish = null;
+            a.cancel();
+          });
+        } catch (_) {}
+      }
+      traceBody.hidden = true;
+      traceBody.style.height = '';
+      traceBody.style.overflow = '';
+      traceBody.style.opacity = '';
+      traceBody.style.paddingTop = '';
+      traceBody.style.paddingBottom = '';
+      traceBody.textContent = '';
+    }
   }
 
   if (traceBtn && traceBody && traceBtn.tagName === 'BUTTON') {
     traceBtn.addEventListener('click', () => {
       const isShell = !!(document.body && document.body.classList.contains('piq-shell'));
       const nextOpen = traceBtn.getAttribute('aria-expanded') !== 'true';
+      if (nextOpen && !traceBody.firstChild) {
+        const curSnap = typeof core.api.snapshot === 'function' ? core.api.snapshot() : null;
+        if (curSnap) {
+          liveTrace = curSnap.trace || null;
+          liveDiag = isDiagObj(curSnap.traceDiagnostics) ? curSnap.traceDiagnostics : null;
+        }
+        renderTrace(liveTrace, liveDiag);
+      }
       rectDirty = true;
       rectUntil = isShell ? state.now + 0.55 : state.now + (nextOpen ? 0.58 : 0.42);
       if (nextOpen && core.glassLightPrime) {
@@ -830,7 +1195,7 @@ function boot_ins(core, PG) {
         PIQMotion.disclosure(traceBody, nextOpen, {
           trigger: traceBtn,
           tier: 'card',
-          revealChildren: '.x-trace-meta, .x-trace-step, .x-trace-empty',
+          revealChildren: '.x-trace-meta, .x-tr-strip, .x-tr-ledger, .x-tr-fusion, .x-tr-shap, .x-trace-steps, .x-trace-empty',
           durOpen: 360,
           durClose: 230,
           autoFloat: true,
@@ -1206,8 +1571,11 @@ function boot_ins(core, PG) {
 
     if (!fromLang) {
       liveTrace = snap ? snap.trace || null : null;
+      liveDiag = snap && isDiagObj(snap.traceDiagnostics) ? snap.traceDiagnostics : null;
+    } else if (!liveDiag && snap && isDiagObj(snap.traceDiagnostics)) {
+      liveDiag = snap.traceDiagnostics;
     }
-    renderTrace(liveTrace);
+    renderTrace(liveTrace, liveDiag);
 
     const v2NotesEl = PG.querySelector('#ins-v2-notes');
     if (v2NotesEl) {
@@ -1260,7 +1628,10 @@ function boot_ins(core, PG) {
         .then(r => {
           if (r && r.ok && r.data) {
             liveTrace = r.data.trace || null;
-            renderTrace(liveTrace);
+            if (isDiagObj(r.data.traceDiagnostics)) {
+              liveDiag = r.data.traceDiagnostics;
+            }
+            renderTrace(liveTrace, liveDiag);
             rectDirty = true;
           }
         })
@@ -1280,7 +1651,7 @@ function boot_ins(core, PG) {
     lsy = 0;
     sv = 0;
     HP = 0;
-    traceRect = null;
+    scrubTraceDrawer();
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('ins');
     root.style.setProperty('--hp', '0');
     rectDirty = true;

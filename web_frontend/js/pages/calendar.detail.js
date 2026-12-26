@@ -183,6 +183,7 @@ const CalendarDetail = (core, PG, state) => {
       if (nt === document.activeElement) nt.blur();
       closeNtTip(wasOpen ? 180 : 1);
       closeCalOvPop(wasOpen ? 180 : 1);
+      closeMucusInfo(wasOpen ? 180 : 1);
     }
     state.sel = n;
     state.pOpen = true;
@@ -206,6 +207,7 @@ const CalendarDetail = (core, PG, state) => {
         dp.classList.add('dp-snap');
         dpw.classList.add('open');
         fill(prevSel != null && wasOpen && n < prevSel ? -1 : 1);
+        ensureDetailSized();
         void dp.offsetHeight;
         dpSnapRaf = requestAnimationFrame(() => {
           dpSnapRaf = 0;
@@ -293,6 +295,7 @@ const CalendarDetail = (core, PG, state) => {
 
     dpw.classList.add('open');
     fill(prevSel != null && wasOpen && n < prevSel ? -1 : 1);
+    ensureDetailSized();
     if (c) {
       state.wave(...ptOf(c));
       state.buzz(8);
@@ -319,6 +322,7 @@ const CalendarDetail = (core, PG, state) => {
     hideCF(false);
     closeNtTip(200);
     closeCalOvPop(200);
+    closeMucusInfo(200);
 
     if (isMobView) {
       const dp = state.$('#dp');
@@ -430,7 +434,14 @@ const CalendarDetail = (core, PG, state) => {
   const disruptBox = PG.querySelector('#disrupt-box'),
     disruptToggle = PG.querySelector('#disrupt-toggle'),
     disruptPanel = PG.querySelector('#disrupt-panel'),
-    mucusBox = PG.querySelector('#mucus-box');
+    mucusBox = PG.querySelector('#mucus-box'),
+    mucusTog = PG.querySelector('#mucus-tog'),
+    mucusGx = PG.querySelector('#mucus-gx'),
+    mucusVal = PG.querySelector('#mucus-val'),
+    mucusSub = PG.querySelector('#mucus-sub'),
+    mucusInfoBtn = PG.querySelector('#mucus-info-btn'),
+    mucusInfoPop = PG.querySelector('#mucus-info-pop');
+  let mucusOpen = false;
 
   if (disruptToggle && disruptPanel) {
     disruptToggle.addEventListener('click', () => {
@@ -474,10 +485,77 @@ const CalendarDetail = (core, PG, state) => {
     });
   }
 
+  const MUCUS_KEYS = { dry: 'mucus.dry', sticky: 'mucus.sticky', eggwhite: 'mucus.eggwhite' };
+
+  function closeMucusInfo(durClose = 200) {
+    if (!mucusInfoPop) return;
+    const isOpen = !mucusInfoPop.hidden || (mucusInfoBtn && mucusInfoBtn.getAttribute('aria-expanded') === 'true');
+    if (!isOpen) {
+      if (mucusInfoBtn) mucusInfoBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      const isMobView = !document.body.classList.contains('piq-shell');
+      PIQMotion.disclosure(mucusInfoPop, false, {
+        trigger: mucusInfoBtn,
+        ...(isMobView ? { tier: 'popover' } : {}),
+        durClose,
+        siblings: [mucusGx, PG.querySelector('#nt-rd')].filter(Boolean),
+        clipParent: null
+      });
+    } else {
+      mucusInfoPop.hidden = true;
+      if (mucusInfoBtn) mucusInfoBtn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  if (mucusInfoBtn && mucusInfoPop) {
+    mucusInfoBtn.addEventListener('click', () => {
+      const next = mucusInfoPop.hidden || mucusInfoBtn.getAttribute('aria-expanded') !== 'true';
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        const isMobView = !document.body.classList.contains('piq-shell');
+        PIQMotion.disclosure(mucusInfoPop, next, {
+          trigger: mucusInfoBtn,
+          ...(isMobView ? { tier: 'popover' } : {}),
+          durOpen: 280,
+          durClose: 200,
+          siblings: [mucusGx, PG.querySelector('#nt-rd')].filter(Boolean),
+          clipParent: null
+        });
+      } else {
+        mucusInfoPop.hidden = !next;
+        mucusInfoBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+      }
+      state.buzz(5);
+    });
+  }
+
+  if (mucusTog) {
+    mucusTog.addEventListener('click', async e => {
+      if (state.sel == null || state.sel !== core.m.TODAY) return;
+      const cur = core.m.mucusAt ? core.m.mucusAt(state.sel) : null;
+      const nextOpen = !mucusOpen;
+      mucusOpen = nextOpen;
+      mucusTog.setAttribute('aria-pressed', nextOpen ? 'true' : 'false');
+      if (mucusGx) mucusGx.classList.toggle('on', nextOpen);
+      const r = e.currentTarget.getBoundingClientRect();
+      state.wave(r.left + r.width / 2, r.top + r.height / 2);
+      state.buzz(6);
+      if (!nextOpen && cur != null && core.api.signals && typeof core.api.signals.upsertMucus === 'function') {
+        if (mucusBox) {
+          mucusBox.querySelectorAll('.mucus-seg').forEach(b => b.setAttribute('aria-pressed', 'false'));
+        }
+        if (mucusVal) mucusVal.textContent = '—';
+        if (mucusSub) mucusSub.textContent = core.i18n.t('mucus.none');
+        await core.api.signals.upsertMucus(null, core._data.iso(state.sel));
+      }
+    });
+  }
+
   if (mucusBox) {
     mucusBox.querySelectorAll('.mucus-seg').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        if (state.sel == null || state.sel > core.m.TODAY) return;
+      btn.addEventListener('click', async e => {
+        if (state.sel == null || state.sel !== core.m.TODAY) return;
         if (!core.api.signals || typeof core.api.signals.upsertMucus !== 'function') return;
         const tier = btn.dataset.mucus;
         const cur = core.m.mucusAt ? core.m.mucusAt(state.sel) : null;
@@ -486,22 +564,71 @@ const CalendarDetail = (core, PG, state) => {
         mucusBox.querySelectorAll('.mucus-seg').forEach(b => {
           b.setAttribute('aria-pressed', next && b.dataset.mucus === next ? 'true' : 'false');
         });
+        if (mucusVal) mucusVal.textContent = next && MUCUS_KEYS[next] ? core.i18n.t(MUCUS_KEYS[next]) : '—';
+        if (mucusSub) mucusSub.textContent = next ? core.i18n.t('ui.today') : core.i18n.t('mucus.none');
+        const r = e.currentTarget.getBoundingClientRect();
+        state.wave(r.left + r.width / 2, r.top + r.height / 2);
         state.buzz(6);
-        await core.api.signals.upsertMucus(next, dateIso);
+        const res = await core.api.signals.upsertMucus(next, dateIso);
+        if (!res || !res.ok) syncMucus(state.sel);
       });
     });
   }
 
   function syncMucus(n) {
     if (!mucusBox) return;
-    const enabled = !!(core.api.devicePrefs && core.api.devicePrefs().cervicalMucusEnabled);
-    const editableDay = n != null && n <= core.m.TODAY;
-    mucusBox.hidden = !(enabled && editableDay);
-    if (mucusBox.hidden) return;
-    const cur = core.m.mucusAt ? core.m.mucusAt(n) : null;
-    mucusBox.querySelectorAll('.mucus-seg').forEach(b => {
-      b.setAttribute('aria-pressed', cur && b.dataset.mucus === cur ? 'true' : 'false');
-    });
+    const today = core.m.TODAY;
+    const isToday = n != null && n === today;
+    const isPast = n != null && n < today;
+    const cur = n != null && core.m.mucusAt ? core.m.mucusAt(n) : null;
+    if (isToday) {
+      mucusBox.hidden = false;
+      mucusBox.classList.remove('is-ro');
+      mucusOpen = cur != null || mucusOpen;
+      if (mucusTog) {
+        mucusTog.hidden = false;
+        mucusTog.disabled = false;
+        mucusTog.setAttribute('aria-disabled', 'false');
+        mucusTog.setAttribute('aria-pressed', mucusOpen ? 'true' : 'false');
+      }
+      if (mucusGx) mucusGx.classList.toggle('on', mucusOpen);
+      if (mucusVal) mucusVal.textContent = cur && MUCUS_KEYS[cur] ? core.i18n.t(MUCUS_KEYS[cur]) : '—';
+      if (mucusSub) mucusSub.textContent = cur ? core.i18n.t('ui.today') : core.i18n.t('mucus.none');
+      mucusBox.querySelectorAll('.mucus-seg').forEach(b => {
+        b.disabled = false;
+        b.setAttribute('aria-disabled', 'false');
+        b.setAttribute('aria-pressed', cur && b.dataset.mucus === cur ? 'true' : 'false');
+      });
+    } else if (isPast && cur) {
+      mucusBox.hidden = false;
+      mucusBox.classList.add('is-ro');
+      mucusOpen = false;
+      if (mucusTog) {
+        mucusTog.hidden = true;
+        mucusTog.setAttribute('aria-pressed', 'false');
+      }
+      if (mucusGx) mucusGx.classList.remove('on');
+      if (mucusVal) mucusVal.textContent = MUCUS_KEYS[cur] ? core.i18n.t(MUCUS_KEYS[cur]) : cur;
+      if (mucusSub) mucusSub.textContent = core.i18n.t('mucus.readonly');
+      mucusBox.querySelectorAll('.mucus-seg').forEach(b => {
+        b.disabled = true;
+        b.setAttribute('aria-disabled', 'true');
+        b.setAttribute('aria-pressed', b.dataset.mucus === cur ? 'true' : 'false');
+      });
+    } else {
+      mucusBox.hidden = true;
+      mucusBox.classList.remove('is-ro');
+      mucusOpen = false;
+      closeMucusInfo(1);
+      if (mucusTog) {
+        mucusTog.hidden = true;
+        mucusTog.setAttribute('aria-pressed', 'false');
+      }
+      if (mucusGx) mucusGx.classList.remove('on');
+      mucusBox.querySelectorAll('.mucus-seg').forEach(b => {
+        b.setAttribute('aria-pressed', 'false');
+      });
+    }
   }
 
   function closeCalOvPop(durClose = 200) {
@@ -1102,7 +1229,10 @@ const CalendarDetail = (core, PG, state) => {
     const n = state.sel,
       g = api.gate(n),
       ok = g.ok,
-      jw = api.journal.writable(n);
+      jw = api.journal.writable(n),
+      today = core.m.TODAY,
+      hasPastMucus = n != null && n < today && !!(core.m.mucusAt && core.m.mucusAt(n)),
+      hasRgContent = ok || jw || hasPastMucus;
     nt.readOnly = !jw;
     nt.setAttribute('aria-readonly', jw ? 'false' : 'true');
     if (!ok) {
@@ -1115,40 +1245,82 @@ const CalendarDetail = (core, PG, state) => {
       const sk = ok ? 'edit' : g.reason;
       ['future', 'old', 'notperiod', 'edit'].forEach(k => dtl.classList.toggle('x-st-' + k, k === sk));
     }
+    dtl.classList.toggle('x-no-per', !ok);
+    const ntRd = PG.querySelector('#nt-rd');
+    if (ntRd) ntRd.hidden = !ok && !jw;
     D = api.getDaily(n) || BLANK();
     if (!Array.isArray(D.mood_tags)) D.mood_tags = [];
     RF.v = D.flow_level;
     RP.v = D.pain_level || 5;
     RM.v = D.mood_level || RM.v || 5;
     RM.unset = D.mood_level == null;
-    RF.cue();
-    RM.cue();
-    if (D.pain_present) RP.cue();
+    if (ok) {
+      RF.cue();
+      RM.cue();
+      if (D.pain_present) RP.cue();
+    }
     state.$('#pt').setAttribute('aria-pressed', D.pain_present);
     state.$('#pt').disabled = !ok;
     state.$('#pt').setAttribute('aria-disabled', ok ? 'false' : 'true');
-    state.$('#pgx').classList.toggle('on', D.pain_present);
-    renderTags(ok);
+    state.$('#pgx').classList.toggle('on', ok && D.pain_present);
+    if (ok) renderTags(true);
     syncMucus(n);
     if (document.activeElement !== nt) nt.value = api.journal.get(n).note;
     noteN = api.journal.countNote(nt.value);
     wasFull = noteN >= NM;
     ntw.classList.toggle('near', noteN >= NM * 0.9);
     readouts();
-    state.$('#sv').textContent = !ok
-      ? core.i18n.t(GATE[g.reason][1])
-      : jw
-        ? api.isPeriodDay(n) && D.mood_level == null
-          ? core.i18n.t('cal.pickMood')
-          : core.i18n.t('cal.savedNote')
-        : core.errors.text('JOURNAL_READONLY');
+    const svEl = state.$('#sv');
+    if (svEl) {
+      svEl.hidden = !ok && !jw;
+      svEl.textContent = !ok
+        ? jw
+          ? core.i18n.t('cal.savedNote')
+          : core.i18n.t(GATE[g.reason][1])
+        : jw
+          ? api.isPeriodDay(n) && D.mood_level == null
+            ? core.i18n.t('cal.pickMood')
+            : core.i18n.t('cal.savedNote')
+          : core.errors.text('JOURNAL_READONLY');
+    }
     const grow = ok && wasOk === false;
     state.$('#gate').classList.toggle('on', !ok);
-    state.$('#rg').classList.toggle('on', ok || jw);
+    state.$('#rg').classList.toggle('on', hasRgContent);
     if (grow) slab();
     wasOk = ok;
     rulerA11y(ok);
+    if (state.pOpen) state.gsize();
+  }
+
+  let detailSizedKey = '';
+  function ensureDetailSized(force) {
+    if (!state.pOpen) return;
+    const key = state.SW + 'x' + state.SH + '@' + state.dpr;
+    if (!force && detailSizedKey === key && RF.w > 0) {
+      state.gsize();
+      return;
+    }
+    RF.size();
+    RP.size();
+    RM.size();
     state.gsize();
+    nsize();
+    if (RF.w > 0 || state.SW > 0) detailSizedKey = key;
+  }
+  function invalidateDetailSize() {
+    detailSizedKey = '';
+  }
+  function resetDetailScrub() {
+    mucusOpen = false;
+    closeMucusInfo(1);
+    closeCalOvPop(1);
+    closeNtTip(1);
+    if (mucusTog) mucusTog.setAttribute('aria-pressed', 'false');
+    if (mucusGx) mucusGx.classList.remove('on');
+    if (mucusBox) {
+      mucusBox.hidden = true;
+      mucusBox.querySelectorAll('.mucus-seg').forEach(b => b.setAttribute('aria-pressed', 'false'));
+    }
   }
 
   function rulerEditable(r, ed) {
@@ -1349,8 +1521,13 @@ const CalendarDetail = (core, PG, state) => {
     NM = api.journal.limit,
     NS = 72;
   function nsize() {
-    nc.width = NS * state.dpr;
-    nc.height = NS * state.dpr;
+    const pw = Math.round(NS * state.dpr),
+      perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+    if (perf) perf.resizeCanvas(nc, pw, pw);
+    else if (nc.width !== pw || nc.height !== pw) {
+      nc.width = pw;
+      nc.height = pw;
+    }
   }
   let ntComp = false;
   function syncNoteInput(e) {
@@ -1384,7 +1561,8 @@ const CalendarDetail = (core, PG, state) => {
   });
 
   function drawNote(t, dt) {
-    if (!state.$('#rg').classList.contains('on')) return;
+    const ntRd = PG.querySelector('#nt-rd');
+    if (!state.$('#rg').classList.contains('on') || (ntRd && ntRd.hidden)) return;
     const c = nc.getContext('2d'),
       N = 30,
       fr = noteN / NM,
@@ -1541,8 +1719,15 @@ const CalendarDetail = (core, PG, state) => {
     });
     r.size = () => {
       r.w = cv.clientWidth;
-      cv.width = Math.round(r.w * state.dpr);
-      cv.height = Math.round(r.h * state.dpr);
+      if (!r.w) return;
+      const pw = Math.round(r.w * state.dpr),
+        ph = Math.round(r.h * state.dpr),
+        perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+      if (perf) perf.resizeCanvas(cv, pw, ph);
+      else if (cv.width !== pw || cv.height !== ph) {
+        cv.width = pw;
+        cv.height = ph;
+      }
     };
     r.draw = (t, dt) => {
       if (!r.w) return;
@@ -1723,5 +1908,19 @@ const CalendarDetail = (core, PG, state) => {
     if (state.pOpen && state.sel != null) fill(0);
     else renderTags(false);
   }
-  return { fill, selectDay, closeP, cancelQlTimer, drawNote, nsize, RF, RP, RM, retxt };
+  return {
+    fill,
+    selectDay,
+    closeP,
+    cancelQlTimer,
+    drawNote,
+    nsize,
+    ensureDetailSized,
+    invalidateDetailSize,
+    resetDetailScrub,
+    RF,
+    RP,
+    RM,
+    retxt
+  };
 };

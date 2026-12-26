@@ -264,6 +264,12 @@ const realHydrate = async function realHydrate() {
       evaluationReport: an.data.evaluationReport || null,
       ovulationEstimate: an.data.ovulationEstimate || null,
       trace: an.data.trace || null,
+      traceDiagnostics:
+        an.data.traceDiagnostics &&
+        typeof an.data.traceDiagnostics === 'object' &&
+        !Array.isArray(an.data.traceDiagnostics)
+          ? an.data.traceDiagnostics
+          : null,
       locale: an.data.locale || locale || 'en',
       modelVersion: typeof an.data.modelVersion === 'string' ? an.data.modelVersion : null,
       activeModalityMask:

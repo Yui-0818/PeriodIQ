@@ -236,7 +236,7 @@ body:not(.piq-shell) #pg-you .sat.closing .rvl{animation:rvlOut .16s cubic-bezie
 #pg-you .sat[data-i="3"] .say{min-height:14px;margin-top:6px}
 #pg-you .sat[data-i="3"] .dg{min-height:48px}
 body.piq-shell #pg-you .sat[data-i="3"] .sc{padding:24px 38px 24px 34px;gap:12px}
-/* ---- About: three observation notes joined by a faint constellation line; the version numerals carry a planetary ring */
+/* ---- About: observation notes joined by a faint constellation line; the version numerals carry a planetary ring */
 #pg-you .ab p{margin:0;font-size:13.5px;font-weight:600;line-height:1.55;opacity:.78}
 #pg-you .big{position:relative;isolation:isolate;display:inline-block;font-size:72px;font-weight:800;letter-spacing:-.07em;line-height:1;color:transparent;-webkit-text-stroke:1.2px rgba(var(--ink),.7);background:linear-gradient(115deg,rgb(var(--ink)) 0 28%,rgba(var(--ink),0) 80%);-webkit-background-clip:text;background-clip:text}
 #pg-you .big::before{content:"";position:absolute;z-index:-1;left:-16px;right:-12px;top:33%;height:36%;border:1px solid rgba(var(--ink),.22);border-radius:50%;transform:rotate(-11deg)}
@@ -346,12 +346,3 @@ body.piq-shell #pg-you .bh{filter:none!important}
 #pg-you .dlg .risk-in:focus,#pg-you .dlg input:not(#secin):not([type=checkbox]):not([type=radio]):focus{border-bottom-color:rgb(var(--bg))}
 #pg-you .dlg .risk-in::placeholder{color:rgba(var(--bg),.45)}
 #pg-you .dlg .risk-ck{display:flex;align-items:center;gap:10px;min-height:44px;font-size:13px;font-weight:600;cursor:pointer}
-/* ---- S1 profile prior chips & #5/#6 opt-in section ---- */
-#pg-you .you-s1{display:grid;gap:8px;margin-top:2px;padding-top:8px;border-top:1px solid rgba(var(--ink),.1)}
-#pg-you .you-s1-row{display:grid;gap:6px}
-#pg-you .you-s1-lbl{font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;opacity:.5}
-#pg-you .s1-chips{display:flex;flex-wrap:wrap;gap:6px}
-#pg-you .s1-chip{min-height:44px;min-width:48px;padding:0 12px;border:1px solid rgba(var(--ink),.26);border-radius:99px;background:rgba(var(--ink),.03);color:inherit;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .28s cubic-bezier(.2,.9,.1,1),color .28s cubic-bezier(.2,.9,.1,1),border-color .28s cubic-bezier(.2,.9,.1,1)}
-#pg-you .s1-chip[aria-pressed=true]{background:rgb(var(--ink));color:rgb(var(--bg));border-color:rgb(var(--ink))}
-#pg-you #optin-sec{margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline,rgba(var(--ink),.14))}
-#pg-you #ppg-optin-row[hidden]{display:none!important}

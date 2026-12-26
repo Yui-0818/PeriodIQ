@@ -94,6 +94,28 @@ const scrubOnLock = function scrubOnLock(reason) {
     document.querySelectorAll('.d-pill').forEach(el => el.setAttribute('aria-pressed', 'false'));
     const mBox = document.getElementById('mucus-box');
     if (mBox) mBox.hidden = true;
+    const mTog = document.getElementById('mucus-tog');
+    if (mTog) mTog.setAttribute('aria-pressed', 'false');
+    const mGx = document.getElementById('mucus-gx');
+    if (mGx) mGx.classList.remove('on');
+    const mPop = document.getElementById('mucus-info-pop');
+    if (mPop) mPop.hidden = true;
+    const mBtn = document.getElementById('mucus-info-btn');
+    if (mBtn) mBtn.setAttribute('aria-expanded', 'false');
+    const orbPanel = document.getElementById('orb-cal-panel');
+    if (orbPanel) orbPanel.hidden = true;
+    const orbBtn = document.getElementById('orb-cal-btn');
+    if (orbBtn) {
+      orbBtn.setAttribute('aria-expanded', 'false');
+      orbBtn.classList.remove('is-set');
+    }
+    const trBtn = document.getElementById('x-trace-btn');
+    if (trBtn) trBtn.setAttribute('aria-expanded', 'false');
+    const trBody = document.getElementById('x-trace-body');
+    if (trBody) {
+      trBody.hidden = true;
+      trBody.textContent = '';
+    }
     document.querySelectorAll('.mucus-seg').forEach(el => el.setAttribute('aria-pressed', 'false'));
     document.querySelectorAll('[data-s1-days], [data-s1-reg]').forEach(el => el.setAttribute('aria-pressed', 'false'));
     const insNotes = document.getElementById('ins-v2-notes');
@@ -293,9 +315,9 @@ const schedulePrewarm = (delay = 400) => {
       try {
         boot(p);
         p.api && p.api.size && p.api.size();
-        p._visSized = false;
-        p._sw = 0;
-        p._sh = 0;
+        p._sw = innerWidth;
+        p._sh = innerHeight;
+        p._visSized = p.el.offsetWidth > 0 && p.el.offsetHeight > 0;
       } finally {
         setRun(p, false);
         p.el.style.display = prev.disp;
@@ -305,7 +327,7 @@ const schedulePrewarm = (delay = 400) => {
         p.el.style.pointerEvents = prev.pe;
         p.el.style.zIndex = prev.z;
       }
-      if (pages.some(q => !q.booted)) pwTm = setTimeout(() => idle(step), 180);
+      if (pages.some(q => !q.booted)) pwTm = setTimeout(() => idle(step), 140);
     };
     idle(step);
   }, delay);
@@ -670,36 +692,32 @@ const nav = function nav(to, opt = {}) {
         else inn.api.selectDay && inn.api.selectDay(opt.date);
       }
     } else {
-      const EASE = 'cubic-bezier(.2,.8,.15,1)',
-        topOff = inn.el.offsetTop || (document.body.classList.contains('piq-shell') ? 44 : 0),
-        clipY = o.y - topOff,
-        R = Math.hypot(Math.max(o.x, innerWidth - o.x), Math.max(o.y, innerHeight - o.y)) + 80;
+      const EASE = 'cubic-bezier(.2,.8,.15,1)';
       anims = [
-        inn.el.animate(
-          [
-            { clipPath: `circle(0px at ${o.x}px ${clipY}px)` },
-            { clipPath: `circle(${R}px at ${o.x}px ${clipY}px)` }
-          ],
-          { duration: D, easing: EASE, fill: 'both' }
-        ),
+        inn.el.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: D * 0.72,
+          easing: EASE,
+          fill: 'both'
+        }),
         inn.pgi.animate(
           [
-            { transform: `translate3d(8%,${S1}px,0) scale(1.08)`, opacity: 0 },
+            { transform: `translate3d(4.5%,${S1}px,0) scale(1.035)`, opacity: 0 },
             { transform: `translate3d(0,${S1}px,0) scale(1)`, opacity: 1 }
           ],
-          { duration: D * 0.92, easing: EASE, fill: 'both' }
+          { duration: D * 0.9, easing: EASE, fill: 'both' }
         ),
         out.pgi.animate(
           [
             { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
-            { transform: `translate3d(-10%,${S0}px,0) scale(.9)`, opacity: 0 }
+            { transform: `translate3d(-6%,${S0}px,0) scale(.96)`, opacity: 0 }
           ],
-          { duration: D * 0.78, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'both' }
+          { duration: D * 0.72, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' }
         )
       ];
-      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 760 });
-      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 920 });
-      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 680 });
+      anims[1].onfinish = finish;
+      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 680 });
+      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 820 });
+      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 600 });
       if (opt.date != null) {
         if (tg && !reduce)
           fxAdd({

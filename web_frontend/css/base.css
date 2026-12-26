@@ -47,6 +47,8 @@ body:not(.piq-shell) .glass{isolation:isolate}
 body:not(.piq-shell) .glass::before{background:linear-gradient(180deg,rgba(var(--hl),.11),transparent 26%),var(--grain);background-size:auto,64px 64px}
 body:not(.piq-shell) .glass.gl-gpu::after{display:none}
 body:not(.piq-shell).busy .page.leaving .glass{-webkit-backdrop-filter:none;backdrop-filter:none}
+body.busy .page.leaving .glass,body.busy .page.entering .glass{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:inset 0 0 0 .5px rgba(var(--ink),.22)!important}
+body.busy .page.leaving,body.busy .page.entering{contain:layout style paint}
 .gl-sw{position:absolute!important;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none;z-index:-1}
 .gl-s{position:absolute;left:-64px;top:-64px;width:128px;height:128px;will-change:transform;pointer-events:none}
 .gl-rw{position:absolute!important;inset:0;border-radius:inherit;padding:1.5px;overflow:hidden;pointer-events:none;z-index:4;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
@@ -70,7 +72,7 @@ body.piq-ime #pg-cal main,body.piq-ime #pg-journal main,body.piq-ime #pg-you mai
 /* body.piq-shell injects #app-titlebar via desktop.js and binds window.* RPC; hidden otherwise. */
 #app-titlebar{display:none}
 #app{position:relative}.page{position:relative;min-height:100dvh;display:none}.page.cur{display:block}.page.leaving,.page.entering{display:block;position:fixed;left:0;top:0;right:0;bottom:0;min-height:0;overflow:hidden}.page.leaving{z-index:1}.page.entering{z-index:2}
-.pgi{position:relative;z-index:1}.page.entering{will-change:opacity}.page.entering .pgi{will-change:transform;transform-origin:50% calc(50dvh - var(--shell-h,0px) * .5)}.page.leaving .pgi{will-change:transform,opacity}body.busy .page{pointer-events:none}
+.pgi{position:relative;z-index:1}.page.entering{will-change:opacity,transform}.page.entering .pgi{will-change:transform;transform-origin:50% calc(50dvh - var(--shell-h,0px) * .5)}.page.leaving .pgi{will-change:transform,opacity}body.busy .page{pointer-events:none}
 #fx{position:fixed;left:0;top:0;width:100%;height:100%;z-index:15;pointer-events:none}
 /* ---- #6 Strict Monochrome PPG Capture Sheet (ZERO accent colors; ink/bg/hl only) ---- */
 body.ppg-open{overflow:hidden}

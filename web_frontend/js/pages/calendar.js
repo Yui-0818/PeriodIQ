@@ -373,6 +373,319 @@ function boot_cal(core, PG) {
   state.detail = detail;
   let gw = 0;
 
+  // ================= Persistent Celestial「轨道校准」(S1 Cycle Baseline) + Android-only #6 PPG =================
+  const orbBtn = PG.querySelector('#orb-cal-btn'),
+    orbLbl = PG.querySelector('#orb-cal-lbl'),
+    orbPanel = PG.querySelector('#orb-cal-panel'),
+    orbReset = PG.querySelector('#orb-cal-reset'),
+    orbDaysVal = PG.querySelector('#orb-days-val'),
+    orbDaysUnit = PG.querySelector('#orb-days-unit'),
+    orbDec = PG.querySelector('#orb-days-dec'),
+    orbInc = PG.querySelector('#orb-days-inc'),
+    orbTrack = PG.querySelector('#orb-arc-track'),
+    orbArcLit = PG.querySelector('#orb-arc-lit'),
+    orbArcTicks = PG.querySelector('#orb-arc-ticks'),
+    orbArcNode = PG.querySelector('#orb-arc-node'),
+    orbStops = [...PG.querySelectorAll('#orb-cal-panel [data-s1-days]')],
+    orbWaves = [...PG.querySelectorAll('#orb-cal-panel [data-s1-reg]')],
+    ppgRow = PG.querySelector('#ppg-optin-row'),
+    ppgBtn = PG.querySelector('#s-ppg');
+  const ORB_MIN = 18,
+    ORB_MAX = 60,
+    ORB_ARC_LEN = 228;
+  let orbDays = null,
+    orbReg = null,
+    orbSaveTm = 0,
+    orbOpen = false;
+
+  const orbArcPt = frac => {
+    const u = clamp(frac, 0, 1),
+      v = 1 - u;
+    return [
+      v * v * 14 + 2 * v * u * 120 + u * u * 226,
+      v * v * 40 + 2 * v * u * 6 + u * u * 40
+    ];
+  };
+
+  if (orbArcTicks && !orbArcTicks.childNodes.length) {
+    const ns = 'http://www.w3.org/2000/svg';
+    for (let d = ORB_MIN; d <= ORB_MAX; d += 2) {
+      const f = (d - ORB_MIN) / (ORB_MAX - ORB_MIN),
+        [x, y] = orbArcPt(f),
+        maj = d === 26 || d === 28 || d === 30 || d === 32 || d % 10 === 0,
+        ln = document.createElementNS(ns, 'line');
+      ln.setAttribute('x1', x.toFixed(1));
+      ln.setAttribute('y1', (y + 3).toFixed(1));
+      ln.setAttribute('x2', x.toFixed(1));
+      ln.setAttribute('y2', (y + (maj ? 9.5 : 6)).toFixed(1));
+      ln.setAttribute('class', maj ? 'maj' : 'min');
+      orbArcTicks.append(ln);
+    }
+  }
+
+  function orbRegText(r) {
+    if (r === 'regular') return core.i18n.t('s1.regRegular');
+    if (r === 'moderate') return core.i18n.t('s1.regModerate');
+    if (r === 'irregular') return core.i18n.t('s1.regIrregular');
+    return '';
+  }
+
+  function paintOrbital() {
+    const prof = core.profile || {};
+    const days = orbDays != null ? orbDays : prof.typicalCycleDays != null ? Math.round(prof.typicalCycleDays) : null;
+    const reg = orbReg != null ? orbReg : prof.selfRegularity || null;
+    const hasAny = days != null || reg != null;
+    if (orbLbl) {
+      if (days != null && reg) {
+        orbLbl.textContent = core.i18n.t('orb.calReadout', { d: days, reg: orbRegText(reg) });
+      } else if (days != null) {
+        orbLbl.textContent = core.i18n.t('orb.calReadoutDays', { d: days });
+      } else if (reg) {
+        orbLbl.textContent = core.i18n.t('orb.calReadoutReg', { reg: orbRegText(reg) });
+      } else {
+        orbLbl.textContent = core.i18n.t('orb.calEmpty');
+      }
+    }
+    if (orbBtn) orbBtn.classList.toggle('is-set', hasAny);
+    if (orbReset) orbReset.hidden = !hasAny;
+    if (orbDaysVal) orbDaysVal.textContent = days != null ? String(days) : '—';
+    if (orbDaysUnit) {
+      orbDaysUnit.hidden = days == null;
+      if (days != null) orbDaysUnit.textContent = core.i18n.t(core.i18n.plural(days, 'ui.dayW'));
+    }
+    const shown = days != null ? clamp(days, ORB_MIN, ORB_MAX) : 28;
+    const frac = (shown - ORB_MIN) / (ORB_MAX - ORB_MIN);
+    const [nx, ny] = orbArcPt(frac);
+    if (orbArcNode) {
+      orbArcNode.setAttribute('cx', nx.toFixed(1));
+      orbArcNode.setAttribute('cy', ny.toFixed(1));
+      orbArcNode.classList.toggle('is-unset', days == null);
+    }
+    if (orbArcLit) {
+      orbArcLit.style.strokeDasharray = String(ORB_ARC_LEN);
+      orbArcLit.style.strokeDashoffset = String(days == null ? ORB_ARC_LEN : (ORB_ARC_LEN * (1 - frac)).toFixed(1));
+    }
+    if (orbTrack) {
+      orbTrack.setAttribute('aria-valuenow', String(shown));
+      orbTrack.setAttribute('aria-valuetext', days != null ? core.i18n.t(core.i18n.plural(days, 'ui.day'), { n: days }) : core.i18n.t('orb.calEmpty'));
+    }
+    if (orbDec) orbDec.disabled = days != null && days <= ORB_MIN;
+    if (orbInc) orbInc.disabled = days != null && days >= ORB_MAX;
+    orbStops.forEach(b => b.setAttribute('aria-pressed', days != null && Number(b.dataset.s1Days) === days ? 'true' : 'false'));
+    orbWaves.forEach(b => b.setAttribute('aria-pressed', reg && b.dataset.s1Reg === reg ? 'true' : 'false'));
+    paintCalPpg();
+  }
+
+  function paintCalPpg() {
+    const canPpg = !!(core.platform && typeof core.platform.has === 'function' && core.platform.has('supportsPpg'));
+    if (ppgRow) ppgRow.hidden = !canPpg;
+    if (ppgBtn && canPpg && core.api && typeof core.api.devicePrefs === 'function') {
+      const dp = core.api.devicePrefs();
+      ppgBtn.setAttribute('aria-checked', dp && dp.ppgEnabled ? 'true' : 'false');
+    }
+  }
+
+  function syncOrbitalFromProfile() {
+    const prof = core.profile || {};
+    orbDays = prof.typicalCycleDays != null ? Math.round(prof.typicalCycleDays) : null;
+    orbReg = prof.selfRegularity || null;
+    paintOrbital();
+  }
+
+  function commitOrbital(immediate) {
+    clearTimeout(orbSaveTm);
+    const run = async () => {
+      if (!core.api || !core.api.auth || typeof core.api.auth.updateProfile !== 'function') return;
+      await core.api.auth.updateProfile({
+        typicalCycleDays: orbDays,
+        selfRegularity: orbReg
+      });
+    };
+    if (immediate) run();
+    else orbSaveTm = setTimeout(run, 220);
+  }
+
+  function closeOrbital(instant) {
+    if (!orbPanel || !orbBtn) return;
+    orbOpen = false;
+    clearTimeout(orbSaveTm);
+    if (instant) {
+      orbPanel.hidden = true;
+      orbBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const isOpen = !orbPanel.hidden || orbBtn.getAttribute('aria-expanded') === 'true';
+    if (!isOpen) {
+      orbBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(orbPanel, false, {
+        trigger: orbBtn,
+        tier: 'card',
+        durClose: 220,
+        onClose: () => {
+          rectDirty = true;
+        }
+      });
+    } else {
+      orbPanel.hidden = true;
+      orbBtn.setAttribute('aria-expanded', 'false');
+    }
+    rectDirty = true;
+  }
+
+  if (orbBtn && orbPanel) {
+    orbBtn.addEventListener('click', e => {
+      const next = orbPanel.hidden || orbBtn.getAttribute('aria-expanded') !== 'true';
+      orbOpen = next;
+      if (next) syncOrbitalFromProfile();
+      if (next && core.glassLightPrime) core.glassLightPrime(orbPanel);
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        PIQMotion.disclosure(orbPanel, next, {
+          trigger: orbBtn,
+          tier: 'card',
+          durOpen: 320,
+          durClose: 220,
+          onOpen: () => {
+            rectDirty = true;
+          },
+          onClose: () => {
+            rectDirty = true;
+          }
+        });
+      } else {
+        orbPanel.hidden = !next;
+        orbBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+      }
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      rectDirty = true;
+    });
+  }
+
+  if (orbDec) {
+    orbDec.addEventListener('click', () => {
+      orbDays = clamp((orbDays != null ? orbDays : 28) - 1, ORB_MIN, ORB_MAX);
+      paintOrbital();
+      buzz(4);
+      commitOrbital(false);
+    });
+  }
+  if (orbInc) {
+    orbInc.addEventListener('click', () => {
+      orbDays = clamp((orbDays != null ? orbDays : 28) + 1, ORB_MIN, ORB_MAX);
+      paintOrbital();
+      buzz(4);
+      commitOrbital(false);
+    });
+  }
+  if (orbTrack) {
+    const scrubArc = e => {
+      const r = orbTrack.getBoundingClientRect();
+      if (r.width <= 0) return;
+      const frac = clamp((e.clientX - r.left - 12) / Math.max(1, r.width - 24), 0, 1);
+      const next = clamp(Math.round(ORB_MIN + frac * (ORB_MAX - ORB_MIN)), ORB_MIN, ORB_MAX);
+      if (next !== orbDays) {
+        orbDays = next;
+        paintOrbital();
+        buzz(3);
+      }
+    };
+    let arcDrag = false;
+    orbTrack.addEventListener('pointerdown', e => {
+      arcDrag = true;
+      try {
+        orbTrack.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      scrubArc(e);
+    });
+    orbTrack.addEventListener('pointermove', e => {
+      if (arcDrag) scrubArc(e);
+    });
+    const endArc = () => {
+      if (!arcDrag) return;
+      arcDrag = false;
+      commitOrbital(true);
+    };
+    orbTrack.addEventListener('pointerup', endArc);
+    orbTrack.addEventListener('pointercancel', endArc);
+    orbTrack.addEventListener('keydown', e => {
+      const delta = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+      let next = null;
+      if (delta != null) next = clamp((orbDays != null ? orbDays : 28) + delta, ORB_MIN, ORB_MAX);
+      else if (e.key === 'Home') next = ORB_MIN;
+      else if (e.key === 'End') next = ORB_MAX;
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      orbDays = next;
+      paintOrbital();
+      buzz(3);
+      commitOrbital(false);
+    });
+  }
+
+  orbStops.forEach(btn => {
+    btn.addEventListener('click', e => {
+      const v = Number(btn.dataset.s1Days);
+      orbDays = orbDays === v ? null : v;
+      paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      commitOrbital(true);
+    });
+  });
+
+  orbWaves.forEach(btn => {
+    btn.addEventListener('click', e => {
+      const v = btn.dataset.s1Reg;
+      orbReg = orbReg === v ? null : v;
+      paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      commitOrbital(true);
+    });
+  });
+
+  if (orbReset) {
+    orbReset.addEventListener('click', e => {
+      orbDays = null;
+      orbReg = null;
+      paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      commitOrbital(true);
+    });
+  }
+
+  if (ppgBtn) {
+    ppgBtn.addEventListener('click', async e => {
+      if (!core.api || !core.api.prefs || typeof core.api.prefs.setDevice !== 'function') return;
+      const cur = !!(core.api.devicePrefs && core.api.devicePrefs().ppgEnabled);
+      const next = !cur;
+      ppgBtn.setAttribute('aria-checked', next ? 'true' : 'false');
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      const res = await core.api.prefs.setDevice({ ppgEnabled: next });
+      if (!res || !res.ok) {
+        ppgBtn.setAttribute('aria-checked', cur ? 'true' : 'false');
+        return;
+      }
+      paintCalPpg();
+      const trig = document.getElementById('ppg-trigger');
+      if (trig) {
+        const canPpg = !!(core.platform && core.platform.has('supportsPpg'));
+        trig.hidden = !(canPpg && next);
+      }
+    });
+  }
+
   function legend() {
     const S = core.m.seg,
       has = {
@@ -551,6 +864,7 @@ function boot_cal(core, PG) {
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
     state.dpr = Math.min(devicePixelRatio || 1, 2);
     state.skyDpr = isMob ? 1 : state.dpr;
+    state.gridDpr = isMob ? Math.min(state.dpr, 1.5) : state.dpr;
     state.SW = innerWidth;
     state.SH = innerHeight;
     const sw = Math.round(state.SW * state.skyDpr),
@@ -566,15 +880,15 @@ function boot_cal(core, PG) {
       state.cw = (state.W - 36) / 7;
       state.L3.forEach(state.grid.sizeLayer);
     }
-    state.detail.RF.size();
-    state.detail.RP.size();
-    state.detail.RM.size();
-    gsize();
-    state.detail.nsize();
+    state.detail.invalidateDetailSize();
+    if (state.pOpen) {
+      state.detail.ensureDetailSized(true);
+    }
     rectDirty = true;
   }
 
   function syncCalRects() {
+    state.calRect = state.cal.getBoundingClientRect();
     glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
     rectDirty = false;
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
@@ -637,33 +951,44 @@ function boot_cal(core, PG) {
       nextRectAt = 0;
     }
     const moving = state.dragging || Math.abs(state.offV) > 1;
-    if (rectDirty || (t < rectUntil && t >= nextRectAt) || (moving && t >= nextRectAt)) {
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+    const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
+    if (!inTrans && (rectDirty || (t < rectUntil && t >= nextRectAt) || (moving && t >= nextRectAt))) {
       syncCalRects();
       nextRectAt = t + 0.11;
-    } else if (rectUntil > 0 && t >= rectUntil) {
+    } else if (!inTrans && rectUntil > 0 && t >= rectUntil) {
       rectUntil = 0;
       syncCalRects();
     }
-    for (let i = 0; i < glassRects.length; i++) {
-      const { el, r } = glassRects[i];
-      if (r.width < 2 || r.height < 2) continue;
-      if (r.bottom < 0 || r.top > state.SH) continue;
-      core.glassLight(
-        el,
-        gx - r.left,
-        gy - r.top,
-        Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
-        r.width,
-        r.height
-      );
+    if (!inTrans) {
+      for (let i = 0; i < glassRects.length; i++) {
+        const { el, r } = glassRects[i];
+        if (r.width < 2 || r.height < 2) continue;
+        if (r.bottom < 0 || r.top > state.SH) continue;
+        core.glassLight(
+          el,
+          gx - r.left,
+          gy - r.top,
+          Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
+          r.width,
+          r.height
+        );
+      }
     }
-    if (dm) dm.setAttribute('scale', (30 + 14 * Math.min(1, Math.abs(state.warpV) / 900)).toFixed(1));
-    state.L3.forEach(L => {
-      if (L.el.style.visibility !== 'hidden') {
+    if (dm && !inTrans) {
+      const dmScale = (30 + 14 * Math.min(1, Math.abs(state.warpV) / 900)).toFixed(1);
+      if (dm._sc !== dmScale) {
+        dm._sc = dmScale;
+        dm.setAttribute('scale', dmScale);
+      }
+    }
+    for (let li = 0; li < state.L3.length; li++) {
+      const L = state.L3[li];
+      if (L._vis !== 'hidden') {
         if (Math.abs(L.x) < state.W * 1.05) state.grid.drawLayer(L, t);
         state.grid.lens(L, dt);
       }
-    });
+    }
     if (state.pOpen) {
       const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
       const mobExpanding =
@@ -691,9 +1016,9 @@ function boot_cal(core, PG) {
   cacheInk();
   size();
   state.grid.mount();
-  size();
   state.grid.setMonthTitle(1);
   legend();
+  syncOrbitalFromProfile();
   requestAnimationFrame(loop);
   document.fonts && document.fonts.ready.then(size);
 
@@ -703,15 +1028,20 @@ function boot_cal(core, PG) {
     state.grid.setMonthTitle(0);
     legend();
     unm();
+    syncOrbitalFromProfile();
     if (state.pOpen) state.detail.fill(0);
   };
   core.on('model', e => {
     if (e && e.src === 'api' && core.isCur(PGID)) syncAll();
   });
+  core.on('profile', () => {
+    syncOrbitalFromProfile();
+  });
   core.on('lang', () => {
     state.grid.setMonthTitle(0);
-    state.L3.forEach(L => state.grid.refresh(L));
+    state.L3.forEach(L => state.grid.refresh(L, false, true));
     unm();
+    paintOrbital();
     if (state.detail && state.detail.retxt) state.detail.retxt();
   });
 
@@ -719,6 +1049,11 @@ function boot_cal(core, PG) {
     state.detail && state.detail.cancelQlTimer && state.detail.cancelQlTimer();
     syncTodayAnchor();
     if (state.pOpen) state.detail.closeP();
+    if (state.detail && state.detail.resetDetailScrub) state.detail.resetDetailScrub();
+    closeOrbital(true);
+    orbDays = null;
+    orbReg = null;
+    paintOrbital();
     const cf = $('#cf');
     if (cf && !cf.hidden) {
       cf.hidden = true;

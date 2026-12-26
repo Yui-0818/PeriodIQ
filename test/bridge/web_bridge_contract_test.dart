@@ -185,22 +185,69 @@ void main() {
       expect(todayJs, contains('core.warpToDate(c ? c.s : core.m.TODAY'));
     });
 
-    test('v4.1.0 Round 2 fixes: in-flow desktop tz-banner, mucus-box outside #rg, reduced-motion warpToDate', () {
+    test('v4.1.0 Polish Sprint contracts: Calendar workspace, Today-only mucus, orbital S1, Insights traceDiagnostics, clean You Zone 01/05', () {
       final String todayCss = readRepoFile('web_frontend/css/today.css');
       expect(todayCss, contains('grid-area:tz'));
       expect(todayCss, isNot(contains('.tz-banner{position:fixed')));
 
       final String html = readRepoFile('web_frontend/index.html');
-      final int mucusIdx = html.indexOf('id="mucus-box"');
       final int dtlIdx = html.indexOf('id="dtl"');
       final int rgIdx = html.indexOf('id="rg"');
-      expect(mucusIdx, greaterThan(0));
-      expect(mucusIdx, lessThan(dtlIdx), reason: '#mucus-box must sit outside #rg / #dtl');
-      expect(mucusIdx, lessThan(rgIdx));
+      final int mucusIdx = html.indexOf('id="mucus-box"');
+      expect(dtlIdx, greaterThan(0));
+      expect(rgIdx, greaterThan(dtlIdx));
+      expect(mucusIdx, greaterThan(rgIdx),
+          reason: '#mucus-box sits inline inside Daily details (#dtl / #rg) with Today-only toggle');
+      expect(html, contains('id="mucus-tog"'));
+      expect(html, contains('id="mucus-info-btn"'));
+      expect(html, contains('id="mucus-info-pop"'));
+
+      // Persistent celestial orbital calibration instrument + Android-only #6 PPG switch in Calendar.
+      final int calIdx = html.indexOf('id="pg-cal"');
+      final int orbIdx = html.indexOf('id="orb-cal"');
+      final int ppgRowIdx = html.indexOf('id="ppg-optin-row"');
+      final int youIdx = html.indexOf('id="pg-you"');
+      expect(orbIdx, greaterThan(calIdx));
+      expect(orbIdx, lessThan(youIdx));
+      expect(ppgRowIdx, greaterThan(orbIdx));
+      expect(ppgRowIdx, lessThan(youIdx),
+          reason: '#ppg-optin-row (#s-ppg) must live inside Calendar orbital calibration footer, not You Zone 01');
+
+      // Removed from You Zone 01 & You edit profile.
+      expect(html, isNot(contains('id="optin-sec"')));
+      expect(html, isNot(contains('id="s-mucus"')));
+      expect(html, isNot(contains('id="you-s1"')));
+
+      // Zone 05 About includes on-device model privacy note.
+      expect(html, contains('data-i18n="you.model"'));
+      expect(html, contains('data-i18n="you.modelText"'));
+
+      // Journal renamed to 日记本 in zh-CN.
+      final String zh = readRepoFile('web_frontend/js/i18n/zh-CN.js');
+      expect(zh, contains("'journal.title': '日记本'"));
+      expect(zh, contains("'mucus.label': '生理观察'"));
+      expect(zh, contains("'mucus.eggwhite': '清透拉丝'"));
+
+      // Calendar detail enforces strict Today-only mucus writability.
+      final String calDet = readRepoFile('web_frontend/js/pages/calendar.detail.js');
+      expect(calDet, contains('state.sel !== core.m.TODAY'));
+      expect(calDet, contains("mucusBox.classList.add('is-ro')"));
+
+      // You.js strips +buildMetadata dynamically (zero hardcoded version literals).
+      final String youJs = readRepoFile('web_frontend/js/pages/you.js');
+      expect(youJs, contains("split('+')[0]"));
+
+      // Insights renders traceDiagnostics telemetry & scrubs on lock.
+      final String insJs = readRepoFile('web_frontend/js/pages/insights.js');
+      expect(insJs, contains('traceDiagnostics'));
+      expect(insJs, contains('scrubTraceDrawer'));
 
       final String appJs = readRepoFile('web_frontend/js/core/app.js');
       expect(appJs, contains('if (tg && !reduce)'));
       expect(appJs, contains('else inn.api.selectDay && inn.api.selectDay(opt.date);'));
+      expect(appJs, contains("getElementById('orb-cal-panel')"));
+      expect(appJs, contains("getElementById('mucus-info-pop')"));
+      expect(appJs, contains("getElementById('x-trace-body')"));
     });
   });
 }

@@ -630,28 +630,41 @@ function boot_today(core, PG) {
   const ring = TodayRing(core, PG, state);
 
   function size() {
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
     state.dpr = Math.min(devicePixelRatio || 1, 2);
     state.skyDpr = isMob ? 1 : state.dpr;
     state.SW = innerWidth;
     state.SH = innerHeight;
-    sky.width = state.SW * state.skyDpr;
-    sky.height = state.SH * state.skyDpr;
+    const sw = Math.round(state.SW * state.skyDpr),
+      sh = Math.round(state.SH * state.skyDpr);
+    if (perf) perf.resizeCanvas(sky, sw, sh);
+    else if (sky.width !== sw || sky.height !== sh) {
+      sky.width = sw;
+      sky.height = sh;
+    }
     const r = stage.getBoundingClientRect();
     state.sr = r;
     state.W = r.width;
     state.H = r.height;
+    const bw = Math.round(state.W * state.dpr),
+      bh = Math.round(state.H * state.dpr);
     for (const c of [B, F]) {
-      c.width = state.W * state.dpr;
-      c.height = state.H * state.dpr;
+      if (perf) perf.resizeCanvas(c, bw, bh);
+      else if (c.width !== bw || c.height !== bh) {
+        c.width = bw;
+        c.height = bh;
+      }
     }
     rectDirty = true;
   }
 
   function loop(ts) {
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+    const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
     const t = ts / 1000;
     const dt_ = Math.min(0.05, t - last || 0.016);
     last = t;
-    if (rectDirty) {
+    if (rectDirty && !inTrans) {
       state.sr = stage.getBoundingClientRect();
       state.nr = nwEl.getBoundingClientRect();
       glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
@@ -711,19 +724,27 @@ function boot_today(core, PG) {
     }
     const gx = state.spx * state.SW,
       gy = state.spy * state.SH;
-    for (let i = 0; i < glassRects.length; i++) {
-      const { el, r } = glassRects[i];
-      if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > state.SH) continue;
-      core.glassLight(
-        el,
-        gx - r.left,
-        gy - r.top,
-        Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
-        r.width,
-        r.height
-      );
+    if (!inTrans) {
+      for (let i = 0; i < glassRects.length; i++) {
+        const { el, r } = glassRects[i];
+        if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > state.SH) continue;
+        core.glassLight(
+          el,
+          gx - r.left,
+          gy - r.top,
+          Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
+          r.width,
+          r.height
+        );
+      }
+      if (dm) {
+        const dmS = (30 + 14 * mc + 16 * state.warp).toFixed(1);
+        if (dm._sc !== dmS) {
+          dm._sc = dmS;
+          dm.setAttribute('scale', dmS);
+        }
+      }
     }
-    if (dm) dm.setAttribute('scale', (30 + 14 * mc + 16 * state.warp).toFixed(1));
     ring.drawSky(t);
     if (!state.sr || (state.sr.bottom >= -40 && state.sr.top <= state.SH + 40)) {
       ring.drawRing(t, dt_);

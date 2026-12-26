@@ -13,7 +13,7 @@ const CalendarGrid = (core, PG, state) => {
     ef = fxc.getContext('2d');
   const FIRED = new Set(),
     ptC = (c, L) => {
-      const r = state.cal.getBoundingClientRect();
+      const r = state.calRect || state.cal.getBoundingClientRect();
       return [r.left + 18 + c.x + L.x, r.top + c.y];
     };
   const MG = { RY: 17.9, RT: 21, RO: 19, LN: 15 };
@@ -30,61 +30,169 @@ const CalendarGrid = (core, PG, state) => {
       return i >= b - 18 && i <= b + 18;
     };
 
-  function build(v) {
+  function createSlotLayer() {
     const el = document.createElement('div');
     el.className = 'mo';
     el.innerHTML = '<canvas></canvas><i class="ln glass"></i><div class="cells"></div>';
     const cv = el.firstChild,
       ln = el.querySelector('.ln'),
-      cells = el.lastChild,
-      dow = new Date(Date.UTC(v.y, v.m, 1)).getUTCDay(),
-      dim = new Date(Date.UTC(v.y, v.m + 1, 0)).getUTCDate(),
-      L = { v, el, cv, c: cv.getContext('2d'), ln, cells: [], byN: {}, x: 0, lx: 0, ly: 0, lvx: 0, lvy: 0, ls: 0 };
-    el.style.setProperty('--x-r', Math.ceil((dow + dim) / 7));
-    for (let i = 0; i < dow; i++) cells.append(document.createElement('i'));
-    for (let d = 1; d <= dim; d++) {
-      const idx = dow + d - 1,
-        col = idx % 7,
-        row = Math.floor(idx / 7),
-        n = toN(v.y, v.m, d),
-        b = document.createElement('button');
+      cellsEl = el.lastChild,
+      slots = [];
+    const frag = document.createDocumentFragment();
+    for (let idx = 0; idx < 42; idx++) {
+      const b = document.createElement('button');
+      b.type = 'button';
       b.className = 'c';
-      b.textContent = d;
-      b.dataset.n = n;
-      const c = { n, d, col, row, el: b, type: undefined, t0: 0, inv: false, p: 0, delay: 0.05 * col + 0.07 * row };
       b.onclick = () => {
-        if (!state.suppress) state.detail.selectDay(n);
+        if (state.suppress || b._n == null) return;
+        state.detail.selectDay(b._n);
       };
-      cells.append(b);
-      L.cells.push(c);
-      L.byN[n] = c;
+      frag.append(b);
+      slots.push(b);
     }
-    for (let i = dow + dim; i < 42; i++) cells.append(document.createElement('i'));
-    state.cal.append(el);
+    cellsEl.append(frag);
+    return {
+      v: { y: 0, m: 0 },
+      el,
+      cv,
+      c: cv.getContext('2d'),
+      ln,
+      slots,
+      cells: [],
+      byN: {},
+      x: 0,
+      lx: 0,
+      ly: 0,
+      lvx: 0,
+      lvy: 0,
+      ls: 0,
+      _cw: 0
+    };
+  }
+
+  function build(v, reuse) {
+    const L = reuse || createSlotLayer();
+    L.v = v;
+    L.cells = [];
+    L.byN = {};
+    L.x = 0;
+    L.lx = 0;
+    L.ly = 0;
+    L.lvx = 0;
+    L.lvy = 0;
+    L.ls = 0;
+    const dow = new Date(Date.UTC(v.y, v.m, 1)).getUTCDay(),
+      dim = new Date(Date.UTC(v.y, v.m + 1, 0)).getUTCDate(),
+      rows = Math.ceil((dow + dim) / 7);
+    if (L._rows !== rows) {
+      L._rows = rows;
+      L.el.style.setProperty('--x-r', rows);
+    }
+    for (let idx = 0; idx < 42; idx++) {
+      const b = L.slots[idx];
+      const d = idx - dow + 1;
+      if (d >= 1 && d <= dim) {
+        const col = idx % 7,
+          row = (idx / 7) | 0,
+          n = toN(v.y, v.m, d);
+        b._n = n;
+        if (b._d !== d) {
+          b._d = d;
+          b.textContent = d;
+        }
+        b.dataset.n = n;
+        if (b._empty) {
+          b._empty = false;
+          b.className = 'c';
+          b.disabled = false;
+          b.removeAttribute('aria-hidden');
+          b.tabIndex = 0;
+        }
+        const c = {
+          n,
+          d,
+          col,
+          row,
+          el: b,
+          type: undefined,
+          sf: undefined,
+          t0: 0,
+          inv: false,
+          p: 0,
+          x: (col + 0.5) * state.cw,
+          y: row * RH + RH / 2,
+          delay: 0.05 * col + 0.07 * row
+        };
+        L.cells.push(c);
+        L.byN[n] = c;
+      } else {
+        b._n = null;
+        if (!b._empty) {
+          b._empty = true;
+          b.className = 'c c-pad';
+          b.textContent = '';
+          b._d = 0;
+          b.removeAttribute('data-n');
+          b.removeAttribute('aria-label');
+          b.disabled = true;
+          b.setAttribute('aria-hidden', 'true');
+          b.tabIndex = -1;
+        }
+      }
+    }
+    if (!L.el.parentNode) state.cal.append(L.el);
     sizeLayer(L);
     refresh(L, true);
     return L;
   }
 
   function sizeLayer(L) {
-    L.cv.width = Math.round(state.cw * 7 * state.dpr);
-    L.cv.height = Math.round(CH * state.dpr);
-    fxc.width = Math.round(state.cw * 7 * state.dpr);
-    fxc.height = Math.round(CH * state.dpr);
-    L.cells.forEach(c => {
-      c.x = (c.col + 0.5) * state.cw;
-      c.y = c.row * RH + RH / 2;
-    });
+    const lDpr = state.gridDpr || state.dpr;
+    const pw = Math.round(state.cw * 7 * lDpr),
+      ph = Math.round(CH * lDpr);
+    if (pw > 0 && ph > 0) {
+      const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+      if (perf) {
+        perf.resizeCanvas(L.cv, pw, ph);
+        perf.resizeCanvas(fxc, pw, ph);
+      } else {
+        if (L.cv.width !== pw || L.cv.height !== ph) {
+          L.cv.width = pw;
+          L.cv.height = ph;
+        }
+        if (fxc.width !== pw || fxc.height !== ph) {
+          fxc.width = pw;
+          fxc.height = ph;
+        }
+      }
+    }
+    if (L._cw !== state.cw) {
+      L._cw = state.cw;
+      for (let i = 0; i < L.cells.length; i++) {
+        const c = L.cells[i];
+        c.x = (c.col + 0.5) * state.cw;
+        c.y = c.row * RH + RH / 2;
+      }
+    }
   }
 
+  const AW = { period: 'cal.aPeriod', pred: 'cal.aPred', ov: 'cal.aOv', ovWin: 'cal.aOvWin' };
   let batch = 0;
-  function refresh(L, first) {
-    const today = core.m.TODAY;
+  function refresh(L, first, forceLabels) {
+    const today = core.m.TODAY,
+      loc = core.i18n.locale();
+    const monthLbl = core.i18n.date(toN(L.v.y, L.v.m, 1), { month: 'long' });
+    const needLabelLoc = forceLabels || L._lblLoc !== loc;
+    L._lblLoc = loc;
     batch = 0;
-    L.cells.forEach(c => {
+    for (let i = 0; i < L.cells.length; i++) {
+      const c = L.cells[i];
       const ty = typeOf(c.n) || '',
-        sf = softOf(c.n) ? 1 : 0;
-      if (ty !== c.type || sf !== c.sf) {
+        sf = softOf(c.n) ? 1 : 0,
+        isTd = c.n == today,
+        isPast = c.n < today;
+      const changed = ty !== c.type || sf !== c.sf;
+      if (changed) {
         if (c.type !== undefined && !first && !state.reduce) {
           const dl = 0.055 * Math.min(batch++, 16);
           c.t0 = state.now + dl;
@@ -96,16 +204,26 @@ const CalendarGrid = (core, PG, state) => {
         c.type = ty;
         c.sf = sf;
       }
-      c.el.classList.toggle('td', c.n == today);
-      c.el.classList.toggle('past', c.n < today);
-      const AW = { period: 'cal.aPeriod', pred: 'cal.aPred', ov: 'cal.aOv', ovWin: 'cal.aOvWin' };
-      c.el.setAttribute(
-        'aria-label',
-        core.i18n.date(c.n, { month: 'long', day: 'numeric' }) +
-          (c.n == today ? core.i18n.t('cal.aToday') : '') +
-          (AW[ty] ? core.i18n.t(AW[ty]) : c.sf ? core.i18n.t('cal.aSoft') : '')
-      );
-    });
+      if (c._td !== isTd) {
+        c._td = isTd;
+        c.el.classList.toggle('td', isTd);
+      }
+      if (c._past !== isPast) {
+        c._past = isPast;
+        c.el.classList.toggle('past', isPast);
+      }
+      const lblKey = `${c.d}|${isTd ? 1 : 0}|${ty}|${sf}`;
+      if (needLabelLoc || c._lblKey !== lblKey) {
+        c._lblKey = lblKey;
+        const dayText = loc === 'zh-CN' ? `${monthLbl}${c.d}日` : `${monthLbl} ${c.d}`;
+        c.el.setAttribute(
+          'aria-label',
+          dayText +
+            (isTd ? core.i18n.t('cal.aToday') : '') +
+            (AW[ty] ? core.i18n.t(AW[ty]) : sf ? core.i18n.t('cal.aSoft') : '')
+        );
+      }
+    }
   }
 
   function drawLayer(L, t) {
@@ -113,18 +231,24 @@ const CalendarGrid = (core, PG, state) => {
     const c = L.c,
       A = 1.65 * state.clamp(1 - Math.abs(L.x) / state.W),
       sh = L.x * 0.12,
-      R = 17;
-    c.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      R = 17,
+      lDpr = state.gridDpr || state.dpr;
+    c.setTransform(lDpr, 0, 0, lDpr, 0, 0);
     c.clearRect(0, 0, state.cw * 7, CH);
     c.lineCap = 'round';
     c.save();
     c.translate(sh, 0);
-    ef.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
-    ef.clearRect(0, 0, state.cw * 7, CH);
-    ef.save();
-    ef.translate(sh, 0);
-    ef.lineCap = 'round';
     let fxUsed = false;
+    let efReady = false;
+    const prepEf = () => {
+      if (efReady) return;
+      efReady = true;
+      ef.setTransform(lDpr, 0, 0, lDpr, 0, 0);
+      ef.clearRect(0, 0, state.cw * 7, CH);
+      ef.save();
+      ef.translate(sh, 0);
+      ef.lineCap = 'round';
+    };
 
     for (const k of L.cells) {
       const pop = k.t0 > 0 ? back(state.clamp((t - k.t0) / 0.85)) : 1;
@@ -429,6 +553,7 @@ const CalendarGrid = (core, PG, state) => {
           if (FIRED.size > 40) FIRED.clear();
           state.wave(...ptC(k, L));
         }
+        prepEf();
         const R2 = 26 + 42 * e,
           g = ef.createRadialGradient(x, y, Math.min(14, R2 * 0.54), x, y, R2);
         g.addColorStop(0, state.ik(0));
@@ -461,9 +586,9 @@ const CalendarGrid = (core, PG, state) => {
       }
     }
     c.restore();
-    ef.restore();
+    if (efReady) ef.restore();
     if (fxUsed) {
-      ef.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      ef.setTransform(lDpr, 0, 0, lDpr, 0, 0);
       ef.globalCompositeOperation = 'destination-in';
       const F = 22;
       let fg = ef.createLinearGradient(0, 0, 0, F);
@@ -573,8 +698,12 @@ const CalendarGrid = (core, PG, state) => {
 
   function mount() {
     ensureW();
-    state.L3.forEach(L => L.el.remove());
-    state.L3 = [build(shift(state.view, -1)), build(state.view), build(shift(state.view, 1))];
+    const prev = state.L3.slice();
+    state.L3 = [
+      build(shift(state.view, -1), prev[0]),
+      build(state.view, prev[1]),
+      build(shift(state.view, 1), prev[2])
+    ];
     layout();
   }
 
@@ -582,18 +711,18 @@ const CalendarGrid = (core, PG, state) => {
     ensureW();
     state.view = shift(state.view, dir);
     if (dir > 0) {
-      state.L3[0].el.remove();
-      state.L3 = [state.L3[1], state.L3[2], build(shift(state.view, 1))];
+      const reused = state.L3[0];
+      state.L3 = [state.L3[1], state.L3[2], build(shift(state.view, 1), reused)];
     } else {
-      state.L3[2].el.remove();
-      state.L3 = [build(shift(state.view, -1)), state.L3[0], state.L3[1]];
+      const reused = state.L3[2];
+      state.L3 = [build(shift(state.view, -1), reused), state.L3[0], state.L3[1]];
     }
     state.off = 0;
     state.offV = 0;
     state.tgt = 0;
     layout();
     setMonthTitle(dir);
-    const r = state.cal.getBoundingClientRect();
+    const r = state.calRect || state.cal.getBoundingClientRect();
     state.wave(innerWidth / 2, r.top + CH / 2);
     state.buzz(7);
   }
@@ -619,18 +748,18 @@ const CalendarGrid = (core, PG, state) => {
       layout();
       return;
     }
-    const old = state.L3[1];
+    const old0 = state.L3[0],
+      old1 = state.L3[1],
+      old2 = state.L3[2];
     if (d > 0) {
-      state.L3[0].el.remove();
-      state.L3[2].el.remove();
       state.view = v;
-      state.L3 = [old, build(state.view), build(shift(state.view, 1))];
+      state.L3 = [old1, build(state.view, old0), build(shift(state.view, 1), old2)];
       state.off = state.W;
     } else {
-      state.L3[0].el.remove();
-      state.L3[2].el.remove();
+      old0.el.remove();
+      old2.el.remove();
       state.view = v;
-      state.L3 = [build(shift(state.view, -1)), build(state.view), old];
+      state.L3 = [build(shift(state.view, -1)), build(state.view), old1];
       state.off = -state.W;
     }
     layout();
