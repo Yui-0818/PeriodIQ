@@ -192,5 +192,11 @@ body:not(.piq-shell) #pg-today .card.glass .src-pop>.gl-sw,body:not(.piq-shell) 
 #pg-today .k1-prior[hidden],#pg-today .k1-overdue-cta[hidden]{display:none!important}
 #pg-today .k1-overdue-cta{margin-top:10px;min-height:44px;padding:0 14px;border:1px dashed rgba(var(--ink),.42);border-radius:99px;background:rgba(var(--ink),.04);color:inherit;font-size:11.5px;font-weight:700;cursor:pointer;transition:background .28s var(--e)}
 #pg-today .k1-overdue-cta:hover{background:rgba(var(--ink),.1)}
-body.piq-shell #pg-today .tz-banner{grid-area:tz;max-width:520px;margin:4px 0 8px;border-radius:16px}
+body.piq-shell #pg-today .tz-banner{grid-area:tz;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;width:100%;max-width:none;margin:2px 0 6px;padding:6px 8px 6px 14px;border-radius:24px}
+body.piq-shell #pg-today .tz-banner .tz-txt{min-width:0;flex:1;font-size:12px;line-height:1.3}
+body.piq-shell #pg-today .tz-banner .tz-acts{flex:none;flex-wrap:nowrap;gap:6px}
+body.piq-shell #pg-today .tz-banner .tz-btn{min-height:34px;padding:0 13px;font-size:11.5px;white-space:nowrap}
+@media (min-width:960px){
+body.piq-shell #pg-today:has(#tz-banner:not([hidden])){--x-sh:clamp(280px,calc(100dvh - 392px),560px)}
+}
 body:not(.piq-shell) #pg-today main{padding-top:calc(var(--sai-top) + 10px)}
