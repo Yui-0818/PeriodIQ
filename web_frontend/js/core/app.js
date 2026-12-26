@@ -123,6 +123,22 @@ const scrubOnLock = function scrubOnLock(reason) {
       insNotes.hidden = true;
       insNotes.textContent = '';
     }
+    const rhrSec = document.getElementById('ins-rhr-sec');
+    if (rhrSec) rhrSec.hidden = true;
+    ['rhr-ht', 'rhr-sub', 'rhr-strip', 'rhr-t1', 'rhr-t2', 'rhr-cap'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = '';
+    });
+    const rhrTip = document.getElementById('rhr-tip');
+    if (rhrTip) rhrTip.classList.add('x-off');
+    const rhrCv = document.getElementById('rhr-chart');
+    if (rhrCv && rhrCv.getContext) {
+      const rc = rhrCv.getContext('2d');
+      if (rc) {
+        rc.setTransform(1, 0, 0, 1, 0, 0);
+        rc.clearRect(0, 0, rhrCv.width, rhrCv.height);
+      }
+    }
     const dpw = document.getElementById('dpw');
     if (dpw) dpw.classList.remove('open');
     const cf = document.getElementById('cf');

@@ -396,5 +396,390 @@ const InsightsChart = (core, PG, state) => {
     c.setLineDash([]);
   }
   const r2 = i => 20 + 7 * state.lit[i];
-  return { drawChart, selText, X };
+
+  // ---- Resting Heart Rate (PPG RHR) 30-day Astral Monochrome Curve ----
+  const R = state.RHR,
+    rhrCv = state.rhrCv,
+    rhrCtx = state.rhrCtx,
+    rhrCw = state.rhrCw,
+    rhrTip = state.rhrTip;
+  const RL = 42,
+    RR2 = 26,
+    RT = 58,
+    RBM = 46,
+    RX = n => RL + ((R.cw - RL - RR2) * (n - R.winStart)) / Math.max(1, R.winEnd - R.winStart),
+    RY = v => RT + (R.H - RT - RBM) * (1 - (v - R.y0) / Math.max(1, R.y1 - R.y0)),
+    rDayOf = x =>
+      R.winStart + state.clamp((x - RL) / Math.max(1, R.cw - RL - RR2), 0, 1) * Math.max(1, R.winEnd - R.winStart);
+  const rVal = d => {
+    const pts = R.pts;
+    if (!pts.length) return 0;
+    if (d <= pts[0].n) return pts[0].v;
+    for (let i = 1; i < pts.length; i++) {
+      if (d <= pts[i].n) {
+        const a = pts[i - 1],
+          b = pts[i],
+          u = (d - a.n) / Math.max(1e-6, b.n - a.n);
+        return a.v + ((b.v - a.v) * (1 - Math.cos(u * Math.PI))) / 2;
+      }
+    }
+    return pts[pts.length - 1].v;
+  };
+  const fmtBpm = v => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
+  const deltaLabel = (v, base) => {
+    const d = fin(base) ? v - base : 0;
+    if (Math.abs(d) < 0.15) return core.i18n.t('ins.rhrDeltaEq');
+    const mag = Math.abs(d).toFixed(1);
+    return d > 0 ? core.i18n.t('ins.rhrDeltaPos', { v: mag }) : core.i18n.t('ins.rhrDeltaNeg', { v: mag });
+  };
+  const sqiPct = sqi => (fin(sqi) ? Math.round(state.clamp(sqi <= 1 ? sqi * 100 : sqi, 0, 100)) : null);
+
+  let rBlank = 1,
+    rSnapT = -9,
+    rTv = 0,
+    rTipY = 8,
+    rTipW = 0,
+    rTipH = 0,
+    rTipDirty = true;
+
+  function rhrSelText(i, dir = 1) {
+    const p = R.pts[i];
+    if (!p) return;
+    const dStr = core.i18n.date(p.n, { month: 'short', day: 'numeric' }),
+      vStr = fmtBpm(p.v),
+      dl = deltaLabel(p.v, R.baseline),
+      q = sqiPct(p.sqi);
+    state.roll(state.$('#rhr-t1'), `${dStr} · ${vStr} bpm`, dir);
+    state.roll(state.$('#rhr-t2'), q != null ? `${dl} · ${core.i18n.t('ins.rhrSqi', { q })}` : dl, dir);
+    state.roll(
+      state.$('#rhr-cap'),
+      q != null
+        ? core.i18n.t('ins.rhrCapSqi', { d: dStr, v: vStr, delta: dl, q })
+        : core.i18n.t('ins.rhrCap', { d: dStr, v: vStr, delta: dl }),
+      dir
+    );
+    rTipDirty = true;
+  }
+
+  function setRhrSel(i, emitWave = true) {
+    const prev = R.selI;
+    R.selI = i;
+    rSnapT = state.now;
+    const p = R.pts[i];
+    if (emitWave && p && rhrCw) {
+      const r = rhrCw.getBoundingClientRect();
+      state.wave(r.left + RX(p.n), r.top + RY(p.v));
+      core.buzz(4);
+    }
+    rhrSelText(i, i >= prev ? 1 : -1);
+  }
+
+  function rhrPick(e, fromDown) {
+    if (!R.pts.length || !R.cw || !rhrCv) return;
+    if (!fromDown && e.pointerType !== 'mouse' && !R.hold) return;
+    const r = rhrCv.getBoundingClientRect(),
+      x = state.clamp(e.clientX - r.left, RL, R.cw - RR2);
+    R.ttx = x;
+    if (fromDown || e.pointerType === 'mouse') R.hold = true;
+    let b = 0,
+      bd = 1e9;
+    for (let i = 0; i < R.pts.length; i++) {
+      const d = Math.abs(RX(R.pts[i].n) - x);
+      if (d < bd) {
+        bd = d;
+        b = i;
+      }
+    }
+    if (b !== R.selI) setRhrSel(b, true);
+    else if (fromDown) {
+      rSnapT = state.now;
+      const p = R.pts[b];
+      if (p && rhrCw) {
+        const cr = rhrCw.getBoundingClientRect();
+        state.wave(cr.left + RX(p.n), cr.top + RY(p.v));
+        core.buzz(4);
+      }
+    }
+  }
+
+  if (rhrCv && rhrCv.tagName === 'CANVAS') {
+    rhrCv.addEventListener('pointerdown', e => rhrPick(e, true));
+    rhrCv.addEventListener('pointermove', e => rhrPick(e, false));
+    ['pointerup', 'pointercancel'].forEach(k =>
+      rhrCv.addEventListener(k, e => {
+        if (e.pointerType !== 'mouse') R.hold = false;
+      })
+    );
+    rhrCv.addEventListener('pointerleave', () => (R.hold = false));
+    rhrCv.addEventListener('keydown', e => {
+      const n = R.pts.length;
+      if (n < 1) return;
+      const k = e.key;
+      let j = k in KEY ? R.selI + KEY[k] : k === 'Home' ? 0 : k === 'End' ? n - 1 : null;
+      if (j === null) return;
+      e.preventDefault();
+      j = state.clamp(j, 0, n - 1);
+      R.hold = false;
+      if (j !== R.selI) setRhrSel(j, true);
+    });
+  }
+
+  function syncRhr() {
+    rTipDirty = true;
+    rTipW = 0;
+    rTipH = 0;
+    rTv = 0;
+    if (!R.pts.length) {
+      if (rhrTip) rhrTip.classList.add('x-off');
+      return;
+    }
+    R.selI = state.clamp(R.selI, 0, R.pts.length - 1);
+    R.lit = R.pts.map((_, i) => (i === R.selI ? 1 : 0));
+    const sx = R.cw ? RX(R.pts[R.selI].n) : 0;
+    R.trx = R.tipX = R.ttx = sx;
+    rhrSelText(R.selI, 1);
+  }
+
+  function resetRhr(clearData) {
+    R.hold = false;
+    rTv = 0;
+    rTipDirty = true;
+    if (clearData) {
+      R.pts = [];
+      R.lit = [];
+      R.selI = 0;
+      if (rhrTip) rhrTip.classList.add('x-off');
+      if (rhrCtx && rhrCv) {
+        rhrCtx.setTransform(1, 0, 0, 1, 0, 0);
+        rhrCtx.clearRect(0, 0, rhrCv.width, rhrCv.height);
+      }
+      rBlank = 1;
+    }
+  }
+
+  function drawRhr(t, dt) {
+    if (!rhrCtx || !rhrCv) return;
+    const pts = R.pts;
+    if (!pts.length || !R.cw) {
+      if (!rBlank) {
+        rhrCtx.setTransform(1, 0, 0, 1, 0, 0);
+        rhrCtx.clearRect(0, 0, rhrCv.width, rhrCv.height);
+        rBlank = 1;
+      }
+      if (rhrTip) rhrTip.classList.add('x-off');
+      return;
+    }
+    rBlank = 0;
+    const c = rhrCtx,
+      ink = state.ink || '255,255,255',
+      ik = a => PIQStarAtlas.ik(ink, a),
+      rd = state.reduce,
+      tm = rd ? 0 : t,
+      RYA = R.H - RBM,
+      sel = pts[R.selI] || pts[pts.length - 1],
+      sx = RX(sel.n),
+      sy = RY(sel.v);
+
+    PIQStarAtlas.sync(ink);
+    c.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    c.clearRect(0, 0, R.cw, R.H);
+    c.lineCap = 'round';
+
+    const tgt = R.hold && pts.length > 1 ? state.clamp(R.ttx, RX(pts[0].n), RX(pts[pts.length - 1].n)) : sx;
+    R.trx = rd ? tgt : R.trx + (tgt - R.trx) * (1 - Math.exp(-dt * (R.hold ? 20 : 9)));
+    for (let i = 0; i < pts.length; i++) {
+      const g = i === R.selI ? 1 : R.hold ? gauss(RX(pts[i].n) - R.trx, 48) * 0.65 : 0;
+      R.lit[i] = (R.lit[i] || 0) + (Math.max(g, 0.08) - (R.lit[i] || 0)) * (rd ? 1 : 1 - Math.exp(-dt * 10));
+    }
+
+    // Horizontal dashed baseline + Y-axis labels
+    const yBase = fin(R.baseline) ? RY(R.baseline) : RY(sel.v);
+    c.strokeStyle = ik(0.36);
+    c.lineWidth = 0.8;
+    c.setLineDash([3, 4]);
+    c.beginPath();
+    c.moveTo(RL, yBase);
+    c.lineTo(R.cw - RR2, yBase);
+    c.stroke();
+    c.setLineDash([]);
+
+    const yTop = RY(R.y1),
+      yBot = RY(R.y0);
+    c.font = "600 10px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.textAlign = 'right';
+    c.textBaseline = 'middle';
+    c.fillStyle = ik(0.45);
+    if (Math.abs(yTop - yBase) >= 14) c.fillText(String(Math.round(R.y1)), RL - 8, yTop);
+    if (Math.abs(yBot - yBase) >= 14) c.fillText(String(Math.round(R.y0)), RL - 8, yBot);
+    if (fin(R.baseline)) {
+      c.font = "800 12.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+      c.fillStyle = ik(0.92);
+      c.fillText(fmtBpm(R.baseline), RL - 8, yBase);
+      c.font = "600 9px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+      c.textAlign = 'left';
+      c.fillStyle = ik(0.42);
+      c.fillText(core.i18n.t('ins.rhrBaseLbl'), RL + 6, yBase - 9);
+    }
+
+    // X-axis daily ticks + cycle markers (period micro-dots, ovulation micro-star)
+    const ptSet = new Set();
+    for (let i = 0; i < pts.length; i++) ptSet.add(pts[i].n);
+    for (let d = R.winStart; d <= R.winEnd; d++) {
+      const x = RX(d),
+        has = ptSet.has(d),
+        wk = (d - R.winStart) % 7 === 0,
+        h = has ? 9.5 : wk ? 6 : 3.2;
+      c.strokeStyle = ik(has ? 0.56 : wk ? 0.3 : 0.16);
+      c.lineWidth = has ? 1.1 : 0.7;
+      c.beginPath();
+      c.moveTo(x, RYA + 4);
+      c.lineTo(x, RYA + 4 + h);
+      c.stroke();
+    }
+    const mY = RYA + 19;
+    if (R.periodDays && R.periodDays.length) {
+      for (let i = 0; i < R.periodDays.length; i++) {
+        PIQStarAtlas.drawDot(c, ink, RX(R.periodDays[i]), mY, 2.2, 0.78);
+      }
+    }
+    if (fin(R.ovDay)) {
+      const ox = RX(R.ovDay);
+      c.strokeStyle = ik(0.72);
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.arc(ox, mY, 4.3, 0, Math.PI * 2);
+      c.stroke();
+      PIQStarAtlas.drawFlare(c, ink, ox, mY, 3.6, 0.92);
+    }
+
+    // X-axis date labels (collision-free)
+    c.font = "700 10px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.textBaseline = 'middle';
+    const ly = RYA + 34,
+      taken = [],
+      putLbl = (dayN, align, a) => {
+        const s =
+            dayN === core.m.TODAY
+              ? core.i18n.t('ins.todayLbl')
+              : core.i18n.date(dayN, { month: 'short', day: 'numeric' }),
+          w = c.measureText(s).width,
+          xc = RX(dayN),
+          x0 = align === 'right' ? Math.min(R.cw - 4 - w, xc - w + 4) : align === 'left' ? Math.max(4, xc - 2) : xc - w / 2;
+        if (x0 < 2 || x0 + w > R.cw - 2 || taken.some(q => x0 < q[1] + 6 && x0 + w > q[0] - 6)) return;
+        taken.push([x0, x0 + w]);
+        c.textAlign = 'left';
+        c.fillStyle = ik(a);
+        c.fillText(s, x0, ly);
+      };
+    putLbl(R.winEnd, 'right', 0.56);
+    putLbl(R.winStart, 'left', 0.44);
+    if (pts.length > 1) putLbl(Math.round((R.winStart + R.winEnd) / 2), 'center', 0.36);
+
+    // Smooth monochrome curve + translucent under-curve fill when >= 2 points
+    if (pts.length >= 2) {
+      const x0 = RX(pts[0].n),
+        x1 = RX(pts[pts.length - 1].n),
+        step = 2.5;
+      c.beginPath();
+      c.moveTo(x0, RYA);
+      for (let x = x0; x <= x1; x += step) c.lineTo(x, RY(rVal(rDayOf(x))));
+      c.lineTo(x1, RY(pts[pts.length - 1].v));
+      c.lineTo(x1, RYA);
+      c.closePath();
+      const fg = c.createLinearGradient(0, RT, 0, RYA);
+      fg.addColorStop(0, ik(0.09));
+      fg.addColorStop(1, ik(0));
+      c.fillStyle = fg;
+      c.fill();
+
+      const strokeCurve = (a, b) => {
+        c.beginPath();
+        for (let x = a; x <= b; x += step) {
+          const y = RY(rVal(rDayOf(x)));
+          x === a ? c.moveTo(x, y) : c.lineTo(x, y);
+        }
+        c.lineTo(b, RY(rVal(rDayOf(b))));
+        c.stroke();
+      };
+      c.strokeStyle = ik(0.08);
+      c.lineWidth = 6.5;
+      strokeCurve(x0, x1);
+      c.strokeStyle = ik(0.92);
+      c.lineWidth = 1.65;
+      strokeCurve(x0, x1);
+      c.strokeStyle = ik(1);
+      c.lineWidth = 2.5;
+      strokeCurve(state.clamp(R.trx - 32, x0, x1), state.clamp(R.trx + 32, x0, x1));
+
+      for (let i = 0; i < pts.length; i++) {
+        if (i === R.selI) continue;
+        const p = pts[i];
+        PIQStarAtlas.drawDot(c, ink, RX(p.n), RY(p.v), 2.5 + 1.1 * (R.lit[i] || 0), 0.55 + 0.38 * (R.lit[i] || 0));
+      }
+    }
+
+    // Selected point drop-line + luminous starflare tracker orb
+    const dg = c.createLinearGradient(0, RT - 10, 0, RYA);
+    dg.addColorStop(0, ik(0));
+    dg.addColorStop(0.35, ik(0.55));
+    dg.addColorStop(1, ik(0.14));
+    c.strokeStyle = dg;
+    c.lineWidth = 0.9;
+    c.beginPath();
+    c.moveTo(sx, RT - 10);
+    c.lineTo(sx, RYA);
+    c.stroke();
+
+    const fl = rd ? 0 : Math.exp(-(t - rSnapT) * 4.5),
+      orbR = (pts.length === 1 ? 8.5 : 7.2) + 3 * fl;
+    PIQStarAtlas.drawGlow(c, ink, sx, sy, pts.length === 1 ? 32 : 24, 0.56);
+    c.strokeStyle = ik(0.68);
+    c.lineWidth = 0.9;
+    c.beginPath();
+    c.arc(sx, sy, orbR + 4.5, 0, Math.PI * 2);
+    c.stroke();
+    if (!rd) {
+      const u = (tm * 0.52) % 1;
+      c.strokeStyle = ik(0.36 * (1 - u));
+      c.beginPath();
+      c.arc(sx, sy, orbR + 5 + 18 * u, 0, Math.PI * 2);
+      c.stroke();
+    }
+    PIQStarAtlas.drawFlare(c, ink, sx, sy, orbR, 0.98);
+
+    // Floating monochrome tooltip + hairline leader
+    if (rhrTip) {
+      if (rTipDirty || !rTipW) {
+        rTipW = rhrTip.offsetWidth;
+        rTipH = rhrTip.offsetHeight;
+        if (rTipW) rTipDirty = false;
+      }
+      if (rTipW) {
+        const tt = state.clamp(sx, rTipW / 2 + 10, R.cw - rTipW / 2 - 10);
+        if (rd) {
+          rTv = 0;
+          R.tipX = tt;
+          rTipY = R.hold ? 4 : 8;
+        } else {
+          rTv += ((tt - R.tipX) * 220 - rTv * 20) * dt;
+          R.tipX += rTv * dt;
+          rTipY += ((R.hold ? 4 : 8) - rTipY) * (1 - Math.exp(-dt * 10));
+        }
+        rhrTip.style.transform = `translate(${(R.tipX - rTipW / 2).toFixed(1)}px,${rTipY.toFixed(1)}px)`;
+        rhrTip.classList.remove('x-off');
+        if (sy - orbR - 8 > rTipY + rTipH) {
+          c.strokeStyle = ik(0.45);
+          c.lineWidth = 0.8;
+          c.setLineDash([1, 3]);
+          c.beginPath();
+          c.moveTo(R.tipX, rTipY + rTipH);
+          c.lineTo(sx, sy - orbR - 7);
+          c.stroke();
+          c.setLineDash([]);
+        }
+      }
+    }
+  }
+
+  return { drawChart, selText, X, drawRhr, syncRhr, resetRhr };
 };

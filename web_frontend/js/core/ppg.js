@@ -4,7 +4,7 @@
  * two-stage aligning -> measuring choreography, real-time PPG pulse waveform ribbon,
  * peak-triggered heartbeat shockwaves, rotating 36-tick astrolabe calibration dial,
  * optical shutter iris awakening, concave 4-point starflare corona ignition, and
- * slow-graceful 3-phase lifecycle animations (660ms open, shutter start, 460ms close).
+ * unhurried ceremonial 3-phase lifecycle animations (1050ms open, 950ms shutter start, 760ms close).
  * Strict Monochrome (DNA.md): zero accent colors; uses var(--ink) & var(--bg) only.
  * Zero idle CPU (rAF pauses on document.hidden & stops immediately on hide/lock/settle).
  * Lives in js/core/ to keep js/pages/ at 15 files per i18n_gate_test.dart Gate W5.
@@ -21,10 +21,11 @@
   const MAX_WAVE_LEN = 48;
   const BEAT_REFRACTORY_MS = 420;
   const STAR_WAIST = 0.055; // concave 4-point starflare (<= 0.06 per design DNA)
-  const DISMISS_MS = 460;
-  const OPEN_SWEEP_DUR = 0.72;
-  const SHUTTER_DUR = 0.64;
-  const IRIS_DUR = 0.56;
+  const DISMISS_MS = 760;
+  const OPEN_SWEEP_DUR = 1.35;
+  const SHUTTER_DUR = 0.95;
+  const IRIS_DUR = 0.95;
+  const IRIS_MIN_R = 14;
 
   let sheet = null,
     innerEl = null,
@@ -72,6 +73,7 @@
     lastTs = 0,
     dialAngle = 0,
     dialVel = 0,
+    dialImpulse = 0,
     openSweep = 1,
     shutterT = 1,
     irisReveal = 1,
@@ -205,8 +207,10 @@
     finderCtx.clearRect(0, 0, w, h);
 
     if (!isReduced() && irisReveal < 0.999) {
-      const u = 1 - Math.pow(1 - Math.max(0, irisReveal), 3);
-      const r = Math.max(1, w * 0.5 * u);
+      const clamped = Math.max(0, Math.min(1, irisReveal));
+      const u = 1 - Math.pow(1 - clamped, 4);
+      const rMin = (IRIS_MIN_R / APERTURE_SIZE) * w;
+      const r = Math.max(1, rMin + (w * 0.5 - rMin) * u);
       finderCtx.save();
       finderCtx.beginPath();
       finderCtx.arc(w * 0.5, h * 0.5, r, 0, Math.PI * 2);
@@ -214,10 +218,10 @@
       finderCtx.drawImage(offCanvas, 0, 0, w, h);
       finderCtx.restore();
 
-      const rimAlpha = (1 - irisReveal) * (isDayTheme ? 0.42 : 0.65);
-      if (rimAlpha > 0.01) {
+      const rimAlpha = Math.sin(clamped * Math.PI) * (isDayTheme ? 0.36 : 0.54);
+      if (rimAlpha > 0.008) {
         finderCtx.strokeStyle = 'rgba(' + cachedInk + ',' + rimAlpha.toFixed(3) + ')';
-        finderCtx.lineWidth = Math.max(1, fxDpr * 1.15);
+        finderCtx.lineWidth = Math.max(1, fxDpr * (1.25 - u * 0.45));
         finderCtx.beginPath();
         finderCtx.arc(w * 0.5, h * 0.5, Math.max(0.5, r - fxDpr * 0.6), 0, Math.PI * 2);
         finderCtx.stroke();
@@ -537,8 +541,8 @@
         : measuring
           ? 0.25 + goodBlend * 0.24 + beatPulse * 0.14
           : captureStage === 'aligning'
-            ? 0.26 + 0.06 * Math.sin(idleBreath * 1.6)
-            : 0.19 + 0.06 * Math.sin(idleBreath * 1.4);
+            ? 0.26 + 0.055 * Math.sin(idleBreath * 1.15)
+            : 0.19 + 0.055 * Math.sin(idleBreath * 1.05);
     const sweepEase = openSweep >= 1 ? 1 : 1 - Math.pow(1 - openSweep, 3);
     c.save();
     c.translate(cx, cy);
@@ -548,10 +552,10 @@
       let sweepMul = 1;
       let sweepGlow = 0;
       if (sweepEase < 1) {
-        const d = (sweepEase - frac) * 5.2;
+        const d = (sweepEase - frac) * 3.8;
         if (d <= 0) continue;
         sweepMul = Math.min(1, d);
-        sweepGlow = Math.max(0, 1 - Math.abs(d - 0.55) * 1.6) * 0.42;
+        sweepGlow = Math.max(0, 1 - Math.abs(d - 0.52) * 1.45) * 0.38;
       }
       const a = frac * Math.PI * 2 - Math.PI * 0.5;
       const major = i % 3 === 0;
@@ -571,49 +575,26 @@
     }
     c.restore();
 
-    // 2) Optical shutter iris awakening bloom on Start (expanding aperture ring + double hairline light-wave)
+    // 2) Optical shutter iris awakening bloom on Start (0.95s ease-out-quart r = 14 -> 84px)
     if (shutterT < 0.999) {
-      const u1 = 1 - Math.pow(1 - shutterT, 3);
-      const rIris = 18 + (apR - 18) * u1;
-      const aIris = Math.sin(Math.min(1, shutterT) * Math.PI) * 0.72 * att;
-      if (aIris > 0.006) {
+      const clampedS = Math.max(0, Math.min(1, shutterT));
+      const u1 = 1 - Math.pow(1 - clampedS, 4);
+      const rIris = IRIS_MIN_R + (apR - IRIS_MIN_R) * u1;
+      const aIris = Math.sin(clampedS * Math.PI) * 0.62 * att;
+      if (aIris > 0.005) {
         c.strokeStyle = 'rgba(' + ink + ',' + aIris.toFixed(3) + ')';
-        c.lineWidth = 2.0 * (1 - u1 * 0.65);
+        c.lineWidth = 1.85 * (1 - u1 * 0.62);
         c.beginPath();
         c.arc(cx, cy, rIris, 0, Math.PI * 2);
         c.stroke();
-      }
-
-      // Leading double hairline light-wave expanding across astrolabe
-      const rWave1 = 22 + 90 * u1;
-      const aWave1 = (1 - shutterT) * (1 - shutterT) * 0.46 * att;
-      if (aWave1 > 0.005) {
-        c.strokeStyle = 'rgba(' + ink + ',' + aWave1.toFixed(3) + ')';
-        c.lineWidth = 1.05 * (1 - shutterT) + 0.35;
-        c.beginPath();
-        c.arc(cx, cy, rWave1, 0, Math.PI * 2);
-        c.stroke();
-      }
-      if (shutterT > 0.12) {
-        const t2 = Math.min(1, (shutterT - 0.12) / 0.88);
-        const u2 = 1 - Math.pow(1 - t2, 3);
-        const rWave2 = 16 + 86 * u2;
-        const aWave2 = (1 - t2) * (1 - t2) * 0.34 * att;
-        if (aWave2 > 0.005) {
-          c.strokeStyle = 'rgba(' + ink + ',' + aWave2.toFixed(3) + ')';
-          c.lineWidth = 0.85 * (1 - t2) + 0.25;
-          c.beginPath();
-          c.arc(cx, cy, rWave2, 0, Math.PI * 2);
-          c.stroke();
-        }
       }
     }
 
     // Subtle breathing aperture calibration halo in idle / aligning
     if (phase === 'idle' || phase === 'requesting' || captureStage === 'aligning') {
-      const breath = 0.5 + 0.5 * Math.sin(idleBreath * 1.85);
-      const rHalo = apR + 1.2 + breath * 2.4;
-      c.strokeStyle = 'rgba(' + ink + ',' + ((0.14 + 0.12 * breath) * att).toFixed(3) + ')';
+      const breath = 0.5 + 0.5 * Math.sin(idleBreath * 1.15);
+      const rHalo = apR + 1.2 + breath * 2.2;
+      c.strokeStyle = 'rgba(' + ink + ',' + ((0.14 + 0.11 * breath) * att).toFixed(3) + ')';
       c.lineWidth = 0.85;
       c.beginPath();
       c.arc(cx, cy, rHalo, 0, Math.PI * 2);
@@ -705,16 +686,21 @@
       c.restore();
     }
 
-    // 4) Real peak-triggered concentric heartbeat shockwaves expanding from aperture rim
+    // 4) Concentric hairline shockwaves (Start shutter double-pulse & peak-triggered heartbeat ripples)
     for (let i = 0; i < shockwaves.length; i++) {
       const sw = shockwaves[i];
+      if (sw.delay && sw.delay > 0) continue;
       const u = Math.max(0, Math.min(1, sw.t));
-      const ease = 1 - Math.pow(1 - u, 3);
-      const r = apR + ease * 40;
-      const alpha = (1 - u) * (1 - u) * 0.44 * sw.amp * att;
+      const ease = sw.quart ? 1 - Math.pow(1 - u, 4) : 1 - Math.pow(1 - u, 3);
+      const r0 = typeof sw.r0 === 'number' ? sw.r0 : apR;
+      const span = typeof sw.span === 'number' ? sw.span : 40;
+      const r = r0 + ease * span;
+      const fade = sw.quart ? Math.pow(1 - u, 2.2) * Math.min(1, u * 7) : (1 - u) * (1 - u);
+      const alpha = fade * (sw.quart ? 0.38 : 0.44) * sw.amp * att;
       if (alpha <= 0.004) continue;
+      const baseW = typeof sw.width === 'number' ? sw.width : 1.45;
       c.strokeStyle = 'rgba(' + ink + ',' + alpha.toFixed(3) + ')';
-      c.lineWidth = 1.45 * (1 - u) + 0.35;
+      c.lineWidth = baseW * (1 - u) + 0.3;
       c.beginPath();
       c.arc(cx, cy, r, 0, Math.PI * 2);
       c.stroke();
@@ -756,7 +742,8 @@
       openSweep < 1 ||
       shutterT < 1 ||
       irisReveal < 1 ||
-      dialVel > 0.01 ||
+      dialVel > 0.004 ||
+      dialImpulse > 0.004 ||
       acceptBurst > 0.004 ||
       shockwaves.length > 0 ||
       beatPulse > 0.006 ||
@@ -791,18 +778,21 @@
     const measuring = phase === 'capturing' && captureStage === 'measuring';
     const baseSpeed =
       phase === 'accepted'
-        ? 0.04
+        ? 0.032
         : measuring
           ? sqiState === 'good'
-            ? 0.14
+            ? 0.1
             : sqiState === 'stabilizing'
-              ? 0.24
-              : 0.18
+              ? 0.16
+              : 0.13
           : captureStage === 'aligning'
-            ? 0.22
-            : 0.08;
-    dialVel *= Math.exp(-dt * 3.4);
-    if (dialVel < 0.002) dialVel = 0;
+            ? 0.15
+            : 0.055;
+    // Smooth two-stage orbital surge: effortless C1 acceleration + dreamy ~1.5s glide to rest
+    dialImpulse *= Math.exp(-dt * 2.1);
+    if (dialImpulse < 0.002) dialImpulse = 0;
+    dialVel += (dialImpulse - dialVel) * (1 - Math.exp(-dt * 5.2));
+    if (dialImpulse === 0 && dialVel < 0.002) dialVel = 0;
     dialAngle = (dialAngle + dt * (baseSpeed + dialVel)) % (Math.PI * 2);
 
     const lockTarget = measuring
@@ -813,21 +803,21 @@
           : 0.72
       : 0;
     lockBlend +=
-      (lockTarget - lockBlend) * (1 - Math.exp(-dt * (lockTarget > lockBlend ? 5.2 : 4.2)));
+      (lockTarget - lockBlend) * (1 - Math.exp(-dt * (lockTarget > lockBlend ? 3.6 : 3.0)));
 
     const goodTarget = (measuring && sqiState === 'good') || phase === 'accepted' ? 1 : 0;
-    goodBlend += (goodTarget - goodBlend) * (1 - Math.exp(-dt * 4.5));
+    goodBlend += (goodTarget - goodBlend) * (1 - Math.exp(-dt * 3.2));
 
-    beatPulse *= Math.exp(-dt * 4.8);
+    beatPulse *= Math.exp(-dt * 3.6);
     if (beatPulse < 0.002) beatPulse = 0;
 
     if (acceptBurst > 0) {
-      acceptBurst = Math.max(0, acceptBurst - dt / 1.35);
+      acceptBurst = Math.max(0, acceptBurst - dt / 1.85);
     }
 
     // Critically damped spring interpolation for progress ring stroke
     const tgt = targetProgress();
-    const force = (tgt - dispProgress) * 110 - dispProgressVel * 21;
+    const force = (tgt - dispProgress) * 72 - dispProgressVel * 17;
     dispProgressVel += force * dt;
     dispProgress += dispProgressVel * dt;
     if (dispProgress < 0) {
@@ -839,11 +829,19 @@
     }
     applyArcStroke(dispProgress);
 
-    // Advance heartbeat shockwaves
+    // Advance concentric shutter & heartbeat shockwaves
     let write = 0;
     for (let i = 0; i < shockwaves.length; i++) {
       const sw = shockwaves[i];
-      sw.t += dt / sw.dur;
+      if (sw.delay && sw.delay > 0) {
+        sw.delay -= dt;
+        if (sw.delay < 0) {
+          sw.t += -sw.delay / sw.dur;
+          sw.delay = 0;
+        }
+      } else {
+        sw.t += dt / sw.dur;
+      }
       if (sw.t < 1) shockwaves[write++] = sw;
     }
     shockwaves.length = write;
@@ -907,15 +905,20 @@
     durationSec = DEFAULT_SEC;
     lastResultBpm = null;
     lastErrorCode = '';
-    // Optical shutter iris awakening + orbital spring momentum + radial iris reveal
+    // Optical shutter iris awakening (0.95s ease-out-quart) + calm double concentric pulse + dreamy ~1.5s orbital surge
     if (isReduced()) {
       shutterT = 1;
       irisReveal = 1;
       dialVel = 0;
+      dialImpulse = 0;
     } else {
       shutterT = 0;
       irisReveal = 0;
-      dialVel = 2.6;
+      dialImpulse = 1.15;
+      shockwaves.push(
+        { t: 0, dur: 1.35, delay: 0, amp: 0.78, r0: 20, span: 94, width: 1.05, quart: true },
+        { t: 0, dur: 1.6, delay: 0.16, amp: 0.56, r0: 14, span: 96, width: 0.85, quart: true }
+      );
     }
     if (core.buzz) core.buzz(8);
     applyArcStroke(0);
@@ -971,6 +974,7 @@
     elapsedSec = 0;
     shutterT = 1;
     irisReveal = 1;
+    dialImpulse = 0;
     lastResultBpm = null;
     lastErrorCode = '';
     wipeOpticalBuffers();
@@ -1006,7 +1010,8 @@
     openSweep = isReduced() ? 1 : 0;
     shutterT = 1;
     irisReveal = 1;
-    dialVel = isReduced() ? 0 : 0.75;
+    dialVel = 0;
+    dialImpulse = isReduced() ? 0 : 0.42;
     lastResultBpm = null;
     lastErrorCode = '';
     applyArcStroke(0);
@@ -1039,6 +1044,7 @@
     renderFx();
 
     if (!isReduced()) {
+      void sheet.offsetWidth;
       openRaf = requestAnimationFrame(() => {
         openRaf = 0;
         if (isOpenFlag && !isClosing && sheet) sheet.dataset.open = 'true';
@@ -1053,9 +1059,9 @@
     }
   }
 
-  // Smooth serene eclipse dismissal (~460ms): immediately stops Camera2 & wipes
-  // RAM optical buffers (0ms privacy & torch safety), animates sheet out cleanly,
-  // then finishes synchronous close().
+  // Serene eclipse dismissal (~760ms): immediately stops Camera2 & wipes RAM
+  // optical buffers (0ms privacy & torch safety), keeps a clean static geometric
+  // closing ring frame while the sheet dissolves smoothly, then finishes sync close().
   function dismiss() {
     if (!isOpenFlag) {
       close();
@@ -1075,6 +1081,13 @@
       close();
       return;
     }
+    // Render clean geometric astrolabe ring (zero optical/biometric data) so the
+    // ring dissolves gracefully with .ppg-stage instead of blinking out on frame 0.
+    openSweep = 1;
+    shutterT = 1;
+    irisReveal = 1;
+    renderFx();
+
     isClosing = true;
     sheet.dataset.closing = 'true';
     sheet.dataset.open = 'false';
@@ -1109,6 +1122,7 @@
     shutterT = 1;
     irisReveal = 1;
     dialVel = 0;
+    dialImpulse = 0;
     wipeOpticalBuffers();
     applyArcStroke(0);
     if (ringCorona) {
@@ -1183,7 +1197,7 @@
           wavePeakArmed = false;
           beatPulse = 1;
           if (shockwaves.length >= 6) shockwaves.shift();
-          shockwaves.push({ t: 0, dur: 0.96, amp: sqiState === 'good' ? 1 : 0.68 });
+          shockwaves.push({ t: 0, dur: 1.2, amp: sqiState === 'good' ? 1 : 0.68 });
           break;
         }
       }
@@ -1228,7 +1242,7 @@
       wavePeakArmed = true;
     } else if (prevStage !== 'measuring' && nextStage === 'measuring') {
       if (core.buzz) core.buzz(6);
-      if (!isReduced()) dialVel = Math.max(dialVel, 0.9);
+      if (!isReduced()) dialImpulse = Math.max(dialImpulse, 0.48);
     }
 
     if (nextStage === 'aligning') {
@@ -1286,7 +1300,7 @@
       acceptBurst = isReduced() ? 0 : 1;
       if (!isReduced()) {
         if (shockwaves.length >= 6) shockwaves.shift();
-        shockwaves.push({ t: 0, dur: 1.15, amp: 1 });
+        shockwaves.push({ t: 0, dur: 1.55, amp: 1 });
       }
       if (valEl) valEl.textContent = String(bpmRounded);
       if (subEl) subEl.textContent = 'bpm';
@@ -1315,6 +1329,7 @@
     progress = 0;
     shutterT = 1;
     irisReveal = 1;
+    dialImpulse = 0;
     lastResultBpm = null;
     lastErrorCode = (p && p.code) || 'ERROR';
     wipeOpticalBuffers();
@@ -1351,6 +1366,8 @@
         elapsedSec = 0;
         shutterT = 1;
         irisReveal = 1;
+        dialVel = 0;
+        dialImpulse = 0;
         wipeOpticalBuffers();
         applyArcStroke(0);
         paintUi();

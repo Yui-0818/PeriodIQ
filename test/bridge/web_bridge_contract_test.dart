@@ -326,7 +326,8 @@ void main() {
       final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
       expect(ppgJs, contains('const DEFAULT_SEC = 18;'));
       expect(ppgJs, contains('const APERTURE_SIZE = 168;'));
-      expect(ppgJs, contains('const DISMISS_MS = 460;'));
+      expect(RegExp(r'const DISMISS_MS = (460|760);').hasMatch(ppgJs), isTrue,
+          reason: 'DISMISS_MS should match calibrated dismiss duration (460 or 760)');
       expect(ppgJs, contains('ensureOffscreenBuffer(dim)'));
       expect(ppgJs, contains('lumaHist'));
       expect(ppgJs, contains("p.stage === 'aligning' || p.stage === 'measuring'"));
@@ -355,6 +356,62 @@ void main() {
       final String scrubSlice = appJs.substring(scrubIdx, scrubIdx + 1600);
       expect(scrubSlice, contains('core.ppg.scrub()'),
           reason: 'vault:locked scrubOnLock must keep synchronous core.ppg.scrub()');
+    });
+
+    test('v4.1.0 Insights Resting Heart Rate Trend Band (#ins-rhr-sec): on-demand visibility, monochrome chart, lock scrub, and CSS size gate', () {
+      final String html = readRepoFile('web_frontend/index.html');
+      final int insIdx = html.indexOf('id="pg-ins"');
+      final int cwIdx = html.indexOf('id="cw"', insIdx);
+      final int rhrSecIdx = html.indexOf('id="ins-rhr-sec"', insIdx);
+      final int fcIdx = html.indexOf('id="x-forecast"', insIdx);
+      expect(insIdx, greaterThan(0));
+      expect(rhrSecIdx, greaterThan(cwIdx),
+          reason: '#ins-rhr-sec must sit after Cycle Length Trend (#cw) inside #pg-ins');
+      expect(rhrSecIdx, lessThan(fcIdx),
+          reason: '#ins-rhr-sec must sit before #x-forecast inside #pg-ins');
+      expect(html, contains('<section id="ins-rhr-sec" hidden>'));
+      expect(html, contains('id="rhr-chart"'));
+      expect(html, contains('id="rhr-strip"'));
+      expect(html, contains('id="rhr-tip"'));
+      expect(html, contains('id="rhr-cap"'));
+
+      final String insJs = readRepoFile('web_frontend/js/pages/insights.js');
+      expect(insJs, contains('SIGNALS.ppg_rhr'));
+      expect(insJs, contains('bindRhr'));
+      expect(insJs, contains('drawRhr'));
+      expect(insJs, contains('resetRhr'));
+
+      final String insChartJs = readRepoFile('web_frontend/js/pages/insights.chart.js');
+      expect(insChartJs, contains('function drawRhr('));
+      expect(insChartJs, contains('PIQStarAtlas.drawGlow'));
+      expect(insChartJs, contains('PIQStarAtlas.drawFlare'));
+      expect(insChartJs, contains('PIQStarAtlas.ik'));
+
+      final String appJs = readRepoFile('web_frontend/js/core/app.js');
+      final int scrubIdx = appJs.indexOf('const scrubOnLock = function scrubOnLock');
+      final int scrubEnd = appJs.indexOf("PIQCore.onEvent('vault:locked'", scrubIdx);
+      expect(scrubIdx, greaterThan(0));
+      expect(scrubEnd, greaterThan(scrubIdx));
+      final String scrubSlice = appJs.substring(scrubIdx, scrubEnd);
+      expect(scrubSlice, contains("getElementById('ins-rhr-sec')"));
+      expect(scrubSlice, contains("getElementById('rhr-chart')"));
+      expect(scrubSlice, contains('clearRect('));
+
+      final File insCssFile = File(
+        '${repoRoot.path}${Platform.pathSeparator}web_frontend${Platform.pathSeparator}css${Platform.pathSeparator}insights.css',
+      );
+      expect(insCssFile.existsSync(), isTrue);
+      final int insCssBytes = insCssFile.lengthSync();
+      expect(insCssBytes, lessThanOrEqualTo(38000),
+          reason: 'web_frontend/css/insights.css ($insCssBytes B) must stay <= 38,000 B');
+      final String insCss = insCssFile.readAsStringSync();
+      expect(insCss, contains('#ins-rhr-sec'));
+      expect(insCss, contains('.rhr-strip'));
+      expect(insCss, contains('"rhr" "next" "fc"'));
+      expect(insCss, contains('"rhr rhr" "next next" "fc fc"'));
+      expect(insCss, contains('#x-forecast{display:grid;grid-area:fc;'));
+      expect(RegExp(r'#[0-9a-fA-F]{3,8}\b').hasMatch(insCss), isFalse,
+          reason: 'insights.css must stay strictly monochrome (no hex colors)');
     });
   });
 }

@@ -85,7 +85,25 @@ function boot_ins(core, PG) {
     CHH: 330,
     reduce,
     pl,
-    ink: '255,255,255'
+    ink: '255,255,255',
+    RHR: {
+      pts: [],
+      winStart: 0,
+      winEnd: 0,
+      baseline: null,
+      y0: 50,
+      y1: 80,
+      periodDays: [],
+      ovDay: null,
+      selI: 0,
+      lit: [],
+      trx: 0,
+      tipX: 0,
+      ttx: 0,
+      hold: false,
+      cw: 0,
+      H: 240
+    }
   };
   const isMob =
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
@@ -210,7 +228,7 @@ function boot_ins(core, PG) {
       es.forEach(e => {
         if (e.isIntersecting) {
           e.target.classList.add('in');
-          if (e.target === cw$) {
+          if (e.target === cw$ || e.target === rhrCw) {
             rectDirty = true;
             rectUntil = state.now + 1.1;
           }
@@ -218,7 +236,7 @@ function boot_ins(core, PG) {
       }),
     { threshold: 0.2 }
   );
-  $$('.rv,#cw').forEach(c => io.observe(c));
+  $$('.rv,#cw,#rhr-cw').forEach(c => io.observe(c));
   addEventListener('pointermove', e => {
     px = e.clientX / innerWidth;
     py = e.clientY / innerHeight;
@@ -443,7 +461,12 @@ function boot_ins(core, PG) {
     orbit = $('#orbit'),
     orb = $('#orb'),
     cw$ = $('#cw'),
-    tip = $('#tip');
+    tip = $('#tip'),
+    rhrSec = $('#ins-rhr-sec'),
+    rhrCw = $('#rhr-cw'),
+    rhrCv = $('#rhr-chart'),
+    rhrCtx = rhrCv && rhrCv.getContext ? rhrCv.getContext('2d') : null,
+    rhrTip = $('#rhr-tip');
   const xe = document.createElement('div');
   xe.className = 'x-empty';
   xe.setAttribute('aria-hidden', 'true');
@@ -466,6 +489,10 @@ function boot_ins(core, PG) {
   state.cx2 = cx2;
   state.cw$ = cw$;
   state.tip = tip;
+  state.rhrCv = rhrCv;
+  state.rhrCtx = rhrCtx;
+  state.rhrCw = rhrCw;
+  state.rhrTip = rhrTip;
   state.$ = $;
   state.$$ = $$;
 
@@ -478,6 +505,7 @@ function boot_ins(core, PG) {
     orbitRect = null,
     sixRect = null,
     cwRect = null,
+    rhrRect = null,
     traceRect = null,
     glassRects = [];
   const resizeC = (c, w, h) => {
@@ -496,6 +524,7 @@ function boot_ins(core, PG) {
     orbitRect = orbit.getBoundingClientRect();
     sixRect = sixBox.getBoundingClientRect();
     cwRect = cw$.getBoundingClientRect();
+    rhrRect = rhrSec && !rhrSec.hidden && rhrCw ? rhrCw.getBoundingClientRect() : null;
     glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
     traceRect = null;
     if (traceBody && !traceBody.hidden) {
@@ -525,6 +554,11 @@ function boot_ins(core, PG) {
     resizeC(hf, hw * state.dpr, hh * state.dpr);
     state.cw = cw$.clientWidth;
     resizeC(cv, state.cw * state.dpr, state.CHH * state.dpr);
+    if (rhrSec && !rhrSec.hidden && rhrCw && rhrCv && rhrCw.clientWidth) {
+      state.RHR.cw = rhrCw.clientWidth;
+      resizeC(rhrCv, state.RHR.cw * state.dpr, state.RHR.H * state.dpr);
+      if (state.RHR.pts.length && state.chart && state.chart.syncRhr) state.chart.syncRhr();
+    }
     buildSpine();
     rectDirty = true;
     rectUntil = state.now + 0.8;
@@ -768,6 +802,11 @@ function boot_ins(core, PG) {
     last = t;
     state.now = t;
     if (!inTrans && !state.cw && cw$.clientWidth) size();
+    if (!inTrans && rhrSec && !rhrSec.hidden && rhrCw && rhrCw.clientWidth && state.RHR.cw !== rhrCw.clientWidth) {
+      state.RHR.cw = rhrCw.clientWidth;
+      resizeC(rhrCv, state.RHR.cw * state.dpr, state.RHR.H * state.dpr);
+      state.chart.syncRhr();
+    }
     if (!inTrans && !document.body.classList.contains('busy') && window.scrollY !== scrollY) {
       scrollY = window.scrollY;
       rectDirty = true;
@@ -827,6 +866,7 @@ function boot_ins(core, PG) {
     if (vis(orbitRect)) drawHero(t, dt);
     if (!inTrans) spine();
     if (vis(cwRect)) state.chart.drawChart(t, dt);
+    if (rhrSec && !rhrSec.hidden && state.RHR.pts.length && vis(rhrRect)) state.chart.drawRhr(t, dt);
     requestAnimationFrame(loop);
   }
 
@@ -1601,11 +1641,139 @@ function boot_ins(core, PG) {
     }
   }
 
+  function bindRhr() {
+    if (!rhrSec) return;
+    const raw = core.m.SIGNALS && core.m.SIGNALS.ppg_rhr ? core.m.SIGNALS.ppg_rhr : null;
+    const all = [];
+    if (raw) {
+      for (const k in raw) {
+        const rec = raw[k];
+        if (rec && rec.accepted !== false && typeof rec.valueNum === 'number' && fin(rec.valueNum) && fin(rec.n)) {
+          all.push({ n: rec.n, v: rec.valueNum, sqi: fin(rec.sqi) ? rec.sqi : null });
+        }
+      }
+    }
+    all.sort((a, b) => a.n - b.n);
+    if (!all.length) {
+      rhrSec.hidden = true;
+      rhrRect = null;
+      state.chart.resetRhr(true);
+      $('#rhr-ht').textContent = '';
+      $('#rhr-sub').textContent = '';
+      $('#rhr-strip').textContent = '';
+      $('#rhr-t1').textContent = '';
+      $('#rhr-t2').textContent = '';
+      $('#rhr-cap').textContent = '';
+      return;
+    }
+
+    const wasHidden = rhrSec.hidden;
+    const latestAll = all[all.length - 1];
+    const anchorEnd = fin(core.m.TODAY) ? Math.max(core.m.TODAY, latestAll.n) : latestAll.n;
+    const baseSlice = all.filter(r => r.n >= anchorEnd - 59);
+    const baseVals = (baseSlice.length ? baseSlice : all).map(r => r.v).sort((a, b) => a - b);
+    const mid = baseVals.length >> 1;
+    const baseline = baseVals.length % 2 ? baseVals[mid] : (baseVals[mid - 1] + baseVals[mid]) / 2;
+
+    let winEnd = anchorEnd,
+      winStart = winEnd - 29;
+    let pts = all.filter(r => r.n >= winStart && r.n <= winEnd);
+    if (!pts.length) {
+      pts = all.slice(-30);
+      winEnd = pts[pts.length - 1].n;
+      winStart = Math.min(pts[0].n, winEnd - 29);
+    }
+
+    const vals = pts.map(p => p.v),
+      minV = Math.min(...vals),
+      maxV = Math.max(...vals),
+      loV = Math.min(minV, baseline),
+      hiV = Math.max(maxV, baseline),
+      spanV = hiV - loV,
+      pad = spanV < 6 ? (12 - spanV) / 2 : Math.max(3.5, spanV * 0.28);
+
+    const periodDays = [];
+    (core.m.CYC || []).forEach(c => {
+      const s = Math.max(winStart, c.s),
+        e = Math.min(winEnd, core.m.endOf(c));
+      for (let d = s; d <= e; d++) periodDays.push(d);
+    });
+    const rawOv = core.m.seg && fin(core.m.seg.ov) ? core.m.seg.ov : null;
+    const ovDay = rawOv != null && rawOv >= winStart && rawOv <= winEnd ? rawOv : null;
+
+    const R = state.RHR;
+    R.pts = pts;
+    R.winStart = winStart;
+    R.winEnd = winEnd;
+    R.baseline = baseline;
+    R.y0 = Math.max(30, Math.floor(loV - pad));
+    R.y1 = Math.min(180, Math.ceil(hiV + pad));
+    R.periodDays = periodDays;
+    R.ovDay = ovDay;
+    R.selI = pts.length - 1;
+
+    const fmtB = v => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
+    const latest = pts[pts.length - 1],
+      delta = latest.v - baseline,
+      bStr = fmtB(baseline),
+      lStr = fmtB(latest.v),
+      minStr = fmtB(minV),
+      maxStr = fmtB(maxV),
+      spanTxt = minStr === maxStr ? `${minStr}<small>bpm</small>` : `${minStr}–${maxStr}<small>bpm</small>`,
+      deltaTxt =
+        pts.length === 1
+          ? fd(latest.n)
+          : Math.abs(delta) < 0.15
+            ? t('ins.rhrDeltaEq')
+            : delta > 0
+              ? t('ins.rhrDeltaPos', { v: Math.abs(delta).toFixed(1) })
+              : t('ins.rhrDeltaNeg', { v: Math.abs(delta).toFixed(1) });
+
+    $('#rhr-ht').textContent =
+      pts.length === 1
+        ? t('ins.rhrHtOne', { b: bStr })
+        : Math.abs(delta) < 0.8
+          ? t('ins.rhrHtSteady', { b: bStr })
+          : delta > 0
+            ? t('ins.rhrHtUp', { b: bStr })
+            : t('ins.rhrHtDown', { b: bStr });
+    $('#rhr-sub').textContent =
+      pts.length === 1 ? t('ins.rhrSubOne') : t('ins.rhrSubN', { n: pts.length });
+    $('#rhr-strip').innerHTML =
+      `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrLatest'))}</span><b class="rhr-v">${esc(
+        lStr
+      )}<small>bpm</small></b><span class="rhr-d">${esc(deltaTxt)}</span></div>` +
+      `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrBase'))}</span><b class="rhr-v">${esc(
+        bStr
+      )}<small>bpm</small></b><span class="rhr-d">${esc(
+        t('ins.rhrMedN', { n: baseVals.length })
+      )}</span></div>` +
+      `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrSpan'))}</span><b class="rhr-v">${spanTxt}</b><span class="rhr-d">${esc(
+        t('ins.rhrLastDate', { d: fd(latest.n) })
+      )}</span></div>`;
+
+    rhrSec.hidden = false;
+    if (rhrCw && rhrCv && rhrCw.clientWidth) {
+      R.cw = rhrCw.clientWidth;
+      resizeC(rhrCv, R.cw * state.dpr, R.H * state.dpr);
+    }
+    state.chart.syncRhr();
+    if (wasHidden) {
+      rhrSec.querySelectorAll('.rv,#rhr-cw').forEach(el => {
+        el.classList.add('in');
+        io.observe(el);
+      });
+    }
+    rectDirty = true;
+    rectUntil = state.now + 0.6;
+  }
+
   cacheInk();
   size();
   bindData(true);
   fillNodes();
   fillForecast(false);
+  bindRhr();
   requestAnimationFrame(loop);
   document.fonts && document.fonts.ready.then(size);
 
@@ -1614,6 +1782,7 @@ function boot_ins(core, PG) {
       bindData(false);
       fillNodes();
       fillForecast(false);
+      bindRhr();
       rectDirty = true;
       rectUntil = state.now + 0.5;
     }
@@ -1624,6 +1793,7 @@ function boot_ins(core, PG) {
     bindData(false);
     fillNodes();
     fillForecast(true);
+    bindRhr();
     rectDirty = true;
     const loc = core.i18n.locale();
     if (core.api.analysis && typeof core.api.analysis.trace === 'function') {
@@ -1656,6 +1826,25 @@ function boot_ins(core, PG) {
     sv = 0;
     HP = 0;
     scrubTraceDrawer();
+    const rawRhr = core.m.SIGNALS && core.m.SIGNALS.ppg_rhr ? core.m.SIGNALS.ppg_rhr : null;
+    const hasRhr = !!(
+      rawRhr &&
+      Object.keys(rawRhr).some(k => {
+        const rec = rawRhr[k];
+        return rec && rec.accepted !== false && typeof rec.valueNum === 'number' && fin(rec.valueNum);
+      })
+    );
+    state.chart.resetRhr(!hasRhr);
+    if (!hasRhr && rhrSec) {
+      rhrSec.hidden = true;
+      rhrRect = null;
+      $('#rhr-ht').textContent = '';
+      $('#rhr-sub').textContent = '';
+      $('#rhr-strip').textContent = '';
+      $('#rhr-t1').textContent = '';
+      $('#rhr-t2').textContent = '';
+      $('#rhr-cap').textContent = '';
+    }
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('ins');
     root.style.setProperty('--hp', '0');
     rectDirty = true;
@@ -1676,6 +1865,7 @@ function boot_ins(core, PG) {
       bindData(false);
       fillNodes();
       fillForecast(false);
+      bindRhr();
       res = 1;
       rectDirty = true;
       rectUntil = state.now + 0.5;
