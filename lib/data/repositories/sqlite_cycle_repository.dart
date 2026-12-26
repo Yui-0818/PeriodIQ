@@ -132,13 +132,13 @@ final class SqliteCycleRepository implements CycleRepository {
             <Object?>[periodStart.toIso(), errDays, predId],
           );
         }
-        _generateAndInsertPredictionSync(raw, derived, nowUtc);
+        _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       } else {
         // Historical backfill insert: run deterministic backfill first, then
         // clear remaining unverified predictions and regenerate current.
         _applyBackfillPlanSync(raw, derived, preserveExisting: false);
         raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-        _generateAndInsertPredictionSync(raw, derived, nowUtc);
+        _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       }
 
       return derived.firstWhere((Cycle c) => c.id == newId);
@@ -216,10 +216,10 @@ final class SqliteCycleRepository implements CycleRepository {
           editedNewStart: periodStart,
         );
         raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-        _generateAndInsertPredictionSync(raw, derived, nowUtc);
+        _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       } else if (flagsChanged) {
         raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-        _generateAndInsertPredictionSync(raw, derived, nowUtc);
+        _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       }
 
       return derived.firstWhere((Cycle c) => c.id == id);
@@ -419,11 +419,11 @@ final class SqliteCycleRepository implements CycleRepository {
                 <Object?>[latestStart.toIso(), errDays, predId],
               );
             }
-            _generateAndInsertPredictionSync(raw, derived, nowUtc);
+            _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
           } else {
             _applyBackfillPlanSync(raw, derived, preserveExisting: false);
             raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-            _generateAndInsertPredictionSync(raw, derived, nowUtc);
+            _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
           }
 
         case CycleBoundaryKind.trimHead:
@@ -437,14 +437,14 @@ final class SqliteCycleRepository implements CycleRepository {
               editedNewStart: editedNewStart,
             );
             raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-            _generateAndInsertPredictionSync(raw, derived, nowUtc);
+            _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
           }
 
         case CycleBoundaryKind.delete:
         case CycleBoundaryKind.split:
           raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
           if (derived.isNotEmpty) {
-            _generateAndInsertPredictionSync(raw, derived, nowUtc);
+            _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
           }
 
         case CycleBoundaryKind.close:
