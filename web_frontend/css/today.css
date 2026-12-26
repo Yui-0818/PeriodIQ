@@ -105,7 +105,7 @@ body:not(.piq-shell) #pg-today .ov i{animation:none;box-shadow:0 0 0 5px rgba(va
 /* One hero: the orbit. Editorial head top-left, orbit centred in the wide zone with the number as its star body, switch and legend on the orbit's axis. The three cards become observation notes in a quiet right column: no glass, a hairline with a node, and a leader pointing back at the orbit. Below 960px everything stacks and the notes follow the orbit. */
 body.piq-shell #pg-today{--shell-col:1560px;--x-pad:clamp(20px,2.8vw,40px);--x-gap:clamp(28px,4vw,64px);--x-nw:clamp(236px,24vw,320px);--x-sh:clamp(250px,calc(100dvh - 240px),480px);
 background:radial-gradient(52% 50% at calc(var(--rail-w) + (100% - var(--rail-w))*.36) 44%,rgba(var(--ink),.085),transparent 70%),radial-gradient(40% 40% at 92% 96%,rgba(var(--ink),.04),transparent 62%),rgb(var(--bg))}
-body.piq-shell #pg-today main{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto var(--x-sh) auto auto auto auto;grid-template-areas:"hd" "ttl" "sub" "stage" "sw" "chips" "notes" "hint";max-width:none;margin:0;padding:4px var(--x-pad) 28px}
+body.piq-shell #pg-today main{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto auto var(--x-sh) auto auto auto auto;grid-template-areas:"hd" "tz" "ttl" "sub" "stage" "sw" "chips" "notes" "hint";max-width:none;margin:0;padding:4px var(--x-pad) 28px}
 body.piq-shell #pg-today header{grid-area:hd;height:32px;align-self:center}
 body.piq-shell #pg-today #ttl{grid-area:ttl;margin:6px 0 4px;min-height:0;font-size:clamp(27px,3.2vw,44px)}
 body.piq-shell #pg-today #sub{grid-area:sub;max-width:44ch;min-height:0;padding:0;font-size:13.5px}
@@ -149,7 +149,7 @@ body.piq-shell #pg-today .card h2::before{content:"";position:absolute;right:100
 body.piq-shell #pg-today #k1 h2::before{background:repeating-linear-gradient(90deg,rgba(var(--ink),.6) 0 3px,transparent 3px 6px);-webkit-mask-image:linear-gradient(90deg,transparent,#000);mask-image:linear-gradient(90deg,transparent,#000)}
 body.piq-shell #pg-today{--x-sh:clamp(320px,calc(100dvh - 318px),620px)}
 body.piq-shell #pg-today header{height:40px}
-body.piq-shell #pg-today main{grid-template-columns:minmax(0,1fr) var(--x-nw);column-gap:var(--x-gap);grid-template-rows:auto auto auto var(--x-sh) auto auto 1fr;grid-template-areas:"hd hint" "ttl notes" "sub notes" "stage notes" "sw notes" "chips notes" ". notes"}
+body.piq-shell #pg-today main{grid-template-columns:minmax(0,1fr) var(--x-nw);column-gap:var(--x-gap);grid-template-rows:auto auto auto auto var(--x-sh) auto auto 1fr;grid-template-areas:"hd hint" "tz notes" "ttl notes" "sub notes" "stage notes" "sw notes" "chips notes" ". notes"}
 body.piq-shell #pg-today main>p.eb{margin:0!important;align-self:center;justify-self:start;text-align:left!important;padding-left:22px}
 body.piq-shell #pg-today .grid{grid-area:2/2/-1/3;display:flex;flex-direction:column;justify-content:flex-start;align-self:stretch;gap:20px;margin:-12px -12px -16px -108px;padding:12px 12px 16px 108px;max-height:calc(100dvh - var(--shell-h) - 76px);overflow-y:auto;scrollbar-width:none;pointer-events:none}
 body.piq-shell #pg-today .grid::-webkit-scrollbar{display:none}
@@ -192,5 +192,5 @@ body:not(.piq-shell) #pg-today .card.glass .src-pop>.gl-sw,body:not(.piq-shell) 
 #pg-today .k1-prior[hidden],#pg-today .k1-overdue-cta[hidden]{display:none!important}
 #pg-today .k1-overdue-cta{margin-top:10px;min-height:44px;padding:0 14px;border:1px dashed rgba(var(--ink),.42);border-radius:99px;background:rgba(var(--ink),.04);color:inherit;font-size:11.5px;font-weight:700;cursor:pointer;transition:background .28s var(--e)}
 #pg-today .k1-overdue-cta:hover{background:rgba(var(--ink),.1)}
-body.piq-shell #pg-today .tz-banner{position:fixed;top:calc(var(--shell-h,44px) + 12px);left:50%;transform:translateX(-50%);width:min(460px,calc(100vw - var(--rail-w,88px) - 48px));z-index:45;margin:0;border-radius:18px}
+body.piq-shell #pg-today .tz-banner{grid-area:tz;max-width:520px;margin:4px 0 8px;border-radius:16px}
 body:not(.piq-shell) #pg-today main{padding-top:calc(var(--sai-top) + 10px)}
