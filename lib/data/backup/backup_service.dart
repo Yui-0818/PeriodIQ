@@ -182,6 +182,7 @@ final class BackupService implements BackupRepository {
 
       final v2Extras = _parseAndValidateV2Extras(
         rawJson,
+        today: today,
         fallbackCreatedAt: nowUtc,
       );
 
@@ -1193,6 +1194,7 @@ final class BackupService implements BackupRepository {
 
   static _ParsedV2Extras _parseAndValidateV2Extras(
     String rawJson, {
+    required CalendarDate today,
     required String fallbackCreatedAt,
   }) {
     final decoded = jsonDecode(rawJson);
@@ -1223,6 +1225,15 @@ final class BackupService implements BackupRepository {
           item['recorded_date'],
           'weight_logs[].recorded_date',
         );
+        if (date > today) {
+          throw DomainError(
+            code: DomainErrorCode.invalidImport,
+            message:
+                'WeightLog ${date.toIso()} recorded_date cannot be after today '
+                '(${today.toIso()}).',
+            field: 'weight_logs',
+          );
+        }
         final rawKg = item['weight_kg'];
         if (rawKg is! num ||
             !rawKg.isFinite ||
@@ -1273,6 +1284,15 @@ final class BackupService implements BackupRepository {
           item['recorded_date'],
           'cycle_signals[].recorded_date',
         );
+        if (date > today) {
+          throw DomainError(
+            code: DomainErrorCode.invalidImport,
+            message:
+                'CycleSignal ${date.toIso()} recorded_date cannot be after today '
+                '(${today.toIso()}).',
+            field: 'cycle_signals',
+          );
+        }
         final signalType = item['signal_type'];
         if (signalType is! String ||
             !CycleSignal.allowedSignalTypes.contains(signalType)) {

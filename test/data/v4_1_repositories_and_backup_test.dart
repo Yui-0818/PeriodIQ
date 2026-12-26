@@ -390,5 +390,34 @@ void main() {
       expect((await ctx.weights.listWeightLogs()).length, equals(1));
       expect((await ctx.signals.listSignals()).length, equals(1));
     });
+
+    test('importJson rejects future-dated weight_logs and cycle_signals', () async {
+      final ctx = await createContext();
+      final today = CalendarDate(2026, 12, 15);
+
+      const futureWeightJson =
+          '{"cycles":[{"period_start":"2026-12-01","period_end":"2026-12-05"}],'
+          '"weight_logs":[{"recorded_date":"2026-12-20","weight_kg":55.0}]}';
+      await expectLater(
+        () => ctx.backup.importJson(rawJson: futureWeightJson, today: today),
+        throwsA(
+          isA<DomainError>()
+              .having((e) => e.code, 'code', DomainErrorCode.invalidImport)
+              .having((e) => e.field, 'field', 'weight_logs'),
+        ),
+      );
+
+      const futureSignalJson =
+          '{"cycles":[{"period_start":"2026-12-01","period_end":"2026-12-05"}],'
+          '"cycle_signals":[{"recorded_date":"2026-12-20","signal_type":"cervical_mucus","value_text":"dry"}]}';
+      await expectLater(
+        () => ctx.backup.importJson(rawJson: futureSignalJson, today: today),
+        throwsA(
+          isA<DomainError>()
+              .having((e) => e.code, 'code', DomainErrorCode.invalidImport)
+              .having((e) => e.field, 'field', 'cycle_signals'),
+        ),
+      );
+    });
   });
 }
