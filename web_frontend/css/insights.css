@@ -365,4 +365,7 @@ body:not(.piq-shell) #pg-ins:has(#x-forecast .x-fc-h:is(:focus-visible,:active))
 .x-trace-idx{grid-column:1;grid-row:1;font-size:10.5px;font-weight:700;letter-spacing:.08em;font-variant-numeric:tabular-nums;opacity:.45}
 .x-trace-step b{grid-column:2;grid-row:1;font-size:11px;font-weight:700;letter-spacing:.05em;opacity:.78;text-transform:uppercase}
 .x-trace-step span:not(.x-trace-idx){grid-column:2;grid-row:2;opacity:.88;text-wrap:pretty}
+.ins-v2-notes{margin-top:18px;display:grid;gap:8px}
+.ins-v2-notes[hidden]{display:none!important}
+.ins-v2-note{margin:0;padding:6px 0 6px 12px;border-left:1px dashed rgba(var(--ink),.36);font-size:12px;font-weight:600;line-height:1.45;opacity:.72}
 }

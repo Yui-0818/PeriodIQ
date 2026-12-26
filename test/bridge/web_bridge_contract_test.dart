@@ -87,5 +87,83 @@ void main() {
       expect(src, contains('UNAUTHORIZED'));
       expect(src, contains('globalThis.PIQCore'));
     });
+
+    test('v4.1.0 api.domain.js wires all 10 new RPC methods and extended prefs/profile/cycles', () {
+      final String src = readRepoFile('web_frontend/js/core/api.domain.js');
+      for (final String method in const <String>[
+        "'cycles.setDisruptors'",
+        "'weights.list'",
+        "'weights.upsert'",
+        "'weights.delete'",
+        "'signals.list'",
+        "'signals.upsertMucus'",
+        "'signals.reportTimezone'",
+        "'signals.dismissTzPrompt'",
+        "'ppg.start'",
+        "'ppg.stop'",
+      ]) {
+        expect(src, contains(method), reason: 'Missing RPC client binding $method');
+      }
+      expect(src, contains('cervicalMucusEnabled'));
+      expect(src, contains('ppgEnabled'));
+      expect(src, contains('typicalCycleDays'));
+      expect(src, contains('selfRegularity'));
+      expect(src, contains('disruptorFlags'));
+    });
+
+    test('v4.1.0 ppg.js binds all 3 PPG events, supports visibility pause, and stays strict monochrome', () {
+      final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
+      expect(ppgJs, contains("'ppg:sample'"));
+      expect(ppgJs, contains("'ppg:result'"));
+      expect(ppgJs, contains("'ppg:error'"));
+      expect(ppgJs, contains('visibilitychange'));
+      expect(ppgJs, contains('prefers-reduced-motion:reduce'));
+      expect(ppgJs, contains('function scrub()'));
+
+      final String baseCss = readRepoFile('web_frontend/css/base.css');
+      final int ppgStart = baseCss.indexOf('#ppg-sheet');
+      expect(ppgStart, greaterThanOrEqualTo(0));
+      final String ppgCss = baseCss.substring(ppgStart);
+      expect(RegExp(r'#[0-9a-fA-F]{3,8}\b').hasMatch(ppgCss), isFalse,
+          reason: 'PPG CSS must use monochrome var(--ink/--bg/--hl) tokens only');
+      expect(RegExp(r'\b(red|green|amber|orange|yellow|lime|emerald)\b', caseSensitive: false)
+          .hasMatch(ppgCss), isFalse,
+          reason: 'PPG CSS must not contain chromatic color keywords');
+    });
+
+    test('v4.1.0 app.js scrubOnLock synchronously scrubs PPG, TZ banner, mucus, disruptors, and S1', () {
+      final String appJs = readRepoFile('web_frontend/js/core/app.js');
+      expect(appJs, contains('core.ppg.scrub()'));
+      expect(appJs, contains("getElementById('tz-banner')"));
+      expect(appJs, contains("getElementById('ppg-trigger')"));
+      expect(appJs, contains("getElementById('disrupt-box')"));
+      expect(appJs, contains("getElementById('mucus-box')"));
+      expect(appJs, contains("getElementById('ins-v2-notes')"));
+      expect(appJs, contains("querySelectorAll('[data-s1-days], [data-s1-reg]')"));
+    });
+
+    test('v4.1.0 platform.js tracks supportsPpg and web_frontend stays free of height_cm/bmi/remote URLs', () {
+      final String plat = readRepoFile('web_frontend/js/core/platform.js');
+      expect(plat, contains('supportsPpg'));
+
+      for (final String rel in const <String>[
+        'web_frontend/index.html',
+        'web_frontend/js/core/api.domain.js',
+        'web_frontend/js/core/api.auth.js',
+        'web_frontend/js/core/state.js',
+        'web_frontend/js/core/hydrate.js',
+        'web_frontend/js/core/ppg.js',
+        'web_frontend/js/pages/you.js',
+      ]) {
+        final String content = readRepoFile(rel);
+        expect(content.toLowerCase(), isNot(contains('height_cm')),
+            reason: '$rel must not reference height_cm');
+        expect(RegExp(r'\bbmi\b', caseSensitive: false).hasMatch(content), isFalse,
+            reason: '$rel must not reference BMI');
+        final String stripped = content.replaceAll('http://www.w3.org/2000/svg', '');
+        expect(RegExp(r'https?://', caseSensitive: false).hasMatch(stripped), isFalse,
+            reason: '$rel must not contain remote URLs');
+      }
+    });
   });
 }

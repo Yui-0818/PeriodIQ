@@ -19,7 +19,45 @@ const mapCycles = function mapCycles(rows) {
     const s = core._data.un(x.periodStart);
     if (s == null) return;
     const e = x.periodEnd == null ? null : core._data.un(x.periodEnd);
-    out.push({ id: x.id, s: s, e: e, note: x.note || '' });
+    const flags =
+      typeof x.disruptorFlags === 'number' && isFinite(x.disruptorFlags)
+        ? x.disruptorFlags | 0
+        : typeof x.disruptor_flags === 'number' && isFinite(x.disruptor_flags)
+          ? x.disruptor_flags | 0
+          : 0;
+    out.push({ id: x.id, s: s, e: e, note: x.note || '', disruptorFlags: flags });
+  });
+  return out;
+};
+
+const mapSignals = function mapSignals(rows) {
+  const out = [];
+  if (!Array.isArray(rows)) return out;
+  rows.forEach(function (s) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return;
+    const rd = typeof s.recordedDate === 'string' ? s.recordedDate : s.recorded_date;
+    const n = core._data.un(rd);
+    const st = typeof s.signalType === 'string' ? s.signalType : s.signal_type;
+    if (n == null || !st) return;
+    out.push({
+      n: n,
+      recordedDate: rd,
+      signalType: st,
+      valueNum:
+        typeof s.valueNum === 'number' && isFinite(s.valueNum)
+          ? s.valueNum
+          : typeof s.value_num === 'number' && isFinite(s.value_num)
+            ? s.value_num
+            : null,
+      valueText:
+        typeof s.valueText === 'string'
+          ? s.valueText
+          : typeof s.value_text === 'string'
+            ? s.value_text
+            : null,
+      sqi: typeof s.sqi === 'number' && isFinite(s.sqi) ? s.sqi : null,
+      accepted: s.accepted !== false && s.accepted !== 0
+    });
   });
   return out;
 };
@@ -173,7 +211,8 @@ const realHydrate = async function realHydrate() {
       rpc('journal.list', {}),
       rpc('analysis.snapshot', locale ? { locale: locale } : {}),
       rpc('vault.getProfile', {}),
-      rpc('prefs.getDevice', {})
+      rpc('prefs.getDevice', {}),
+      rpc('signals.list', {})
     ]);
 
     const cy = results[0],
@@ -181,7 +220,8 @@ const realHydrate = async function realHydrate() {
       jr = results[2],
       an = results[3],
       pr = results[4],
-      dp = results[5];
+      dp = results[5],
+      sg = results[6];
 
     if (!cy || !cy.ok) return cy && !cy.ok ? cy : E.badResponse(cy ? cy.status : 0);
     if (!cy.data || !Array.isArray(cy.data.cycles)) return E.badResponse(cy.status);
@@ -209,6 +249,13 @@ const realHydrate = async function realHydrate() {
 
     const today = core.m.TODAY;
     const predictions = mergePredictionsFromSnapshot(an.data, today);
+    let signals = [];
+    if (sg && sg.ok && sg.data && Array.isArray(sg.data.signals)) {
+      signals = mapSignals(sg.data.signals);
+    } else if (sg && !sg.ok) {
+      noteHydrate('signals.list -> ' + (sg.code || 'failed'));
+    }
+
     const snapshot = {
       asOfToday: an.data.asOfToday || null,
       currentFuturePrediction: an.data.currentFuturePrediction || null,
@@ -217,7 +264,18 @@ const realHydrate = async function realHydrate() {
       evaluationReport: an.data.evaluationReport || null,
       ovulationEstimate: an.data.ovulationEstimate || null,
       trace: an.data.trace || null,
-      locale: an.data.locale || locale || 'en'
+      locale: an.data.locale || locale || 'en',
+      modelVersion: typeof an.data.modelVersion === 'string' ? an.data.modelVersion : null,
+      activeModalityMask:
+        typeof an.data.activeModalityMask === 'number' ? an.data.activeModalityMask | 0 : 0,
+      suggestDisruptorPrompt: !!an.data.suggestDisruptorPrompt,
+      weightShiftWidened: !!an.data.weightShiftWidened,
+      mucusNarrowed: !!an.data.mucusNarrowed,
+      ppgShiftDetected: !!an.data.ppgShiftDetected,
+      tzJumpPrompt:
+        an.data.tzJumpPrompt && typeof an.data.tzJumpPrompt === 'object'
+          ? Object.assign({}, an.data.tzJumpPrompt)
+          : null
     };
 
     if (seq !== HYDRATE_SEQ) return E.success(200, { stale: true });
@@ -246,6 +304,7 @@ const realHydrate = async function realHydrate() {
       cycles: cycles,
       daily: daily,
       journal: journal,
+      signals: signals,
       predictions: predictions,
       snapshot: snapshot
     });

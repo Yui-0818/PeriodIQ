@@ -94,6 +94,64 @@ const YouSettings = (core, PG, state) => {
     };
   }
 
+  // ---------- Opt-in advanced signals (default OFF; PPG Android-only)
+  const mucusBtn = state.$('#s-mucus'),
+    ppgOptinRow = state.$('#ppg-optin-row'),
+    ppgBtn = state.$('#s-ppg');
+
+  function paintOptin() {
+    const dp = core.api.devicePrefs();
+    if (mucusBtn) {
+      mucusBtn.setAttribute('aria-checked', dp.cervicalMucusEnabled ? 'true' : 'false');
+    }
+    const canPpg = !!(core.platform && core.platform.has('supportsPpg'));
+    if (ppgOptinRow) ppgOptinRow.hidden = !canPpg;
+    if (ppgBtn && canPpg) {
+      ppgBtn.setAttribute('aria-checked', dp.ppgEnabled ? 'true' : 'false');
+    }
+  }
+
+  if (mucusBtn) {
+    mucusBtn.onclick = async () => {
+      const cur = !!core.api.devicePrefs().cervicalMucusEnabled;
+      const next = !cur;
+      mucusBtn.setAttribute('aria-checked', next ? 'true' : 'false');
+      const p = state.pos(mucusBtn.querySelector('.tk2') || mucusBtn);
+      state.wave(p.x, p.y);
+      state.pulseAt(p.x, p.y, 0.6);
+      core.buzz(6);
+      const r = await core.api.prefs.setDevice({ cervicalMucusEnabled: next });
+      if (!r || !r.ok) {
+        mucusBtn.setAttribute('aria-checked', cur ? 'true' : 'false');
+        return;
+      }
+      paintOptin();
+    };
+  }
+
+  if (ppgBtn) {
+    ppgBtn.onclick = async () => {
+      const cur = !!core.api.devicePrefs().ppgEnabled;
+      const next = !cur;
+      ppgBtn.setAttribute('aria-checked', next ? 'true' : 'false');
+      const p = state.pos(ppgBtn.querySelector('.tk2') || ppgBtn);
+      state.wave(p.x, p.y);
+      state.pulseAt(p.x, p.y, 0.6);
+      core.buzz(6);
+      const r = await core.api.prefs.setDevice({ ppgEnabled: next });
+      if (!r || !r.ok) {
+        ppgBtn.setAttribute('aria-checked', cur ? 'true' : 'false');
+        return;
+      }
+      paintOptin();
+      const trig = document.getElementById('ppg-trigger');
+      if (trig) {
+        const canPpg = !!(core.platform && core.platform.has('supportsPpg'));
+        trig.hidden = !(canPpg && next);
+      }
+    };
+  }
+
   // ---------- Zone 02 Notifications (offline 5-leg schedule via prefs.setDevice)
   state.ST = core.api.settings().data;
   const nmain = state.$('#nmain'),
@@ -530,14 +588,19 @@ const YouSettings = (core, PG, state) => {
   }
 
   paintTilt();
+  paintOptin();
   try {
-    core.on('model', paintTilt);
+    core.on('model', () => {
+      paintTilt();
+      paintOptin();
+    });
   } catch (_) {}
 
   return {
     paintSettings: a => {
       paintSettings(a);
       paintTilt();
+      paintOptin();
       syncLang();
     },
     selDays,

@@ -187,6 +187,10 @@ function boot_hist(core, PG) {
       prLabel
         ? `<div class="pr"><span>${prLabel}</span><span>${fs ? t('hist.flowDay') : t('hist.flowNone')}</span></div>`
         : ''
+    }${
+      (o.disruptorFlags | 0) > 0
+        ? `<i class="d-flag-dot" role="img" aria-label="${esc(t('disrupt.toggle'))}" title="${esc(t('disrupt.insNote'))}"></i>`
+        : ''
     }<div class="cy${top ? ' d' : ''}"></div><div class="cl">${lab(o, s)}</div></div>`;
   };
 
@@ -259,6 +263,21 @@ function boot_hist(core, PG) {
                 })
                 .join('')}</div>`
             : nil(t('hist.noneLogged'))
+        }${
+          (o.disruptorFlags | 0) > 0
+            ? `<div class="d-flag-note">${esc(
+                [
+                  [1, 'disrupt.illness'],
+                  [2, 'disrupt.hormonal'],
+                  [4, 'disrupt.travel'],
+                  [8, 'disrupt.stress'],
+                  [16, 'disrupt.medication']
+                ]
+                  .filter(pair => ((o.disruptorFlags | 0) & pair[0]) !== 0)
+                  .map(pair => t(pair[1]))
+                  .join(' · ')
+              )}</div>`
+            : ''
         }`
       );
     const ms =

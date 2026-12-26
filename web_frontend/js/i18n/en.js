@@ -858,5 +858,61 @@ const I18N_EN = {
   'tra.anomG4.one': 'A cycle starts {v} day after the previous one, longer than usual.',
   'tra.anomG4.other': 'A cycle starts {v} days after the previous one, longer than usual.',
   'tra.anomG5.one': 'A period lasts {v} day, outside the usual range.',
-  'tra.anomG5.other': 'A period lasts {v} days, outside the usual range.'
+  'tra.anomG5.other': 'A period lasts {v} days, outside the usual range.',
+
+  // ---- v4.1.0 S1 onboarding self-report prior
+  's1.title': 'Usual cycle spacing?',
+  's1.daysLabel': 'Typical cycle days',
+  's1.regLabel': 'How regular is it?',
+  's1.regRegular': 'Steady',
+  's1.regModerate': 'Some shifts',
+  's1.regIrregular': 'Variable',
+  's1.skip': 'Skip',
+  's1.priorNote': 'Using initial reference; refines automatically with records',
+
+  // ---- v4.1.0 #1 cycle disruptor flags
+  'disrupt.toggle': 'Anything unusual this cycle?',
+  'disrupt.illness': 'Illness or fever',
+  'disrupt.hormonal': 'Emergency medication',
+  'disrupt.travel': 'Timezone travel',
+  'disrupt.stress': 'High stress',
+  'disrupt.medication': 'Medication',
+  'disrupt.overdueCta': 'Note unusual factor',
+  'disrupt.insNote': 'Flagged cycles are kept out of routine rhythm estimates.',
+
+  // ---- v4.1.0 #3 relative weight shift
+  'weight.shiftNote': 'Recent body shifts were larger, so the window is slightly wider.',
+
+  // ---- v4.1.0 #4 passive timezone jump
+  'tz.bannerText': 'A timezone shift was noticed. Mark travel for this cycle?',
+  'tz.markAction': 'Mark travel',
+  'tz.dismissAction': 'Dismiss',
+
+  // ---- v4.1.0 #5 optional natural observation (default OFF)
+  'optin.section': 'Optional signals',
+  'optin.mucusTitle': 'Cervical mucus notes',
+  'optin.mucusSub': 'Off by default · adds a quiet 3-step bar in Calendar',
+  'mucus.label': 'Natural observation',
+  'mucus.dry': 'Dry',
+  'mucus.sticky': 'Sticky',
+  'mucus.eggwhite': 'Eggwhite',
+  'mucus.insNote': 'Recent natural observations helped narrow this window.',
+
+  // ---- v4.1.0 #6 camera PPG resting pulse (default OFF, Android-only)
+  'optin.ppgTitle': 'Morning PPG pulse',
+  'optin.ppgSub': 'Off by default · local-only scalar math, zero frames saved',
+  'ppg.title': 'Resting pulse capture',
+  'ppg.guide': 'Cover rear camera and flash lightly; stay still for ~25 s',
+  'ppg.start': 'Start',
+  'ppg.stop': 'Stop',
+  'ppg.retry': 'Retry',
+  'ppg.done': 'Done',
+  'ppg.statePoor': 'Signal weak — rest finger gently and stay still',
+  'ppg.stateStabilizing': 'Stabilizing — hold steady',
+  'ppg.stateGood': 'Signal clear — capturing',
+  'ppg.resultAccepted': 'Resting reference {bpm} bpm · added to trend',
+  'ppg.resultRejected': 'Signal was unsteady; skipped to keep your baseline clean',
+  'ppg.permDenied': 'Camera permission was not granted',
+  'ppg.thermalCutoff': 'Reached safety time limit; torch turned off automatically',
+  'ppg.disclaimer': 'Personal statistical trend reference only; not medical diagnosis.'
 };

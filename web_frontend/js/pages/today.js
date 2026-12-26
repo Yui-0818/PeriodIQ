@@ -822,6 +822,89 @@ function boot_today(core, PG) {
       w = core.i18n.date(tn, { weekday: 'short' }),
       md = core.i18n.date(tn, { day: 'numeric', month: 'short' });
     $('#hsub').textContent = w + ', ' + md + (core.profile.name ? ' · ' + core.profile.name : '');
+    const ppgBtn = PG.querySelector('#ppg-trigger');
+    if (ppgBtn) {
+      const canPpg =
+        !!(core.platform && core.platform.has('supportsPpg')) &&
+        !!(core.api.devicePrefs && core.api.devicePrefs().ppgEnabled);
+      ppgBtn.hidden = !canPpg;
+    }
+  }
+
+  function bindV2TodayChrome() {
+    const ppgBtn = PG.querySelector('#ppg-trigger');
+    if (ppgBtn && !ppgBtn._v2Bound) {
+      ppgBtn._v2Bound = true;
+      ppgBtn.onclick = () => {
+        if (core.ppg && typeof core.ppg.open === 'function') core.ppg.open();
+      };
+    }
+    const tzBanner = PG.querySelector('#tz-banner'),
+      tzMark = PG.querySelector('#tz-mark'),
+      tzDismiss = PG.querySelector('#tz-dismiss');
+    if (tzMark && !tzMark._v2Bound) {
+      tzMark._v2Bound = true;
+      tzMark.onclick = async () => {
+        const meta = core.m.v2Meta || {};
+        const prompt = meta.tzJumpPrompt;
+        const curC = core.m.CYC.filter(q => q.s <= core.m.TODAY).pop() || null;
+        if (curC && core.api.cycles && typeof core.api.cycles.setDisruptors === 'function') {
+          await core.api.cycles.setDisruptors(curC.id, (curC.disruptorFlags | 0) | 4);
+        }
+        if (prompt && prompt.cycleStartToken && core.api.signals && core.api.signals.dismissTzPrompt) {
+          await core.api.signals.dismissTzPrompt(prompt.cycleStartToken);
+        }
+        if (tzBanner) tzBanner.hidden = true;
+        core.buzz(8);
+      };
+    }
+    if (tzDismiss && !tzDismiss._v2Bound) {
+      tzDismiss._v2Bound = true;
+      tzDismiss.onclick = async () => {
+        const meta = core.m.v2Meta || {};
+        const prompt = meta.tzJumpPrompt;
+        if (prompt && prompt.cycleStartToken && core.api.signals && core.api.signals.dismissTzPrompt) {
+          await core.api.signals.dismissTzPrompt(prompt.cycleStartToken);
+        }
+        if (tzBanner) tzBanner.hidden = true;
+        core.buzz(5);
+      };
+    }
+    const k1Overdue = PG.querySelector('#k1-overdue-cta');
+    if (k1Overdue && !k1Overdue._v2Bound) {
+      k1Overdue._v2Bound = true;
+      k1Overdue.onclick = e => {
+        const r = e.currentTarget.getBoundingClientRect();
+        core.warpToDate(core.m.TODAY, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      };
+    }
+  }
+  bindV2TodayChrome();
+
+  function syncV2TodayBanners() {
+    const meta = core.m.v2Meta || {};
+    const tzBanner = PG.querySelector('#tz-banner');
+    if (tzBanner) {
+      tzBanner.hidden = !meta.tzJumpPrompt;
+    }
+    const k1Prior = PG.querySelector('#k1-prior-note');
+    if (k1Prior) {
+      const hasPrior =
+        core.profile.typicalCycleDays != null || core.profile.selfRegularity != null;
+      const st = core.stats ? core.stats() : { complete: 0 };
+      k1Prior.hidden = !(hasPrior && (st.complete || 0) < 2);
+    }
+    const k1Overdue = PG.querySelector('#k1-overdue-cta');
+    if (k1Overdue) {
+      k1Overdue.hidden = !meta.suggestDisruptorPrompt;
+    }
+    const ppgBtn = PG.querySelector('#ppg-trigger');
+    if (ppgBtn) {
+      const canPpg =
+        !!(core.platform && core.platform.has('supportsPpg')) &&
+        !!(core.api.devicePrefs && core.api.devicePrefs().ppgEnabled);
+      ppgBtn.hidden = !canPpg;
+    }
   }
 
   function bindCards() {
@@ -973,6 +1056,7 @@ function boot_today(core, PG) {
         )
         .join('');
     }
+    syncV2TodayBanners();
   }
 
   core.on('lang', () => {

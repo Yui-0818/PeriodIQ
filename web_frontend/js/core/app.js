@@ -72,8 +72,35 @@ const scrubOnLock = function scrubOnLock(reason) {
     }
   } catch (_) {}
 
-  // 4) Close all open sheets, dialogs, and import overlays synchronously.
+  // 4) Close all open sheets, dialogs, PPG capture overlay, and import overlays synchronously.
   try {
+    if (typeof core !== 'undefined' && core.ppg && typeof core.ppg.scrub === 'function') {
+      core.ppg.scrub();
+    }
+    const tzBanner = document.getElementById('tz-banner');
+    if (tzBanner) tzBanner.hidden = true;
+    const ppgBtn = document.getElementById('ppg-trigger');
+    if (ppgBtn) ppgBtn.hidden = true;
+    const k1Overdue = document.getElementById('k1-overdue-cta');
+    if (k1Overdue) k1Overdue.hidden = true;
+    const k1Prior = document.getElementById('k1-prior-note');
+    if (k1Prior) k1Prior.hidden = true;
+    const dBox = document.getElementById('disrupt-box');
+    if (dBox) dBox.hidden = true;
+    const dPanel = document.getElementById('disrupt-panel');
+    if (dPanel) dPanel.hidden = true;
+    const dToggle = document.getElementById('disrupt-toggle');
+    if (dToggle) dToggle.setAttribute('aria-expanded', 'false');
+    document.querySelectorAll('.d-pill').forEach(el => el.setAttribute('aria-pressed', 'false'));
+    const mBox = document.getElementById('mucus-box');
+    if (mBox) mBox.hidden = true;
+    document.querySelectorAll('.mucus-seg').forEach(el => el.setAttribute('aria-pressed', 'false'));
+    document.querySelectorAll('[data-s1-days], [data-s1-reg]').forEach(el => el.setAttribute('aria-pressed', 'false'));
+    const insNotes = document.getElementById('ins-v2-notes');
+    if (insNotes) {
+      insNotes.hidden = true;
+      insNotes.textContent = '';
+    }
     const dpw = document.getElementById('dpw');
     if (dpw) dpw.classList.remove('open');
     const cf = document.getElementById('cf');
@@ -296,6 +323,21 @@ on('auth', a => {
         }
       } catch (_) {}
     }
+    if (
+      typeof core !== 'undefined' &&
+      core.api &&
+      core.api.signals &&
+      typeof core.api.signals.reportTimezone === 'function'
+    ) {
+      core.api.signals
+        .reportTimezone(-new Date().getTimezoneOffset())
+        .then(res => {
+          if (res && res.ok && res.data && res.data.promptPending) {
+            core.api.hydrate().then(() => commit('api'), () => {});
+          }
+        })
+        .catch(() => {});
+    }
     schedulePrewarm(400);
   }
 });
@@ -427,6 +469,23 @@ document.addEventListener('visibilitychange', () => {
     }
     if (m && typeof m.syncToday === 'function' && m.syncToday()) {
       commit('api');
+    }
+    if (
+      typeof core !== 'undefined' &&
+      core.api &&
+      core.api.auth &&
+      core.api.auth.state().authed &&
+      core.api.signals &&
+      typeof core.api.signals.reportTimezone === 'function'
+    ) {
+      core.api.signals
+        .reportTimezone(-new Date().getTimezoneOffset())
+        .then(res => {
+          if (res && res.ok && res.data && res.data.promptPending) {
+            core.api.hydrate().then(() => commit('api'), () => {});
+          }
+        })
+        .catch(() => {});
     }
   }
 });
@@ -727,6 +786,11 @@ const setTheme = function setTheme(themeOrDark, x, y) {
     return true;
   };
   function topLayer() {
+    // -1) Full-screen PPG capture sheet
+    if (typeof core !== 'undefined' && core.ppg && typeof core.ppg.isOpen === 'function' && core.ppg.isOpen()) {
+      core.ppg.close();
+      return true;
+    }
     // 0) Auth portal sub-layers (migration, emergency wipe, etc.)
     const gate = document.getElementById('pg-auth');
     if (gate && gate.classList.contains('x-on')) {

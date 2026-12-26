@@ -1208,6 +1208,25 @@ function boot_ins(core, PG) {
       liveTrace = snap ? snap.trace || null : null;
     }
     renderTrace(liveTrace);
+
+    const v2NotesEl = PG.querySelector('#ins-v2-notes');
+    if (v2NotesEl) {
+      const notes = [];
+      const hasFlagged = (core.m.CYC || []).some(q => (q.disruptorFlags | 0) > 0);
+      if (hasFlagged) notes.push(t('disrupt.insNote'));
+      if (snap && snap.weightShiftWidened) notes.push(t('weight.shiftNote'));
+      if (snap && snap.mucusNarrowed) notes.push(t('mucus.insNote'));
+      const hasPrior =
+        core.profile && (core.profile.typicalCycleDays != null || core.profile.selfRegularity != null);
+      if (hasPrior && (st.complete || 0) < 2) notes.push(t('s1.priorNote'));
+      if (notes.length) {
+        v2NotesEl.innerHTML = notes.map(n => `<p class="ins-v2-note">${esc(n)}</p>`).join('');
+        v2NotesEl.hidden = false;
+      } else {
+        v2NotesEl.textContent = '';
+        v2NotesEl.hidden = true;
+      }
+    }
   }
 
   cacheInk();
