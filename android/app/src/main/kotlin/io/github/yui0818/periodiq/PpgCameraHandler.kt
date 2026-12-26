@@ -59,13 +59,24 @@ class PpgCameraHandler(
         private const val REQUEST_CAMERA_PERMISSION = 4301
         private const val HARD_THERMAL_CUTOFF_SEC = 35
         private const val HARD_THERMAL_CUTOFF_MS = 35_000L
-        private const val AE_SETTLE_LOCK_MS = 1_500L
+        private const val EXPOSURE_EVAL_INTERVAL_MS = 320L
+        private const val AE_STABLE_LOCK_MS = 850L
+        private const val AE_UNLOCK_LOST_MS = 600L
+        private const val AE_UNLOCK_SAT_MS = 600L
         private const val DEFAULT_DURATION_SEC = 30
         private const val ROI_SIZE = 64
-        private const val SATURATION_THRESHOLD = 254.0
-        private const val LUMA_SIZE = 32
-        private const val LUMA_PREVIEW_INTERVAL_MS = 90L
+        private const val SATURATION_THRESHOLD = 250.0
+        private const val LUMA_SIZE = 64
+        private const val LUMA_PREVIEW_INTERVAL_MS = 75L
+        private const val LUMA_LOCKED_PREVIEW_INTERVAL_MS = 250L
     }
+
+    private data class RoiRgbStats(
+        val redMean: Double,
+        val greenMean: Double,
+        val blueMean: Double,
+        val saturatedRatio: Double,
+    )
 
     private val appContext: Context = activity.applicationContext
     private val cameraManager: CameraManager? =
@@ -98,7 +109,22 @@ class PpgCameraHandler(
 
     private var durationStopRunnable: Runnable? = null
     private var thermalCutoffRunnable: Runnable? = null
-    private var aeLockRunnable: Runnable? = null
+
+    private var activeFpsRange: Range<Int> = Range(30, 30)
+    private var activeSupportsAfOff: Boolean = false
+    private var activeSupportsFocusDist: Boolean = false
+    private var activeMinEv: Int = 0
+    private var activeMaxEv: Int = 0
+    private var activeEvStep: Int = 0
+
+    @Volatile
+    private var aeLocked: Boolean = false
+    private var aeComp: Int = 0
+    private var lastExposureEvalMs: Long = 0L
+    private var stableSinceMs: Long = 0L
+    private var lostFingerSinceMs: Long = 0L
+    private var uncoveredSinceMs: Long = 0L
+    private var saturatedSinceMs: Long = 0L
 
     init {
         methodChannel.setMethodCallHandler(this)
@@ -266,6 +292,14 @@ class PpgCameraHandler(
             return
         }
         val fpsRange = selectFpsRange(characteristics)
+        val afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+        val supportsAfOff = afModes != null && afModes.contains(CameraMetadata.CONTROL_AF_MODE_OFF)
+        val minFocusDist = characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+        val supportsFocusDist = minFocusDist != null && minFocusDist.isFinite() && minFocusDist >= 0.0f
+        val aeRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+        val minEv = if (aeRange != null && aeRange.lower < 0) aeRange.lower else 0
+        val maxEv = if (aeRange != null) aeRange.upper else 0
+        val evStep = if (minEv < 0) maxOf(1, (0 - minEv) / 6) else 0
         val rawOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         val normalizedOrientation = ((rawOrientation % 360) + 360) % 360
         sensorOrientationDeg = when (normalizedOrientation) {
@@ -289,6 +323,20 @@ class PpgCameraHandler(
             sessionId = captureSessionId
             capturing = true
             captureStartMs = SystemClock.elapsedRealtime()
+
+            activeFpsRange = fpsRange
+            activeSupportsAfOff = supportsAfOff
+            activeSupportsFocusDist = supportsFocusDist
+            activeMinEv = minEv
+            activeMaxEv = maxEv
+            activeEvStep = evStep
+            aeLocked = false
+            aeComp = 0
+            lastExposureEvalMs = 0L
+            stableSinceMs = 0L
+            lostFingerSinceMs = 0L
+            uncoveredSinceMs = 0L
+            saturatedSinceMs = 0L
 
             thread = HandlerThread("piq_ppg_camera").apply { start() }
             handler = Handler(thread.looper)
@@ -317,12 +365,43 @@ class PpgCameraHandler(
                     }
                     if (!active) return@setOnImageAvailableListener
 
-                    val stats = computeCenterRoiRedStats(image) ?: return@setOnImageAvailableListener
+                    val stats = computeCenterRoiRgbStats(image) ?: return@setOnImageAvailableListener
                     val nowMs = SystemClock.elapsedRealtime()
                     val elapsedMs = (nowMs - captureStartMs).coerceAtLeast(0L)
+                    val blownOutCover =
+                        stats.redMean >= 235.0 &&
+                            stats.saturatedRatio >= 0.40 &&
+                            stats.redMean >= stats.greenMean
+                    val normalFinger =
+                        (stats.redMean >= 55.0 &&
+                            stats.redMean >= stats.greenMean * 1.32 &&
+                            stats.redMean >= stats.blueMean * 1.40) ||
+                            (stats.redMean >= 190.0 &&
+                                (stats.redMean - stats.greenMean >= 25.0 ||
+                                    stats.redMean >= stats.greenMean * 1.15) &&
+                                stats.redMean >= stats.blueMean * 1.25)
+                    val fingerCovering = normalFinger || blownOutCover
+
+                    if (nowMs - lastExposureEvalMs >= EXPOSURE_EVAL_INTERVAL_MS) {
+                        lastExposureEvalMs = nowMs
+                        evaluateAndSteerExposure(
+                            sessionId = sessionId,
+                            nowMs = nowMs,
+                            stats = stats,
+                            fingerCovering = fingerCovering,
+                            blownOutCover = blownOutCover,
+                            handler = handler,
+                        )
+                    }
+
+                    val lumaInterval = if (aeLocked && fingerCovering) {
+                        LUMA_LOCKED_PREVIEW_INTERVAL_MS
+                    } else {
+                        LUMA_PREVIEW_INTERVAL_MS
+                    }
                     var lumaB64: String? = null
-                    if (nowMs - lastLumaEmitMs >= LUMA_PREVIEW_INTERVAL_MS) {
-                        if (sampleCenterLuma32x32(image, sensorOrientationDeg)) {
+                    if (nowMs - lastLumaEmitMs >= lumaInterval) {
+                        if (sampleCenterLuma(image, sensorOrientationDeg)) {
                             lastLumaEmitMs = nowMs
                             lumaB64 = synchronized(lumaLock) {
                                 val stillActive = synchronized(lock) {
@@ -336,10 +415,15 @@ class PpgCameraHandler(
                             }
                         }
                     }
-                    val payload = HashMap<String, Any>(if (lumaB64 != null) 6 else 4).apply {
+                    val lockedSnapshot = aeLocked
+                    val payload = HashMap<String, Any>(if (lumaB64 != null) 10 else 8).apply {
                         put("timestampMs", nowMs)
-                        put("redMean", stats.first)
-                        put("saturatedRatio", stats.second)
+                        put("redMean", stats.redMean)
+                        put("greenMean", stats.greenMean)
+                        put("blueMean", stats.blueMean)
+                        put("saturatedRatio", stats.saturatedRatio)
+                        put("fingerCovered", fingerCovering)
+                        put("aeLocked", lockedSnapshot)
                         put("elapsedMs", elapsedMs)
                         if (lumaB64 != null) {
                             put("lumaFrame", lumaB64)
@@ -449,39 +533,14 @@ class PpgCameraHandler(
                     return
                 }
                 try {
-                    val warmupRequest = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                        addTarget(surface)
-                        set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-                        set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
-                        set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
-                        set(CaptureRequest.CONTROL_AE_LOCK, false)
-                        set(CaptureRequest.CONTROL_AWB_LOCK, false)
-                        set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    }.build()
-                    session.setRepeatingRequest(warmupRequest, null, handler)
-
-                    val lockTask = Runnable {
-                        val stillActive = synchronized(lock) {
-                            !disposed && capturing && sessionId == captureSessionId && captureSession === session
-                        }
-                        if (!stillActive) return@Runnable
-                        runCatching {
-                            val lockedRequest = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                addTarget(surface)
-                                set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-                                set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
-                                set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
-                                set(CaptureRequest.CONTROL_AE_LOCK, true)
-                                set(CaptureRequest.CONTROL_AWB_LOCK, true)
-                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                            }.build()
-                            session.setRepeatingRequest(lockedRequest, null, handler)
-                        }
-                    }
-                    synchronized(lock) {
-                        aeLockRunnable = lockTask
-                    }
-                    handler.postDelayed(lockTask, AE_SETTLE_LOCK_MS)
+                    val initialRequest = buildPpgCaptureRequest(
+                        camera = camera,
+                        surface = surface,
+                        fpsRange = fpsRange,
+                        lockExposure = false,
+                        evComp = 0,
+                    )
+                    session.setRepeatingRequest(initialRequest, null, handler)
                 } catch (ex: Throwable) {
                     stopCaptureInternal(
                         emitCode = "CAMERA_ERROR",
@@ -580,7 +639,6 @@ class PpgCameraHandler(
         val oldHandler: Handler?
         val oldDurationTask: Runnable?
         val oldThermalTask: Runnable?
-        val oldAeLockTask: Runnable?
         val sink: EventChannel.EventSink?
 
         synchronized(lock) {
@@ -593,7 +651,6 @@ class PpgCameraHandler(
             oldHandler = cameraHandler
             oldDurationTask = durationStopRunnable
             oldThermalTask = thermalCutoffRunnable
-            oldAeLockTask = aeLockRunnable
             sink = eventSink
 
             captureSession = null
@@ -603,12 +660,15 @@ class PpgCameraHandler(
             cameraHandler = null
             durationStopRunnable = null
             thermalCutoffRunnable = null
-            aeLockRunnable = null
+            aeLocked = false
+            aeComp = 0
+            lastExposureEvalMs = 0L
+            stableSinceMs = 0L
+            lostFingerSinceMs = 0L
+            uncoveredSinceMs = 0L
+            saturatedSinceMs = 0L
         }
 
-        if (oldAeLockTask != null && oldHandler != null) {
-            oldHandler.removeCallbacks(oldAeLockTask)
-        }
         if (oldDurationTask != null) {
             mainHandler.removeCallbacks(oldDurationTask)
         }
@@ -719,11 +779,167 @@ class PpgCameraHandler(
         return best ?: Range(30, 30)
     }
 
+    private fun buildPpgCaptureRequest(
+        camera: CameraDevice,
+        surface: android.view.Surface,
+        fpsRange: Range<Int>,
+        lockExposure: Boolean,
+        evComp: Int,
+    ): CaptureRequest {
+        return camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(surface)
+            set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+            set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+            set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
+            set(CaptureRequest.CONTROL_AE_LOCK, lockExposure)
+            set(CaptureRequest.CONTROL_AWB_LOCK, lockExposure)
+            set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+            if (activeMinEv < activeMaxEv) {
+                set(
+                    CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
+                    evComp.coerceIn(activeMinEv, activeMaxEv),
+                )
+            }
+            if (activeSupportsAfOff) {
+                set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                if (activeSupportsFocusDist) {
+                    set(CaptureRequest.LENS_FOCUS_DISTANCE, 0.0f)
+                }
+            }
+        }.build()
+    }
+
+    private fun updateRepeatingExposure(
+        sessionId: Long,
+        lockExposure: Boolean,
+        evComp: Int,
+        handler: Handler,
+    ) {
+        val session: CameraCaptureSession?
+        val camera: CameraDevice?
+        val surface: android.view.Surface?
+        val fpsRange: Range<Int>
+        synchronized(lock) {
+            if (disposed || !capturing || sessionId != captureSessionId) {
+                return
+            }
+            session = captureSession
+            camera = cameraDevice
+            surface = imageReader?.surface
+            fpsRange = activeFpsRange
+        }
+        if (session == null || camera == null || surface == null) {
+            return
+        }
+        runCatching {
+            val req = buildPpgCaptureRequest(
+                camera = camera,
+                surface = surface,
+                fpsRange = fpsRange,
+                lockExposure = lockExposure,
+                evComp = evComp,
+            )
+            session.setRepeatingRequest(req, null, handler)
+        }
+    }
+
+    private fun evaluateAndSteerExposure(
+        sessionId: Long,
+        nowMs: Long,
+        stats: RoiRgbStats,
+        fingerCovering: Boolean,
+        blownOutCover: Boolean,
+        handler: Handler,
+    ) {
+        if (!aeLocked) {
+            if (fingerCovering) {
+                uncoveredSinceMs = 0L
+                if ((blownOutCover || stats.saturatedRatio > 0.02 || stats.redMean > 228.0) &&
+                    aeComp > activeMinEv
+                ) {
+                    val baseStep = maxOf(1, activeEvStep)
+                    val step = if (stats.saturatedRatio > 0.40) baseStep * 2 else baseStep
+                    aeComp = maxOf(activeMinEv, aeComp - step)
+                    stableSinceMs = 0L
+                    updateRepeatingExposure(sessionId, lockExposure = false, evComp = aeComp, handler = handler)
+                } else if (stats.redMean < 105.0 && aeComp < 0) {
+                    aeComp = minOf(0, aeComp + 1)
+                    stableSinceMs = 0L
+                    updateRepeatingExposure(sessionId, lockExposure = false, evComp = aeComp, handler = handler)
+                } else if (!blownOutCover &&
+                    stats.saturatedRatio <= 0.04 &&
+                    stats.redMean in 60.0..238.0
+                ) {
+                    if (stableSinceMs == 0L) {
+                        stableSinceMs = nowMs
+                    }
+                    if (nowMs - stableSinceMs >= AE_STABLE_LOCK_MS) {
+                        aeLocked = true
+                        lostFingerSinceMs = 0L
+                        saturatedSinceMs = 0L
+                        updateRepeatingExposure(sessionId, lockExposure = true, evComp = aeComp, handler = handler)
+                    }
+                } else {
+                    stableSinceMs = 0L
+                }
+            } else {
+                stableSinceMs = 0L
+                if (aeComp != 0) {
+                    if (uncoveredSinceMs == 0L) {
+                        uncoveredSinceMs = nowMs
+                    }
+                    if (nowMs - uncoveredSinceMs >= AE_UNLOCK_LOST_MS) {
+                        aeComp = 0
+                        uncoveredSinceMs = 0L
+                        updateRepeatingExposure(sessionId, lockExposure = false, evComp = 0, handler = handler)
+                    }
+                } else {
+                    uncoveredSinceMs = 0L
+                }
+            }
+        } else {
+            if (!fingerCovering || stats.redMean < 45.0) {
+                saturatedSinceMs = 0L
+                if (lostFingerSinceMs == 0L) {
+                    lostFingerSinceMs = nowMs
+                }
+                if (nowMs - lostFingerSinceMs >= AE_UNLOCK_LOST_MS) {
+                    aeLocked = false
+                    aeComp = 0
+                    stableSinceMs = 0L
+                    lostFingerSinceMs = 0L
+                    uncoveredSinceMs = 0L
+                    updateRepeatingExposure(sessionId, lockExposure = false, evComp = 0, handler = handler)
+                }
+            } else {
+                lostFingerSinceMs = 0L
+                if (stats.saturatedRatio > 0.15) {
+                    if (saturatedSinceMs == 0L) {
+                        saturatedSinceMs = nowMs
+                    }
+                    if (nowMs - saturatedSinceMs >= AE_UNLOCK_SAT_MS) {
+                        aeLocked = false
+                        if (aeComp > activeMinEv) {
+                            val baseStep = maxOf(1, activeEvStep)
+                            val step = if (stats.saturatedRatio > 0.40) baseStep * 2 else baseStep
+                            aeComp = maxOf(activeMinEv, aeComp - step)
+                        }
+                        stableSinceMs = 0L
+                        saturatedSinceMs = 0L
+                        updateRepeatingExposure(sessionId, lockExposure = false, evComp = aeComp, handler = handler)
+                    }
+                } else {
+                    saturatedSinceMs = 0L
+                }
+            }
+        }
+    }
+
     /**
-     * Computes red-channel mean and saturation ratio (`R >= 254.0`) over the
-     * center `64x64` ROI in RAM using `R = clamp(Y + 1.402 * (V - 128), 0, 255)`.
+     * Computes RGB channel means and red saturation ratio (`R >= 250.0`) over
+     * the center `64x64` ROI in RAM from `YUV_420_888`.
      */
-    private fun computeCenterRoiRedStats(image: Image): Pair<Double, Double>? {
+    private fun computeCenterRoiRgbStats(image: Image): RoiRgbStats? {
         val planes = image.planes
         if (planes.size < 3) return null
         val width = image.width
@@ -736,36 +952,52 @@ class PpgCameraHandler(
         val startY = (height - roiHeight) / 2
 
         val yPlane = planes[0]
+        val uPlane = planes[1]
         val vPlane = planes[2]
         val yBuf = yPlane.buffer
+        val uBuf = uPlane.buffer
         val vBuf = vPlane.buffer
         val yRowStride = yPlane.rowStride
         val yPixelStride = yPlane.pixelStride
+        val uRowStride = uPlane.rowStride
+        val uPixelStride = uPlane.pixelStride
         val vRowStride = vPlane.rowStride
         val vPixelStride = vPlane.pixelStride
         val yLimit = yBuf.limit()
+        val uLimit = uBuf.limit()
         val vLimit = vBuf.limit()
 
         var redSum = 0.0
+        var greenSum = 0.0
+        var blueSum = 0.0
         var saturatedCount = 0
         var pixelCount = 0
 
         for (y in startY until (startY + roiHeight)) {
             val yRowOffset = y * yRowStride
+            val uRowOffset = (y shr 1) * uRowStride
             val vRowOffset = (y shr 1) * vRowStride
             for (x in startX until (startX + roiWidth)) {
                 val yIdx = yRowOffset + x * yPixelStride
+                val uIdx = uRowOffset + (x shr 1) * uPixelStride
                 val vIdx = vRowOffset + (x shr 1) * vPixelStride
-                if (yIdx >= yLimit || vIdx >= vLimit) continue
+                if (yIdx >= yLimit || uIdx >= uLimit || vIdx >= vLimit) continue
                 val yVal = yBuf.get(yIdx).toInt() and 0xFF
-                val vVal = vBuf.get(vIdx).toInt() and 0xFF
-                var r = yVal + 1.402 * (vVal - 128)
-                if (r < 0.0) {
-                    r = 0.0
-                } else if (r > 255.0) {
-                    r = 255.0
-                }
+                val uDelta = (uBuf.get(uIdx).toInt() and 0xFF) - 128
+                val vDelta = (vBuf.get(vIdx).toInt() and 0xFF) - 128
+
+                var r = yVal + 1.402 * vDelta
+                if (r < 0.0) r = 0.0 else if (r > 255.0) r = 255.0
+
+                var g = yVal - 0.344136 * uDelta - 0.714136 * vDelta
+                if (g < 0.0) g = 0.0 else if (g > 255.0) g = 255.0
+
+                var b = yVal + 1.772 * uDelta
+                if (b < 0.0) b = 0.0 else if (b > 255.0) b = 255.0
+
                 redSum += r
+                greenSum += g
+                blueSum += b
                 if (r >= SATURATION_THRESHOLD) {
                     saturatedCount++
                 }
@@ -774,18 +1006,21 @@ class PpgCameraHandler(
         }
 
         if (pixelCount <= 0) return null
-        return Pair(
-            redSum / pixelCount.toDouble(),
-            saturatedCount.toDouble() / pixelCount.toDouble(),
+        val denom = pixelCount.toDouble()
+        return RoiRgbStats(
+            redMean = redSum / denom,
+            greenMean = greenSum / denom,
+            blueMean = blueSum / denom,
+            saturatedRatio = saturatedCount.toDouble() / denom,
         )
     }
 
     /**
      * Samples a center-cropped square from the Y-plane ONLY (monochrome luma,
-     * zero U/V chroma), downsampled to `32x32` and rotated upright according to
+     * zero U/V chroma), downsampled to `64x64` and rotated upright according to
      * [orientationDeg] into [lumaScratch] in RAM.
      */
-    private fun sampleCenterLuma32x32(image: Image, orientationDeg: Int): Boolean {
+    private fun sampleCenterLuma(image: Image, orientationDeg: Int): Boolean {
         val planes = image.planes
         if (planes.isEmpty()) return false
         val width = image.width

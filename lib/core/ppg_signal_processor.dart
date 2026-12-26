@@ -629,4 +629,352 @@ abstract final class PpgSignalProcessor {
       fsHz: fsHz,
     );
   }
+
+  /// Processes a real-device PPG capture with impulse-artifact suppression,
+  /// sliding-window best-segment consensus, and optional green-channel fallback
+  /// when Red clips or fails SQI.
+  ///
+  /// Keeps [processTrace] 100% untouched for golden-vector parity while strictly
+  /// enforcing `sqi >= sqiThreshold` and `minBpm <= bpm <= maxBpm`.
+  static PpgProcessResult processLiveCapture(
+    List<double> redSamples, {
+    List<double>? greenSamples,
+    double fsHz = defaultFsHz,
+    double sqiThreshold = sqiAcceptThreshold,
+    double minBpm = minAcceptedBpm,
+    double maxBpm = maxAcceptedBpm,
+  }) {
+    final redResult = _processSingleLiveChannel(
+      redSamples,
+      fsHz: fsHz,
+      sqiThreshold: sqiThreshold,
+      minBpm: minBpm,
+      maxBpm: maxBpm,
+    );
+
+    if (greenSamples != null && greenSamples.length == redSamples.length) {
+      final redClip = _computeClipFraction(redSamples);
+      if (redClip > 0.02 || !redResult.accepted || redResult.sqi < sqiThreshold) {
+        final greenResult = _processSingleLiveChannel(
+          greenSamples,
+          fsHz: fsHz,
+          sqiThreshold: sqiThreshold,
+          minBpm: minBpm,
+          maxBpm: maxBpm,
+        );
+        return _pickBetterLiveResult(redResult, greenResult);
+      }
+    }
+    return redResult;
+  }
+
+  static PpgProcessResult _pickBetterLiveResult(
+    PpgProcessResult a,
+    PpgProcessResult b,
+  ) {
+    if (a.accepted != b.accepted) {
+      return a.accepted ? a : b;
+    }
+    if (b.sqi > a.sqi) {
+      return b;
+    }
+    if (a.sqi > b.sqi) {
+      return a;
+    }
+    if (a.bpm == null && b.bpm != null) {
+      return b;
+    }
+    return a;
+  }
+
+  static double _median(List<double> sortedOrRaw) {
+    final n = sortedOrRaw.length;
+    if (n == 0) return 0.0;
+    final copy = List<double>.of(sortedOrRaw)..sort();
+    final mid = n ~/ 2;
+    if (n.isOdd) return copy[mid];
+    return 0.5 * (copy[mid - 1] + copy[mid]);
+  }
+
+  static List<double> _hampelFilter(
+    List<double> samples, {
+    int radius = 5,
+    double nSigma = 3.5,
+  }) {
+    final n = samples.length;
+    if (n < 5) return List<double>.of(samples);
+    final out = List<double>.of(samples);
+    final winBuf = <double>[];
+    final devBuf = <double>[];
+
+    for (var i = 0; i < n; i++) {
+      final lo = math.max(0, i - radius);
+      final hi = math.min(n - 1, i + radius);
+      winBuf.clear();
+      for (var j = lo; j <= hi; j++) {
+        winBuf.add(samples[j]);
+      }
+      final med = _median(winBuf);
+      devBuf.clear();
+      for (var j = 0; j < winBuf.length; j++) {
+        devBuf.add((winBuf[j] - med).abs());
+      }
+      final mad = _median(devBuf);
+      final scale = 1.4826 * mad;
+      if (scale > 1e-9 && (samples[i] - med).abs() > nSigma * scale) {
+        out[i] = med;
+      }
+    }
+    return out;
+  }
+
+  static List<double> _smooth3TapZeroPhase(List<double> samples) {
+    final n = samples.length;
+    if (n < 3) return List<double>.of(samples);
+    final out = List<double>.filled(n, 0.0);
+    out[0] = 0.5 * samples[0] + 0.5 * samples[1];
+    for (var i = 1; i < n - 1; i++) {
+      out[i] = 0.25 * samples[i - 1] + 0.5 * samples[i] + 0.25 * samples[i + 1];
+    }
+    out[n - 1] = 0.5 * samples[n - 2] + 0.5 * samples[n - 1];
+    return out;
+  }
+
+  static (double?, double?) _resolveClipBounds(List<double> samples) {
+    if (samples.isEmpty) return (null, null);
+    var sMin = samples[0];
+    var sMax = samples[0];
+    for (var i = 1; i < samples.length; i++) {
+      final v = samples[i];
+      if (v < sMin) sMin = v;
+      if (v > sMax) sMax = v;
+    }
+    if (sMax > 1.5 || sMin < -0.1) {
+      return (1.0, 254.0);
+    }
+    return (null, null);
+  }
+
+  static PpgProcessResult _processSingleLiveChannel(
+    List<double> samples, {
+    required double fsHz,
+    required double sqiThreshold,
+    required double minBpm,
+    required double maxBpm,
+  }) {
+    final n = samples.length;
+    if (!fsHz.isFinite ||
+        fsHz <= 0.0 ||
+        n < math.max(16, PyMath.roundHalfEven(fsHz * minDurationSec))) {
+      return processTrace(
+        samples,
+        fsHz: fsHz,
+        sqiThreshold: sqiThreshold,
+        minBpm: minBpm,
+        maxBpm: maxBpm,
+      );
+    }
+
+    var sumRaw = 0.0;
+    for (var i = 0; i < n; i++) {
+      final v = samples[i];
+      if (!v.isFinite) {
+        return processTrace(
+          samples,
+          fsHz: fsHz,
+          sqiThreshold: sqiThreshold,
+          minBpm: minBpm,
+          maxBpm: maxBpm,
+        );
+      }
+      sumRaw += v;
+    }
+    final meanRaw = sumRaw / n;
+    var varRaw = 0.0;
+    for (var i = 0; i < n; i++) {
+      final d = samples[i] - meanRaw;
+      varRaw += d * d;
+    }
+    final stdRaw = math.sqrt(varRaw / n);
+    if (stdRaw < minSignalStd) {
+      return processTrace(
+        samples,
+        fsHz: fsHz,
+        sqiThreshold: sqiThreshold,
+        minBpm: minBpm,
+        maxBpm: maxBpm,
+      );
+    }
+
+    final (double? clipLow, double? clipHigh) = _resolveClipBounds(samples);
+    var cleaned = _hampelFilter(samples);
+    if (fsHz >= 24.0) {
+      cleaned = _smooth3TapZeroPhase(cleaned);
+    }
+
+    final fullResult = processTrace(
+      cleaned,
+      fsHz: fsHz,
+      sqiThreshold: sqiThreshold,
+      minBpm: minBpm,
+      maxBpm: maxBpm,
+      clipLow: clipLow,
+      clipHigh: clipHigh,
+    );
+
+    if (n < PyMath.roundHalfEven(fsHz * 9.0)) {
+      return fullResult;
+    }
+
+    final windowSpecs = <(double, double)>[(6.0, 1.0)];
+    if (n >= PyMath.roundHalfEven(fsHz * 12.0)) {
+      windowSpecs.add((8.5, 1.5));
+    }
+
+    final candidates = <PpgProcessResult>[];
+    PpgProcessResult? bestAnyWindow;
+    for (final (double winSec, double strideSec) in windowSpecs) {
+      final winLen = math.min(n, PyMath.roundHalfEven(fsHz * winSec));
+      final stride = math.max(1, PyMath.roundHalfEven(fsHz * strideSec));
+      final starts = <int>[];
+      var s = 0;
+      while (s + winLen <= n) {
+        starts.add(s);
+        s += stride;
+      }
+      final lastStart = n - winLen;
+      if (starts.isEmpty || starts.last != lastStart) {
+        starts.add(lastStart);
+      }
+
+      for (final start in starts) {
+        final winSlice = cleaned.sublist(start, start + winLen);
+        final (double? wLow, double? wHigh) = _resolveClipBounds(winSlice);
+        final res = processTrace(
+          winSlice,
+          fsHz: fsHz,
+          sqiThreshold: sqiThreshold,
+          minBpm: minBpm,
+          maxBpm: maxBpm,
+          clipLow: wLow,
+          clipHigh: wHigh,
+        );
+        if (bestAnyWindow == null || res.sqi > bestAnyWindow.sqi) {
+          bestAnyWindow = res;
+        }
+        if (res.bpm != null &&
+            res.bpm! >= minBpm &&
+            res.bpm! <= maxBpm &&
+            res.sqi >= 0.55) {
+          candidates.add(res);
+        }
+      }
+    }
+
+    PpgProcessResult? consensusResult;
+    if (candidates.length >= 2) {
+      final bySqi = List<PpgProcessResult>.of(candidates)
+        ..sort((a, b) => b.sqi.compareTo(a.sqi));
+      final topCount = math.min(
+        bySqi.length,
+        math.max(2, (bySqi.length * 2) ~/ 3),
+      );
+      final topBpms =
+          bySqi.take(topCount).map((r) => r.bpm!).toList(growable: false);
+      final anchorBpm = _median(topBpms);
+
+      final cluster = bySqi
+          .where((r) => (r.bpm! - anchorBpm).abs() <= 6.0)
+          .toList(growable: false);
+      if (cluster.length >= 2) {
+        final bestCluster = cluster.first;
+        final tightCluster = cluster
+            .where((r) => (r.bpm! - bestCluster.bpm!).abs() <= 2.0)
+            .toList(growable: false);
+
+        var effectiveSqi = bestCluster.sqi;
+        if (tightCluster.length >= 2) {
+          final tightSqis =
+              tightCluster.map((r) => r.sqi).toList(growable: false);
+          final tightMedSqi = _median(tightSqis);
+          var minClusterBpm = tightCluster[0].bpm!;
+          var maxClusterBpm = tightCluster[0].bpm!;
+          for (var i = 1; i < tightCluster.length; i++) {
+            final b = tightCluster[i].bpm!;
+            if (b < minClusterBpm) minClusterBpm = b;
+            if (b > maxClusterBpm) maxClusterBpm = b;
+          }
+          final spread = maxClusterBpm - minClusterBpm;
+          if (tightMedSqi >= 0.68 &&
+              spread <= 4.0 &&
+              bestCluster.periodicityScore >= 0.50 &&
+              bestCluster.snrDb >= 3.5 &&
+              bestCluster.clipFraction <= 0.03) {
+            effectiveSqi = math.min(0.95, bestCluster.sqi + 0.08);
+          }
+        }
+
+        String? rejectReason;
+        if (bestCluster.clipFraction > 0.05) {
+          rejectReason = 'saturated_clipping';
+        } else if (effectiveSqi < sqiThreshold) {
+          rejectReason = 'low_sqi';
+        } else if (bestCluster.bpm! < minBpm || bestCluster.bpm! > maxBpm) {
+          rejectReason = 'bpm_out_of_range';
+        }
+        consensusResult = PpgProcessResult(
+          bpm: bestCluster.bpm,
+          sqi: effectiveSqi,
+          accepted: rejectReason == null,
+          rejectReason: rejectReason,
+          periodicityScore: bestCluster.periodicityScore,
+          snrDb: bestCluster.snrDb,
+          snrScore: bestCluster.snrScore,
+          clipFraction: bestCluster.clipFraction,
+          stabilityScore: bestCluster.stabilityScore,
+          nSamples: bestCluster.nSamples,
+          fsHz: bestCluster.fsHz,
+        );
+      }
+    }
+
+    var best = fullResult;
+    if (consensusResult != null) {
+      best = _pickBetterLiveResult(best, consensusResult);
+    } else if (bestAnyWindow != null) {
+      best = _pickBetterLiveResult(best, bestAnyWindow);
+    }
+
+    // Reject high-BPM (> maxBpm) signals that alias to a sub-harmonic (1/2, 1/3, 1/4)
+    // inside [minBpm, maxBpm] where virtually all spectral power sits at the true higher harmonic.
+    if (best.accepted && best.bpm != null) {
+      final f0 = best.bpm! / 60.0;
+      final detrendedClean = detrendDcAndLinear(cleaned, fsHz: fsHz);
+      final p0 = _goertzelPower(detrendedClean, f0, fsHz);
+      final nyqLim = math.min(bpHighHz, 0.5 * fsHz * 0.90);
+      for (final int mult in const <int>[2, 3, 4]) {
+        final fHarm = mult * f0;
+        if (fHarm <= nyqLim) {
+          final pHarm = _goertzelPower(detrendedClean, fHarm, fsHz);
+          if (pHarm > 2.5 * p0 && mult * best.bpm! > maxBpm) {
+            return PpgProcessResult(
+              bpm: mult * best.bpm!,
+              sqi: best.sqi,
+              accepted: false,
+              rejectReason: 'bpm_out_of_range',
+              periodicityScore: best.periodicityScore,
+              snrDb: best.snrDb,
+              snrScore: best.snrScore,
+              clipFraction: best.clipFraction,
+              stabilityScore: best.stabilityScore,
+              nSamples: best.nSamples,
+              fsHz: best.fsHz,
+            );
+          }
+        }
+      }
+    }
+
+    return best;
+  }
 }

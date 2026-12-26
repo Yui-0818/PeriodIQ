@@ -1743,5 +1743,130 @@ void main() {
       expect(events.any((e) => e.event == 'vault:locked'), isTrue);
       expect(events.any((e) => e.event == 'ppg:result'), isFalse);
     });
+
+    test(
+        'two-stage aligning -> measuring skips 4s pre-alignment shock, emits stage/liveBpm/aeLocked, accepts clean 68 BPM signal, and scrubs on lock',
+        () async {
+      final FakePpgCaptureService fakePpg = FakePpgCaptureService(
+        isAvailable: true,
+        hardwareAvailable: true,
+        permissionResult: PpgPermissionStatus.granted,
+      );
+      final _Harness h = _createHarness(ppgCaptureService: fakePpg);
+      addTearDown(h.dispose);
+
+      final List<BridgeEvent> events = <BridgeEvent>[];
+      final StreamSubscription<BridgeEvent> sub =
+          h.dispatcher.events.listen(events.add);
+      addTearDown(sub.cancel);
+
+      await h.setupAndUnlock();
+      final BridgeResponse startRes = await h.call('ppg.start', <String, Object?>{
+        'durationSec': 15,
+      });
+      expect(startRes.ok, isTrue);
+      expect(fakePpg.lastMaxDurationSec, 35);
+
+      const double fs = 30.0;
+      const double freqHz = 68.0 / 60.0;
+
+      // First 4 seconds (0..4000ms): violent finger-positioning step shocks & open room.
+      for (int i = 0; i < 120; i++) {
+        final int elapsed = (i * 1000 / fs).round();
+        final bool covering = i >= 90; // still settling EV during 3..4s
+        fakePpg.emit(PpgRawSample(
+          timestampMs: 10000 + elapsed,
+          redMean: covering ? 255.0 : 42.0,
+          greenMean: covering ? 240.0 : 40.0,
+          blueMean: covering ? 190.0 : 38.0,
+          saturatedRatio: covering ? 0.96 : 0.0,
+          fingerCovered: covering,
+          aeLocked: false,
+          elapsedMs: elapsed,
+          lumaFrame: i % 3 == 0 ? 'ALIGN_$elapsed' : null,
+          lumaSize: i % 3 == 0 ? 64 : 0,
+        ));
+      }
+      await pumpEventQueue();
+
+      final List<BridgeEvent> aligningEvents =
+          events.where((e) => e.event == 'ppg:sample').toList();
+      expect(aligningEvents, isNotEmpty);
+      for (final BridgeEvent ev in aligningEvents) {
+        expect(ev.payload['stage'], 'aligning');
+        expect(ev.payload['elapsedMs'], 0);
+        expect(ev.payload['progress'], 0.0);
+        expect(ev.payload['liveBpm'], isNull);
+        expect(ev.payload['aeLocked'], isFalse);
+      }
+      expect(
+        aligningEvents.any((e) => e.payload['fingerDetected'] == true),
+        isTrue,
+      );
+      expect(
+        aligningEvents.any((e) => e.payload['lumaSize'] == 64),
+        isTrue,
+      );
+      expect(events.any((e) => e.event == 'ppg:result'), isFalse);
+
+      // Next 16 seconds (4000..20000ms): finger covered & AE locked, clean 68 BPM signal.
+      for (int i = 120; i <= 600; i++) {
+        final int elapsed = (i * 1000 / fs).round();
+        final double t = i / fs;
+        fakePpg.emit(PpgRawSample(
+          timestampMs: 10000 + elapsed,
+          redMean: 184.0 + 3.8 * math.sin(2.0 * math.pi * freqHz * t),
+          greenMean: 122.0 + 2.2 * math.sin(2.0 * math.pi * freqHz * t),
+          blueMean: 68.0,
+          saturatedRatio: 0.0,
+          fingerCovered: true,
+          aeLocked: true,
+          elapsedMs: elapsed,
+        ));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final List<BridgeEvent> measuringEvents = events
+          .where((e) =>
+              e.event == 'ppg:sample' && e.payload['stage'] == 'measuring')
+          .toList();
+      expect(measuringEvents, isNotEmpty);
+      expect(
+        measuringEvents.any((e) =>
+            e.payload['aeLocked'] == true &&
+            e.payload['liveBpm'] is double &&
+            ((e.payload['liveBpm']! as double) - 68.0).abs() < 2.5),
+        isTrue,
+      );
+
+      final List<BridgeEvent> results =
+          events.where((e) => e.event == 'ppg:result').toList();
+      expect(results, hasLength(1));
+      expect(results.single.payload['accepted'], isTrue);
+      final double bpm = results.single.payload['bpm']! as double;
+      expect((bpm - 68.0).abs(), lessThan(1.5));
+
+      // Verify lock during measuring clears buffers & emits no ppg:result.
+      events.clear();
+      await h.call('ppg.start', <String, Object?>{'durationSec': 18});
+      for (int i = 0; i < 60; i++) {
+        final int elapsed = (i * 1000 / fs).round();
+        fakePpg.emit(PpgRawSample(
+          timestampMs: 40000 + elapsed,
+          redMean: 185.0 + 3.5 * math.sin(i * 0.25),
+          greenMean: 120.0 + 2.0 * math.sin(i * 0.25),
+          blueMean: 65.0,
+          saturatedRatio: 0.0,
+          fingerCovered: true,
+          aeLocked: true,
+          elapsedMs: elapsed,
+        ));
+      }
+      await pumpEventQueue();
+      await h.call('vault.lock');
+      await pumpEventQueue();
+      expect(events.any((e) => e.event == 'vault:locked'), isTrue);
+      expect(events.any((e) => e.event == 'ppg:result'), isFalse);
+    });
   });
 }

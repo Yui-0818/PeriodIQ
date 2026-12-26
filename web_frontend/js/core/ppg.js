@@ -1,8 +1,10 @@
 /* ===== ppg.js =====
- * Full-screen Astral liquid-glass PPG capture sheet controller with live RAM-only
- * monochrome circular optical viewfinder, real-time PPG pulse waveform ribbon,
+ * Full-screen Astral liquid-glass PPG capture sheet controller with high-clarity
+ * 64x64 / dynamic-size RAM-only monochrome optical viewfinder (p5..p95 Leica stretch),
+ * two-stage aligning -> measuring choreography, real-time PPG pulse waveform ribbon,
  * peak-triggered heartbeat shockwaves, rotating 36-tick astrolabe calibration dial,
- * concave 4-point starflare corona ignition, and spring-interpolated progress arc.
+ * optical shutter iris awakening, concave 4-point starflare corona ignition, and
+ * slow-graceful 3-phase lifecycle animations (660ms open, shutter start, 460ms close).
  * Strict Monochrome (DNA.md): zero accent colors; uses var(--ink) & var(--bg) only.
  * Zero idle CPU (rAF pauses on document.hidden & stops immediately on hide/lock/settle).
  * Lives in js/core/ to keep js/pages/ at 15 files per i18n_gate_test.dart Gate W5.
@@ -13,12 +15,16 @@
   if (typeof core === 'undefined' || !core) return;
 
   const CIRC = 2 * Math.PI * 86;
-  const DEFAULT_SEC = 25;
-  const STAGE_SIZE = 236;
-  const APERTURE_SIZE = 152;
+  const DEFAULT_SEC = 18;
+  const STAGE_SIZE = 252;
+  const APERTURE_SIZE = 168;
   const MAX_WAVE_LEN = 48;
   const BEAT_REFRACTORY_MS = 420;
   const STAR_WAIST = 0.055; // concave 4-point starflare (<= 0.06 per design DNA)
+  const DISMISS_MS = 460;
+  const OPEN_SWEEP_DUR = 0.72;
+  const SHUTTER_DUR = 0.64;
+  const IRIS_DUR = 0.56;
 
   let sheet = null,
     innerEl = null,
@@ -30,6 +36,7 @@
     ringCorona = null,
     valEl = null,
     subEl = null,
+    liveEl = null,
     cueTxt = null,
     stateEl = null,
     btnStart = null,
@@ -38,16 +45,20 @@
     btnDone = null,
     btnClose = null;
 
-  // Single pre-allocated offscreen decode buffer (RAM-only, wiped on close/scrub).
+  // Single pre-allocated offscreen decode buffer (RAM-only, wiped on close/scrub/resize).
   let offCanvas = null,
     offCtx = null,
     lumaImgData = null,
     lumaDim = 0;
 
   let isOpenFlag = false,
+    isClosing = false,
     phase = 'idle', // 'idle' | 'requesting' | 'capturing' | 'accepted' | 'rejected' | 'error'
+    captureStage = 'idle', // 'idle' | 'aligning' | 'measuring' | 'done'
     sqiState = 'poor',
     fingerDetected = false,
+    aeLocked = false,
+    liveBpm = null,
     hasLiveFrame = false,
     progress = 0,
     dispProgress = 0,
@@ -60,6 +71,10 @@
     dismissTimer = 0,
     lastTs = 0,
     dialAngle = 0,
+    dialVel = 0,
+    openSweep = 1,
+    shutterT = 1,
+    irisReveal = 1,
     idleBreath = 0,
     lockBlend = 0,
     goodBlend = 0,
@@ -76,6 +91,7 @@
     isDayTheme = false,
     fxDpr = 1;
 
+  const lumaHist = new Uint16Array(256);
   const waveSamples = [];
   const shockwaves = [];
   const ptsX = new Float32Array(MAX_WAVE_LEN);
@@ -121,6 +137,13 @@
   function ensureOffscreenBuffer(dim) {
     if (offCanvas && offCtx && lumaImgData && lumaDim === dim) return true;
     try {
+      // Wipe previous resolution buffer before resizing cleanly.
+      if (lumaImgData && lumaImgData.data) {
+        lumaImgData.data.fill(0);
+      }
+      if (offCtx && offCanvas) {
+        offCtx.clearRect(0, 0, offCanvas.width, offCanvas.height);
+      }
       if (!offCanvas) offCanvas = document.createElement('canvas');
       offCanvas.width = dim;
       offCanvas.height = dim;
@@ -128,6 +151,8 @@
       if (!offCtx) return false;
       lumaImgData = offCtx.createImageData(dim, dim);
       lumaDim = dim;
+      lumaMinSmooth = null;
+      lumaMaxSmooth = null;
       return true;
     } catch (_) {
       return false;
@@ -149,10 +174,13 @@
       fxCtx.setTransform(1, 0, 0, 1, 0, 0);
       fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
     }
+    lumaHist.fill(0);
     waveSamples.length = 0;
     shockwaves.length = 0;
     hasLiveFrame = false;
     fingerDetected = false;
+    aeLocked = false;
+    liveBpm = null;
     lockBlend = 0;
     goodBlend = 0;
     beatPulse = 0;
@@ -163,60 +191,118 @@
     lumaMaxSmooth = null;
   }
 
+  function presentFinderFrame() {
+    if (!hasLiveFrame || !offCanvas || !finderCtx || !finderCanvas) return;
+    const w = finderCanvas.width;
+    const h = finderCanvas.height;
+    if (w <= 0 || h <= 0) return;
+
+    finderCtx.setTransform(1, 0, 0, 1, 0, 0);
+    finderCtx.imageSmoothingEnabled = true;
+    try {
+      finderCtx.imageSmoothingQuality = 'high';
+    } catch (_) {}
+    finderCtx.clearRect(0, 0, w, h);
+
+    if (!isReduced() && irisReveal < 0.999) {
+      const u = 1 - Math.pow(1 - Math.max(0, irisReveal), 3);
+      const r = Math.max(1, w * 0.5 * u);
+      finderCtx.save();
+      finderCtx.beginPath();
+      finderCtx.arc(w * 0.5, h * 0.5, r, 0, Math.PI * 2);
+      finderCtx.clip();
+      finderCtx.drawImage(offCanvas, 0, 0, w, h);
+      finderCtx.restore();
+
+      const rimAlpha = (1 - irisReveal) * (isDayTheme ? 0.42 : 0.65);
+      if (rimAlpha > 0.01) {
+        finderCtx.strokeStyle = 'rgba(' + cachedInk + ',' + rimAlpha.toFixed(3) + ')';
+        finderCtx.lineWidth = Math.max(1, fxDpr * 1.15);
+        finderCtx.beginPath();
+        finderCtx.arc(w * 0.5, h * 0.5, Math.max(0.5, r - fxDpr * 0.6), 0, Math.PI * 2);
+        finderCtx.stroke();
+      }
+    } else {
+      finderCtx.drawImage(offCanvas, 0, 0, w, h);
+    }
+  }
+
   function decodeLumaFrame(b64, size) {
     if (typeof b64 !== 'string' || !b64 || !finderCtx || !finderCanvas) return;
-    const dim =
-      typeof size === 'number' && isFinite(size) && size >= 8 && size <= 128
-        ? Math.floor(size)
-        : 32;
-    if (!ensureOffscreenBuffer(dim)) return;
     let bin = '';
     try {
       bin = atob(b64);
     } catch (_) {
       return;
     }
+    let dim =
+      typeof size === 'number' && isFinite(size) && size >= 8 && size <= 128
+        ? Math.floor(size)
+        : 0;
+    if (!dim) {
+      const side = Math.round(Math.sqrt(bin.length));
+      dim = side >= 8 && side <= 128 && side * side === bin.length ? side : 32;
+    }
     const pxCount = dim * dim;
     if (bin.length < pxCount) return;
+    if (!ensureOffscreenBuffer(dim)) return;
 
-    // Display-only adaptive monochrome contrast stretch (min span >= 36, never alters DSP scalars).
-    let fMin = 255;
-    let fMax = 0;
+    // Display-only p5..p95 percentile contrast stretch + crisp Leica-monochrome S-curve gamma.
+    // Purely visual; never modifies DSP scalars.
+    lumaHist.fill(0);
     for (let i = 0; i < pxCount; i++) {
-      const b = bin.charCodeAt(i);
-      if (b < fMin) fMin = b;
-      if (b > fMax) fMax = b;
+      lumaHist[bin.charCodeAt(i) & 255]++;
     }
+    const p5Target = Math.max(1, Math.floor(pxCount * 0.05));
+    const p95Target = Math.max(p5Target + 1, Math.floor(pxCount * 0.95));
+    let acc = 0;
+    let p5 = 0;
+    let p95 = 255;
+    let foundLo = false;
+    for (let v = 0; v < 256; v++) {
+      acc += lumaHist[v];
+      if (!foundLo && acc >= p5Target) {
+        p5 = v;
+        foundLo = true;
+      }
+      if (acc >= p95Target) {
+        p95 = v;
+        break;
+      }
+    }
+
     if (lumaMinSmooth === null || lumaMaxSmooth === null) {
-      lumaMinSmooth = fMin;
-      lumaMaxSmooth = fMax;
+      lumaMinSmooth = p5;
+      lumaMaxSmooth = p95;
     } else {
-      lumaMinSmooth += (fMin - lumaMinSmooth) * 0.25;
-      lumaMaxSmooth += (fMax - lumaMaxSmooth) * 0.25;
+      lumaMinSmooth += (p5 - lumaMinSmooth) * 0.28;
+      lumaMaxSmooth += (p95 - lumaMaxSmooth) * 0.28;
     }
     let lo = lumaMinSmooth;
     let hi = lumaMaxSmooth;
-    if (hi - lo < 36) {
+    if (hi - lo < 28) {
       const mid = (lo + hi) * 0.5;
-      lo = Math.max(0, mid - 18);
-      hi = Math.min(255, lo + 36);
-      lo = Math.max(0, hi - 36);
+      lo = Math.max(0, mid - 14);
+      hi = Math.min(255, lo + 28);
+      lo = Math.max(0, hi - 28);
     }
-    const invSpan = 1 / Math.max(36, hi - lo);
+    const invSpan = 1 / Math.max(28, hi - lo);
 
     const data = lumaImgData.data;
-    const floorVal = isDayTheme ? 26 : 12;
-    const spanVal = isDayTheme ? 222 : 238;
+    const floorVal = isDayTheme ? 18 : 8;
+    const spanVal = isDayTheme ? 232 : 244;
+    const gamma = isDayTheme ? 0.92 : 0.86;
+
     for (let i = 0; i < pxCount; i++) {
-      const raw = bin.charCodeAt(i);
+      const raw = bin.charCodeAt(i) & 255;
       let norm = (raw - lo) * invSpan;
       if (norm < 0) norm = 0;
       else if (norm > 1) norm = 1;
-      const y = norm * 0.72 + (raw / 255) * 0.28;
-      let c = 0.5 + (y - 0.5) * 1.18;
-      if (c < 0) c = 0;
-      else if (c > 1) c = 1;
-      const v = Math.round(floorVal + Math.pow(c, 0.9) * spanVal);
+      // Preserve true scene brightness cue while maximizing monochrome micro-contrast
+      const y = norm * 0.84 + (raw / 255) * 0.16;
+      const sCurve = y * y * (3 - 2 * y);
+      const curved = y * 0.45 + sCurve * 0.55;
+      const v = Math.round(floorVal + Math.pow(curved, gamma) * spanVal);
       const o = i << 2;
       data[o] = v;
       data[o + 1] = v;
@@ -224,14 +310,8 @@
       data[o + 3] = 255;
     }
     offCtx.putImageData(lumaImgData, 0, 0);
-    finderCtx.setTransform(1, 0, 0, 1, 0, 0);
-    finderCtx.imageSmoothingEnabled = true;
-    try {
-      finderCtx.imageSmoothingQuality = 'high';
-    } catch (_) {}
-    finderCtx.clearRect(0, 0, finderCanvas.width, finderCanvas.height);
-    finderCtx.drawImage(offCanvas, 0, 0, finderCanvas.width, finderCanvas.height);
     hasLiveFrame = true;
+    presentFinderFrame();
   }
 
   function bindEls() {
@@ -247,6 +327,7 @@
     ringCorona = document.getElementById('ppg-ring-corona');
     valEl = document.getElementById('ppg-val');
     subEl = document.getElementById('ppg-sub');
+    liveEl = document.getElementById('ppg-live');
     cueTxt = document.getElementById('ppg-cue-txt');
     stateEl = document.getElementById('ppg-state');
     btnStart = document.getElementById('ppg-start');
@@ -281,7 +362,9 @@
   }
 
   function targetProgress() {
-    if (phase === 'capturing') return Math.max(0.02, Math.min(1, progress));
+    if (phase === 'capturing' && captureStage === 'measuring') {
+      return Math.max(0.02, Math.min(1, progress));
+    }
     if (phase === 'accepted') return 1;
     return 0;
   }
@@ -294,16 +377,17 @@
 
   function paintRing() {
     if (!sheet) return;
-    const locked = phase === 'capturing' && fingerDetected;
+    const measuring = phase === 'capturing' && captureStage === 'measuring';
     sheet.dataset.sqi = sqiState;
     sheet.dataset.phase = phase;
-    sheet.dataset.locked = locked ? 'true' : 'false';
+    sheet.dataset.stage = captureStage;
+    sheet.dataset.locked = measuring ? 'true' : 'false';
 
     if (isReduced()) {
       dispProgress = targetProgress();
       dispProgressVel = 0;
-      lockBlend = locked ? (sqiState === 'good' ? 1 : sqiState === 'stabilizing' ? 0.86 : 0.65) : 0;
-      goodBlend = (phase === 'capturing' && sqiState === 'good') || phase === 'accepted' ? 1 : 0;
+      lockBlend = measuring ? (sqiState === 'good' ? 1 : sqiState === 'stabilizing' ? 0.88 : 0.72) : 0;
+      goodBlend = (measuring && sqiState === 'good') || phase === 'accepted' ? 1 : 0;
       applyArcStroke(dispProgress);
       renderFx();
     }
@@ -312,9 +396,9 @@
       const baseOp =
         phase === 'accepted'
           ? 0.52 * att
-          : sqiState === 'good'
+          : measuring && sqiState === 'good'
             ? 0.4 * att
-            : sqiState === 'stabilizing'
+            : measuring && sqiState === 'stabilizing'
               ? 0.18 * att
               : 0;
       ringCorona.style.opacity = baseOp.toFixed(3);
@@ -323,13 +407,20 @@
 
   function paintCue() {
     if (!cueTxt) return;
-    if (phase === 'idle' || phase === 'requesting') {
+    if (phase === 'idle') {
       cueTxt.textContent = t('ppg.cueReady');
+    } else if (phase === 'requesting') {
+      cueTxt.textContent = t('ppg.cueAlign');
     } else if (phase === 'capturing') {
-      if (!fingerDetected) cueTxt.textContent = t('ppg.cueAlign');
-      else if (sqiState === 'good') cueTxt.textContent = t('ppg.cueLocked');
-      else if (sqiState === 'stabilizing') cueTxt.textContent = t('ppg.cueStabilizing');
-      else cueTxt.textContent = t('ppg.cueAlign');
+      if (captureStage === 'aligning') {
+        cueTxt.textContent = fingerDetected ? t('ppg.cueStabilizing') : t('ppg.cueAlign');
+      } else if (sqiState === 'good') {
+        cueTxt.textContent = t('ppg.cueLocked');
+      } else if (sqiState === 'stabilizing') {
+        cueTxt.textContent = t('ppg.cueStabilizing');
+      } else {
+        cueTxt.textContent = t('ppg.cueLocked');
+      }
     } else if (phase === 'accepted') {
       cueTxt.textContent = t('ppg.cueDone');
     } else {
@@ -337,26 +428,52 @@
     }
   }
 
+  function paintLiveBpm() {
+    if (!liveEl) return;
+    const showLive =
+      phase === 'capturing' &&
+      captureStage === 'measuring' &&
+      typeof liveBpm === 'number' &&
+      isFinite(liveBpm);
+    if (showLive) {
+      liveEl.textContent = '· ' + liveBpm + ' bpm';
+      liveEl.dataset.on = 'true';
+    } else {
+      liveEl.dataset.on = 'false';
+      if (phase !== 'capturing') liveEl.textContent = '';
+    }
+  }
+
   function paintUi() {
     if (!bindEls()) return;
     paintRing();
     paintCue();
+    paintLiveBpm();
     if (btnStart) btnStart.hidden = phase !== 'idle';
     if (btnStop) btnStop.hidden = phase !== 'capturing' && phase !== 'requesting';
     if (btnRetry) btnRetry.hidden = phase !== 'rejected' && phase !== 'error';
     if (btnDone) btnDone.hidden = phase !== 'accepted' && phase !== 'rejected' && phase !== 'error';
 
-    if (phase === 'idle' || phase === 'requesting') {
+    if (phase === 'idle') {
       if (valEl) valEl.textContent = String(Math.round(durationSec));
       if (subEl) subEl.textContent = 's';
       if (stateEl) stateEl.textContent = t('ppg.finderWait');
+    } else if (phase === 'requesting') {
+      if (valEl) valEl.textContent = String(Math.round(durationSec));
+      if (subEl) subEl.textContent = 's';
+      if (stateEl) stateEl.textContent = t('ppg.finderAlign');
     } else if (phase === 'capturing') {
-      const rem = Math.max(0, Math.ceil(durationSec - elapsedSec));
+      const rem =
+        captureStage === 'aligning'
+          ? Math.round(durationSec)
+          : Math.max(0, Math.ceil(durationSec - elapsedSec));
       if (valEl) valEl.textContent = String(rem);
       if (subEl) subEl.textContent = 's';
       if (stateEl) {
-        if (!fingerDetected) {
-          stateEl.textContent = t('ppg.finderAlign');
+        if (captureStage === 'aligning') {
+          stateEl.textContent = fingerDetected
+            ? t('ppg.stateStabilizing')
+            : t('ppg.finderAlign');
         } else if (sqiState === 'good') {
           stateEl.textContent = t('ppg.stateGood');
         } else if (sqiState === 'stabilizing') {
@@ -404,30 +521,47 @@
     const S = STAGE_SIZE;
     const cx = S * 0.5;
     const cy = S * 0.5;
+    const apR = APERTURE_SIZE * 0.5;
     const att = isDayTheme ? 0.58 : 1;
     const ink = cachedInk;
+    const measuring = phase === 'capturing' && captureStage === 'measuring';
 
     c.setTransform(fxDpr, 0, 0, fxDpr, 0, 0);
     c.clearRect(0, 0, S, S);
 
-    // 1) Rotating 36-tick astrolabe calibration ring (radius 83..92.5px between aperture & progress arc)
+    // 1) Rotating 36-tick astrolabe calibration ring (radius 91..100.5px between aperture & progress arc)
     const tickCount = 36;
     const baseTickAlpha =
       phase === 'accepted'
-        ? 0.42
-        : phase === 'capturing'
-          ? 0.24 + goodBlend * 0.24 + beatPulse * 0.14
-          : 0.18 + 0.06 * Math.sin(idleBreath * 1.4);
+        ? 0.44
+        : measuring
+          ? 0.25 + goodBlend * 0.24 + beatPulse * 0.14
+          : captureStage === 'aligning'
+            ? 0.26 + 0.06 * Math.sin(idleBreath * 1.6)
+            : 0.19 + 0.06 * Math.sin(idleBreath * 1.4);
+    const sweepEase = openSweep >= 1 ? 1 : 1 - Math.pow(1 - openSweep, 3);
     c.save();
     c.translate(cx, cy);
     c.rotate(dialAngle);
     for (let i = 0; i < tickCount; i++) {
-      const a = (i / tickCount) * Math.PI * 2;
+      const frac = i / tickCount;
+      let sweepMul = 1;
+      let sweepGlow = 0;
+      if (sweepEase < 1) {
+        const d = (sweepEase - frac) * 5.2;
+        if (d <= 0) continue;
+        sweepMul = Math.min(1, d);
+        sweepGlow = Math.max(0, 1 - Math.abs(d - 0.55) * 1.6) * 0.42;
+      }
+      const a = frac * Math.PI * 2 - Math.PI * 0.5;
       const major = i % 3 === 0;
       const cardinal = i % 9 === 0;
-      const r0 = major ? 83 : 85.5;
-      const r1 = cardinal ? 92.5 : major ? 90.5 : 88.5;
-      const alpha = Math.min(0.9, baseTickAlpha * (cardinal ? 1.55 : major ? 1.15 : 0.65));
+      const r0 = major ? 91 : 93.5;
+      const r1 = cardinal ? 100.5 : major ? 98.5 : 96.5;
+      const alpha = Math.min(
+        0.92,
+        (baseTickAlpha * (cardinal ? 1.55 : major ? 1.15 : 0.65) + sweepGlow) * sweepMul
+      );
       c.strokeStyle = 'rgba(' + ink + ',' + alpha.toFixed(3) + ')';
       c.lineWidth = cardinal ? 1.3 : major ? 0.95 : 0.65;
       c.beginPath();
@@ -437,10 +571,48 @@
     }
     c.restore();
 
+    // 2) Optical shutter iris awakening bloom on Start (expanding aperture ring + double hairline light-wave)
+    if (shutterT < 0.999) {
+      const u1 = 1 - Math.pow(1 - shutterT, 3);
+      const rIris = 18 + (apR - 18) * u1;
+      const aIris = Math.sin(Math.min(1, shutterT) * Math.PI) * 0.72 * att;
+      if (aIris > 0.006) {
+        c.strokeStyle = 'rgba(' + ink + ',' + aIris.toFixed(3) + ')';
+        c.lineWidth = 2.0 * (1 - u1 * 0.65);
+        c.beginPath();
+        c.arc(cx, cy, rIris, 0, Math.PI * 2);
+        c.stroke();
+      }
+
+      // Leading double hairline light-wave expanding across astrolabe
+      const rWave1 = 22 + 90 * u1;
+      const aWave1 = (1 - shutterT) * (1 - shutterT) * 0.46 * att;
+      if (aWave1 > 0.005) {
+        c.strokeStyle = 'rgba(' + ink + ',' + aWave1.toFixed(3) + ')';
+        c.lineWidth = 1.05 * (1 - shutterT) + 0.35;
+        c.beginPath();
+        c.arc(cx, cy, rWave1, 0, Math.PI * 2);
+        c.stroke();
+      }
+      if (shutterT > 0.12) {
+        const t2 = Math.min(1, (shutterT - 0.12) / 0.88);
+        const u2 = 1 - Math.pow(1 - t2, 3);
+        const rWave2 = 16 + 86 * u2;
+        const aWave2 = (1 - t2) * (1 - t2) * 0.34 * att;
+        if (aWave2 > 0.005) {
+          c.strokeStyle = 'rgba(' + ink + ',' + aWave2.toFixed(3) + ')';
+          c.lineWidth = 0.85 * (1 - t2) + 0.25;
+          c.beginPath();
+          c.arc(cx, cy, rWave2, 0, Math.PI * 2);
+          c.stroke();
+        }
+      }
+    }
+
     // Subtle breathing aperture calibration halo in idle / aligning
-    if (phase === 'idle' || phase === 'requesting' || (phase === 'capturing' && !fingerDetected)) {
-      const breath = 0.5 + 0.5 * Math.sin(idleBreath * 1.9);
-      const rHalo = 76 + breath * 2.4;
+    if (phase === 'idle' || phase === 'requesting' || captureStage === 'aligning') {
+      const breath = 0.5 + 0.5 * Math.sin(idleBreath * 1.85);
+      const rHalo = apR + 1.2 + breath * 2.4;
       c.strokeStyle = 'rgba(' + ink + ',' + ((0.14 + 0.12 * breath) * att).toFixed(3) + ')';
       c.lineWidth = 0.85;
       c.beginPath();
@@ -448,22 +620,22 @@
       c.stroke();
     }
 
-    // 2) Real-time monochrome PPG waveform ribbon across the lower optical chord (zero numeral overlap)
-    if (phase === 'capturing' && waveSamples.length >= 2 && lockBlend > 0.03) {
-      const apR = APERTURE_SIZE * 0.5 - 2;
+    // 3) Real-time monochrome PPG waveform ribbon across the lower optical chord (cy + 32, zero numeral overlap)
+    if (measuring && waveSamples.length >= 2 && lockBlend > 0.03) {
+      const clipR = apR - 3;
       const chordOffset = 32;
       const waveY = cy + chordOffset;
       const halfSpan = Math.max(
-        24,
-        Math.sqrt(Math.max(0, apR * apR - chordOffset * chordOffset)) - 14
+        28,
+        Math.sqrt(Math.max(0, clipR * clipR - chordOffset * chordOffset)) - 10
       );
       const xStart = cx - halfSpan;
       const xSpan = halfSpan * 2;
-      const amp = 15 * lockBlend;
+      const amp = 16 * lockBlend;
 
       c.save();
       c.beginPath();
-      c.arc(cx, cy, apR, 0, Math.PI * 2);
+      c.arc(cx, cy, clipR, 0, Math.PI * 2);
       c.clip();
 
       // Horizontal datum hairline along the lower chord
@@ -533,12 +705,12 @@
       c.restore();
     }
 
-    // 3) Real peak-triggered concentric heartbeat shockwaves expanding from aperture rim
+    // 4) Real peak-triggered concentric heartbeat shockwaves expanding from aperture rim
     for (let i = 0; i < shockwaves.length; i++) {
       const sw = shockwaves[i];
       const u = Math.max(0, Math.min(1, sw.t));
       const ease = 1 - Math.pow(1 - u, 3);
-      const r = 76 + ease * 39;
+      const r = apR + ease * 40;
       const alpha = (1 - u) * (1 - u) * 0.44 * sw.amp * att;
       if (alpha <= 0.004) continue;
       c.strokeStyle = 'rgba(' + ink + ',' + alpha.toFixed(3) + ')';
@@ -548,12 +720,15 @@
       c.stroke();
     }
 
-    // 4) Concave 4-point starflare corona ignition at 0/90/180/270 deg on progress ring
+    // 5) Concave 4-point starflare corona ignition at 0/90/180/270 deg on progress ring
     const ringR = (86 / 200) * S; // matches SVG r="86" in viewBox="0 0 200 200"
     const starVis = Math.max(goodBlend, acceptBurst);
     if (starVis > 0.02) {
       const baseStarR = 5.5 + goodBlend * 4.5 + beatPulse * 3.4 + acceptBurst * 9.5;
-      const starAlpha = Math.min(1, (0.35 + goodBlend * 0.55 + acceptBurst * 0.45) * (isDayTheme ? 0.78 : 1));
+      const starAlpha = Math.min(
+        1,
+        (0.35 + goodBlend * 0.55 + acceptBurst * 0.45) * (isDayTheme ? 0.78 : 1)
+      );
       c.fillStyle = 'rgba(' + ink + ',' + starAlpha.toFixed(3) + ')';
       for (let q = 0; q < 4; q++) {
         const a = (q * Math.PI) / 2 - Math.PI / 2;
@@ -574,10 +749,14 @@
   }
 
   function needsLoop() {
-    if (!isOpenFlag || document.hidden || isReduced()) return false;
+    if (!isOpenFlag || isClosing || document.hidden || isReduced()) return false;
     if (phase === 'idle' || phase === 'requesting' || phase === 'capturing') return true;
     const pDiff = Math.abs(dispProgress - targetProgress());
     return (
+      openSweep < 1 ||
+      shutterT < 1 ||
+      irisReveal < 1 ||
+      dialVel > 0.01 ||
       acceptBurst > 0.004 ||
       shockwaves.length > 0 ||
       beatPulse > 0.006 ||
@@ -594,32 +773,49 @@
     lastTs = ts;
 
     idleBreath += dt;
-    const speed =
+
+    if (openSweep < 1) {
+      openSweep = Math.min(1, openSweep + dt / OPEN_SWEEP_DUR);
+    }
+    if (shutterT < 1) {
+      shutterT = Math.min(1, shutterT + dt / SHUTTER_DUR);
+    }
+    const prevIris = irisReveal;
+    if (irisReveal < 1) {
+      irisReveal = Math.min(1, irisReveal + dt / IRIS_DUR);
+      if (hasLiveFrame && irisReveal !== prevIris) {
+        presentFinderFrame();
+      }
+    }
+
+    const measuring = phase === 'capturing' && captureStage === 'measuring';
+    const baseSpeed =
       phase === 'accepted'
         ? 0.04
-        : phase === 'capturing'
+        : measuring
           ? sqiState === 'good'
             ? 0.14
             : sqiState === 'stabilizing'
-              ? 0.28
+              ? 0.24
               : 0.18
-          : phase === 'requesting'
-            ? 0.24
+          : captureStage === 'aligning'
+            ? 0.22
             : 0.08;
-    dialAngle = (dialAngle + dt * speed) % (Math.PI * 2);
+    dialVel *= Math.exp(-dt * 3.4);
+    if (dialVel < 0.002) dialVel = 0;
+    dialAngle = (dialAngle + dt * (baseSpeed + dialVel)) % (Math.PI * 2);
 
-    const lockTarget =
-      phase === 'capturing' && fingerDetected
-        ? sqiState === 'good'
-          ? 1
-          : sqiState === 'stabilizing'
-            ? 0.86
-            : 0.62
-        : 0;
-    lockBlend += (lockTarget - lockBlend) * (1 - Math.exp(-dt * (lockTarget > lockBlend ? 5.4 : 4.2)));
+    const lockTarget = measuring
+      ? sqiState === 'good'
+        ? 1
+        : sqiState === 'stabilizing'
+          ? 0.88
+          : 0.72
+      : 0;
+    lockBlend +=
+      (lockTarget - lockBlend) * (1 - Math.exp(-dt * (lockTarget > lockBlend ? 5.2 : 4.2)));
 
-    const goodTarget =
-      (phase === 'capturing' && sqiState === 'good') || phase === 'accepted' ? 1 : 0;
+    const goodTarget = (measuring && sqiState === 'good') || phase === 'accepted' ? 1 : 0;
     goodBlend += (goodTarget - goodBlend) * (1 - Math.exp(-dt * 4.5));
 
     beatPulse *= Math.exp(-dt * 4.8);
@@ -659,9 +855,9 @@
       const base =
         phase === 'accepted'
           ? (0.36 + 0.34 * acceptBurst) * att
-          : sqiState === 'good'
+          : measuring && sqiState === 'good'
             ? (0.26 + 0.14 * ambientWave + 0.24 * beatPulse) * att
-            : sqiState === 'stabilizing'
+            : measuring && sqiState === 'stabilizing'
               ? (0.1 + 0.12 * ambientWave + 0.14 * beatPulse) * att
               : 0;
       const scale =
@@ -695,12 +891,13 @@
 
   async function startCapture() {
     if (!bindEls()) return;
-    if (phase === 'requesting' || phase === 'capturing') return;
+    if (isClosing || phase === 'requesting' || phase === 'capturing') return;
     cancelDismiss();
     readThemeTokens();
     sizeCanvases();
     wipeOpticalBuffers();
     phase = 'requesting';
+    captureStage = 'aligning';
     sqiState = 'poor';
     progress = 0;
     dispProgress = 0;
@@ -710,6 +907,17 @@
     durationSec = DEFAULT_SEC;
     lastResultBpm = null;
     lastErrorCode = '';
+    // Optical shutter iris awakening + orbital spring momentum + radial iris reveal
+    if (isReduced()) {
+      shutterT = 1;
+      irisReveal = 1;
+      dialVel = 0;
+    } else {
+      shutterT = 0;
+      irisReveal = 0;
+      dialVel = 2.6;
+    }
+    if (core.buzz) core.buzz(8);
     applyArcStroke(0);
     paintUi();
     ensureLoop();
@@ -720,7 +928,7 @@
     } catch (_) {
       r = null;
     }
-    if (!isOpenFlag || phase !== 'requesting') {
+    if (!isOpenFlag || isClosing || phase !== 'requesting') {
       if (r && r.ok && r.data && r.data.started === true) {
         try {
           core.api && core.api.ppg && core.api.ppg.stop();
@@ -730,7 +938,10 @@
     }
     if (!r || !r.ok || !r.data || r.data.started !== true) {
       phase = 'error';
+      captureStage = 'done';
       progress = 0;
+      shutterT = 1;
+      irisReveal = 1;
       lastErrorCode =
         r && r.data && r.data.permissionGranted === false ? 'PERMISSION_DENIED' : 'START_FAILED';
       wipeOpticalBuffers();
@@ -746,6 +957,7 @@
       return;
     }
     phase = 'capturing';
+    captureStage = 'aligning';
     paintUi();
     ensureLoop();
   }
@@ -753,8 +965,12 @@
   async function stopCapture() {
     const wasActive = phase === 'capturing' || phase === 'requesting';
     phase = 'idle';
+    captureStage = 'idle';
     sqiState = 'poor';
     progress = 0;
+    elapsedSec = 0;
+    shutterT = 1;
+    irisReveal = 1;
     lastResultBpm = null;
     lastErrorCode = '';
     wipeOpticalBuffers();
@@ -777,7 +993,9 @@
     wipeOpticalBuffers();
 
     isOpenFlag = true;
+    isClosing = false;
     phase = 'idle';
+    captureStage = 'idle';
     sqiState = 'poor';
     progress = 0;
     dispProgress = 0;
@@ -785,6 +1003,10 @@
     liveSqi = 0;
     elapsedSec = 0;
     durationSec = DEFAULT_SEC;
+    openSweep = isReduced() ? 1 : 0;
+    shutterT = 1;
+    irisReveal = 1;
+    dialVel = isReduced() ? 0 : 0.75;
     lastResultBpm = null;
     lastErrorCode = '';
     applyArcStroke(0);
@@ -799,8 +1021,10 @@
       innerEl.style.transformOrigin = '';
     }
 
+    sheet.dataset.closing = 'false';
     sheet.dataset.open = isReduced() ? 'true' : 'false';
     sheet.dataset.phase = 'idle';
+    sheet.dataset.stage = 'idle';
     sheet.dataset.sqi = 'poor';
     sheet.dataset.locked = 'false';
     sheet.hidden = false;
@@ -817,7 +1041,7 @@
     if (!isReduced()) {
       openRaf = requestAnimationFrame(() => {
         openRaf = 0;
-        if (isOpenFlag && sheet) sheet.dataset.open = 'true';
+        if (isOpenFlag && !isClosing && sheet) sheet.dataset.open = 'true';
       });
     }
     ensureLoop();
@@ -829,13 +1053,16 @@
     }
   }
 
-  // Smooth user-initiated dismissal: immediately stops camera & wipes RAM frames,
-  // animates sheet out cleanly, then finishes synchronous close().
+  // Smooth serene eclipse dismissal (~460ms): immediately stops Camera2 & wipes
+  // RAM optical buffers (0ms privacy & torch safety), animates sheet out cleanly,
+  // then finishes synchronous close().
   function dismiss() {
     if (!isOpenFlag) {
       close();
       return;
     }
+    if (isClosing) return;
+
     const wasCapturing = phase === 'capturing' || phase === 'requesting';
     if (wasCapturing) {
       try {
@@ -848,19 +1075,22 @@
       close();
       return;
     }
+    isClosing = true;
+    sheet.dataset.closing = 'true';
     sheet.dataset.open = 'false';
     cancelDismiss();
     dismissTimer = setTimeout(() => {
       dismissTimer = 0;
       close();
-    }, 240);
+    }, DISMISS_MS);
   }
 
-  // Strictly synchronous close & optical buffer wipe.
+  // Strictly synchronous close & optical buffer wipe (used by scrubOnLock & post-dismiss).
   function close() {
     cancelDismiss();
     const wasCapturing = phase === 'capturing' || phase === 'requesting';
     isOpenFlag = false;
+    isClosing = false;
     stopLoop();
     if (wasCapturing) {
       try {
@@ -868,24 +1098,35 @@
       } catch (_) {}
     }
     phase = 'idle';
+    captureStage = 'idle';
     sqiState = 'poor';
     progress = 0;
     dispProgress = 0;
     dispProgressVel = 0;
     liveSqi = 0;
     elapsedSec = 0;
+    openSweep = 1;
+    shutterT = 1;
+    irisReveal = 1;
+    dialVel = 0;
     wipeOpticalBuffers();
     applyArcStroke(0);
     if (ringCorona) {
       ringCorona.style.opacity = '0';
       ringCorona.style.transform = '';
     }
+    if (liveEl) {
+      liveEl.textContent = '';
+      liveEl.dataset.on = 'false';
+    }
     if (sheet) {
       sheet.hidden = true;
       sheet.setAttribute('aria-hidden', 'true');
       sheet.setAttribute('inert', '');
       sheet.dataset.open = 'false';
+      sheet.dataset.closing = 'false';
       sheet.dataset.phase = 'idle';
+      sheet.dataset.stage = 'idle';
       sheet.dataset.sqi = 'poor';
       sheet.dataset.locked = 'false';
     }
@@ -898,14 +1139,18 @@
     lastErrorCode = '';
     if (valEl) valEl.textContent = '';
     if (subEl) subEl.textContent = '';
+    if (liveEl) {
+      liveEl.textContent = '';
+      liveEl.dataset.on = 'false';
+    }
     if (stateEl) stateEl.textContent = '';
     if (cueTxt) cueTxt.textContent = '';
     const wrap = document.getElementById('ppg-entry-wrap');
     if (wrap) wrap.hidden = true;
   }
 
-  function ingestWave(rawWave, detected) {
-    if (!detected || !Array.isArray(rawWave) || rawWave.length === 0) {
+  function ingestWave(rawWave, active) {
+    if (!active || !Array.isArray(rawWave) || rawWave.length === 0) {
       waveSamples.length = 0;
       wavePeakArmed = true;
       return;
@@ -946,16 +1191,10 @@
   }
 
   function onSample(p) {
-    if (!isOpenFlag || (phase !== 'capturing' && phase !== 'requesting') || !p) return;
+    if (!isOpenFlag || isClosing || (phase !== 'capturing' && phase !== 'requesting') || !p) return;
     if (phase === 'requesting') phase = 'capturing';
     if (typeof p.durationMs === 'number' && p.durationMs > 0) {
       durationSec = p.durationMs / 1000;
-    }
-    if (typeof p.elapsedMs === 'number' && p.elapsedMs >= 0) {
-      elapsedSec = p.elapsedMs / 1000;
-    }
-    if (typeof p.progress === 'number' && isFinite(p.progress)) {
-      progress = Math.max(0, Math.min(1, p.progress));
     }
     if (typeof p.liveSqi === 'number' && isFinite(p.liveSqi)) {
       liveSqi = p.liveSqi;
@@ -963,27 +1202,72 @@
     if (p.sqiState === 'good' || p.sqiState === 'stabilizing' || p.sqiState === 'poor') {
       sqiState = p.sqiState;
     }
+    if (typeof p.aeLocked === 'boolean') {
+      aeLocked = p.aeLocked;
+    }
     fingerDetected =
       typeof p.fingerDetected === 'boolean'
         ? p.fingerDetected
         : sqiState === 'good' || sqiState === 'stabilizing';
 
+    const prevStage = captureStage;
+    const nextStage =
+      p.stage === 'aligning' || p.stage === 'measuring'
+        ? p.stage
+        : fingerDetected
+          ? 'measuring'
+          : 'aligning';
+    captureStage = nextStage;
+
+    if (prevStage === 'measuring' && nextStage === 'aligning') {
+      // Dropped back to aligning mid-capture: cleanly reset measurement indicators.
+      progress = 0;
+      elapsedSec = 0;
+      liveBpm = null;
+      waveSamples.length = 0;
+      wavePeakArmed = true;
+    } else if (prevStage !== 'measuring' && nextStage === 'measuring') {
+      if (core.buzz) core.buzz(6);
+      if (!isReduced()) dialVel = Math.max(dialVel, 0.9);
+    }
+
+    if (nextStage === 'aligning') {
+      elapsedSec = 0;
+      progress = 0;
+      liveBpm = null;
+    } else {
+      if (typeof p.elapsedMs === 'number' && p.elapsedMs >= 0) {
+        elapsedSec = p.elapsedMs / 1000;
+      }
+      if (typeof p.progress === 'number' && isFinite(p.progress)) {
+        progress = Math.max(0, Math.min(1, p.progress));
+      }
+      if (typeof p.liveBpm === 'number' && isFinite(p.liveBpm) && p.liveBpm >= 35 && p.liveBpm <= 160) {
+        liveBpm = Math.round(p.liveBpm);
+      } else if (p.liveBpm === null) {
+        liveBpm = null;
+      }
+    }
+
     if (typeof p.lumaFrame === 'string' && p.lumaFrame) {
       decodeLumaFrame(p.lumaFrame, p.lumaSize);
     }
-    ingestWave(p.wave, fingerDetected);
+    ingestWave(p.wave, nextStage === 'measuring' && fingerDetected);
 
     paintUi();
     ensureLoop();
   }
 
   function onResult(p) {
-    if (!isOpenFlag || !p) return;
+    if (!isOpenFlag || isClosing || !p) return;
     const accepted = !!p.accepted;
     phase = accepted ? 'accepted' : 'rejected';
+    captureStage = 'done';
     sqiState = accepted ? 'good' : 'poor';
     progress = accepted ? 1 : 0;
     fingerDetected = false;
+    aeLocked = false;
+    liveBpm = null;
     waveSamples.length = 0;
 
     // Wipe live optical viewfinder RAM immediately when measurement finishes
@@ -1024,10 +1308,13 @@
   }
 
   function onError(p) {
-    if (!isOpenFlag || !p) return;
+    if (!isOpenFlag || isClosing || !p) return;
     phase = 'error';
+    captureStage = 'done';
     sqiState = 'poor';
     progress = 0;
+    shutterT = 1;
+    irisReveal = 1;
     lastResultBpm = null;
     lastErrorCode = (p && p.code) || 'ERROR';
     wipeOpticalBuffers();
@@ -1056,15 +1343,19 @@
           core.api && core.api.ppg && core.api.ppg.stop();
         } catch (_) {}
         phase = 'idle';
+        captureStage = 'idle';
         sqiState = 'poor';
         progress = 0;
         dispProgress = 0;
         dispProgressVel = 0;
+        elapsedSec = 0;
+        shutterT = 1;
+        irisReveal = 1;
         wipeOpticalBuffers();
         applyArcStroke(0);
         paintUi();
       }
-    } else if (!document.hidden && isOpenFlag) {
+    } else if (!document.hidden && isOpenFlag && !isClosing) {
       ensureLoop();
     }
   });
@@ -1082,11 +1373,15 @@
 
   core.on('theme', () => {
     readThemeTokens();
-    if (isOpenFlag) renderFx();
+    if (isOpenFlag) {
+      if (hasLiveFrame) presentFinderFrame();
+      renderFx();
+    }
   });
 
   core.ppg = {
     open,
+    dismiss,
     close,
     scrub,
     isOpen: () => isOpenFlag

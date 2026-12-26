@@ -947,13 +947,13 @@ const I18N_ES = {
   'mucus.insNote': 'Las observaciones físicas recientes ayudaron a afinar esta ventana.',
 
   // ---- #6 PPG con cámara (apagado por defecto, solo Android)
-  'optin.ppgTitle': 'Pulso PPG matutino',
+  'optin.ppgTitle': 'Ritmo matutino',
   'optin.ppgSub': 'Desactivado por defecto · cálculo local sin guardar imagen',
-  'ppg.title': 'Lectura de pulso en reposo',
-  'ppg.entryPill': 'Pulso',
-  'ppg.guide': 'Cubre suavemente la cámara y el flash; quédate inmóvil ~25 s',
+  'ppg.title': 'Ritmo en reposo',
+  'ppg.entryPill': 'Ritmo',
+  'ppg.guide': 'Cubre suavemente la cámara y el flash; quédate inmóvil ~18 s',
   'ppg.finderWait': 'Inicia para abrir el visor monocromo del lente',
-  'ppg.finderAlign': 'Cubre el círculo del lente hasta suavizar la vista',
+  'ppg.finderAlign': 'Cubre el círculo del lente; la cuenta inicia al alinearse',
   'ppg.finderLocked': 'Lente cubierto · siguiendo el pulso',
   'ppg.cueReady': 'Visor listo',
   'ppg.cueAlign': 'Alinea lente',

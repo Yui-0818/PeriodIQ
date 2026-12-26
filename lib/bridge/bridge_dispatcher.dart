@@ -94,7 +94,9 @@ final class BridgeDispatcher {
   StreamSubscription<bool>? _maximizedSub;
   StreamSubscription<PpgRawSample>? _ppgSub;
   final List<double> _ppgRedSamples = <double>[];
+  final List<double> _ppgGreenSamples = <double>[];
   final List<int> _ppgTimestampsMs = <int>[];
+  final List<double> _ppgWaveSamples = <double>[];
   int _ppgTargetDurationMs = 25000;
   int _ppgLastPushMs = -1000;
   int _ppgLastLumaPushMs = -1000;
@@ -102,6 +104,13 @@ final class BridgeDispatcher {
   int _ppgPendingLumaSize = 0;
   int _ppgSessionId = 0;
   bool _ppgFinalizing = false;
+  bool _ppgAligned = false;
+  int? _ppgStableSinceMs;
+  int? _ppgMeasureStartMs;
+  int? _ppgLostFingerSinceMs;
+  double? _ppgLastLiveBpm;
+  double _ppgLastLiveSqi = 0.0;
+  int _ppgLastDspEvalMs = -1000;
   bool _disposed = false;
 
   /// Broadcast stream of asynchronous kernel/window events (`vault:locked`,
@@ -1031,9 +1040,16 @@ final class BridgeDispatcher {
     _ppgPendingLumaFrame = null;
     _ppgPendingLumaSize = 0;
     _ppgFinalizing = false;
+    _ppgAligned = false;
+    _ppgStableSinceMs = null;
+    _ppgMeasureStartMs = null;
+    _ppgLostFingerSinceMs = null;
+    _ppgLastLiveBpm = null;
+    _ppgLastLiveSqi = 0.0;
+    _ppgLastDspEvalMs = -1000;
 
     final Stream<PpgRawSample> stream =
-        service.startCapture(maxDurationSec: rawDuration + 5);
+        service.startCapture(maxDurationSec: 35);
     _ppgSub = stream.listen(
       (PpgRawSample sample) {
         if (_disposed ||
@@ -1042,20 +1058,103 @@ final class BridgeDispatcher {
             !_container.read(vaultSessionProvider).isUnlocked) {
           return;
         }
-        _ppgRedSamples.add(sample.redMean);
-        _ppgTimestampsMs.add(sample.timestampMs);
+        final bool fingerDetected = _isPpgFingerDetected(sample);
+        if (!fingerDetected) {
+          _ppgWaveSamples.clear();
+        } else {
+          _ppgWaveSamples.add(sample.redMean);
+          if (_ppgWaveSamples.length > 48) {
+            _ppgWaveSamples.removeRange(0, _ppgWaveSamples.length - 48);
+          }
+        }
         if (sample.lumaFrame != null && sample.lumaSize > 0) {
           _ppgPendingLumaFrame = sample.lumaFrame;
           _ppgPendingLumaSize = sample.lumaSize;
         }
 
-        if (sample.elapsedMs - _ppgLastPushMs >= 85 ||
-            sample.elapsedMs >= _ppgTargetDurationMs) {
-          _ppgLastPushMs = sample.elapsedMs;
-          _emitPpgLiveSample(sample);
+        bool stageTransitioned = false;
+        if (!_ppgAligned) {
+          if (!fingerDetected) {
+            _ppgStableSinceMs = null;
+            _ppgRedSamples.clear();
+            _ppgGreenSamples.clear();
+            _ppgTimestampsMs.clear();
+          } else {
+            _ppgStableSinceMs ??= sample.elapsedMs;
+            final int stableMs = sample.elapsedMs - _ppgStableSinceMs!;
+            final bool readyToLock = stableMs >= 450 &&
+                (sample.fingerCovered == null ||
+                    sample.aeLocked ||
+                    (sample.saturatedRatio <= 0.08 && stableMs >= 900));
+            if (readyToLock) {
+              _ppgAligned = true;
+              _ppgMeasureStartMs = sample.elapsedMs;
+              _ppgLostFingerSinceMs = null;
+              _ppgLastLiveBpm = null;
+              _ppgLastLiveSqi = 0.0;
+              _ppgLastDspEvalMs = -1000;
+              _ppgRedSamples.clear();
+              _ppgGreenSamples.clear();
+              _ppgTimestampsMs.clear();
+              _ppgRedSamples.add(sample.redMean);
+              if (sample.greenMean != null) {
+                _ppgGreenSamples.add(sample.greenMean!);
+              }
+              _ppgTimestampsMs.add(sample.timestampMs);
+              stageTransitioned = true;
+            }
+          }
+        } else {
+          if (!fingerDetected) {
+            _ppgLostFingerSinceMs ??= sample.elapsedMs;
+            final int lostMs = sample.elapsedMs - _ppgLostFingerSinceMs!;
+            final int measureElapsedMs =
+                (sample.elapsedMs - (_ppgMeasureStartMs ?? sample.elapsedMs))
+                    .clamp(0, _ppgTargetDurationMs);
+            if (lostMs > 2000 && measureElapsedMs < 8000) {
+              _ppgAligned = false;
+              _ppgStableSinceMs = null;
+              _ppgMeasureStartMs = null;
+              _ppgLostFingerSinceMs = null;
+              _ppgLastLiveBpm = null;
+              _ppgLastLiveSqi = 0.0;
+              _ppgLastDspEvalMs = -1000;
+              _ppgRedSamples.clear();
+              _ppgGreenSamples.clear();
+              _ppgTimestampsMs.clear();
+              _ppgWaveSamples.clear();
+              stageTransitioned = true;
+            } else {
+              _ppgRedSamples.add(sample.redMean);
+              if (sample.greenMean != null) {
+                _ppgGreenSamples.add(sample.greenMean!);
+              }
+              _ppgTimestampsMs.add(sample.timestampMs);
+            }
+          } else {
+            _ppgLostFingerSinceMs = null;
+            _ppgRedSamples.add(sample.redMean);
+            if (sample.greenMean != null) {
+              _ppgGreenSamples.add(sample.greenMean!);
+            }
+            _ppgTimestampsMs.add(sample.timestampMs);
+          }
         }
 
-        if (sample.elapsedMs >= _ppgTargetDurationMs) {
+        final int effectiveElapsedMs = _effectivePpgElapsedMs(sample.elapsedMs);
+        final bool reachedTarget =
+            _ppgAligned && effectiveElapsedMs >= _ppgTargetDurationMs;
+        final bool reachedSafetyCutoff = sample.elapsedMs >= 32500;
+
+        if (stageTransitioned ||
+            sample.elapsedMs - _ppgLastPushMs >= 85 ||
+            reachedTarget ||
+            reachedSafetyCutoff) {
+          _ppgLastPushMs = sample.elapsedMs;
+          _emitPpgLiveSample(sample, fingerDetected: fingerDetected);
+        }
+
+        if (reachedTarget || reachedSafetyCutoff) {
           unawaited(_finalizePpgCapture(sessionId));
         }
       },
@@ -1109,41 +1208,91 @@ final class BridgeDispatcher {
     return const <String, Object?>{'stopped': true};
   }
 
-  void _emitPpgLiveSample(PpgRawSample sample) {
-    final bool fingerDetected =
-        sample.redMean >= 60.0 && sample.saturatedRatio < 0.90;
+  static bool _isPpgFingerDetected(PpgRawSample sample) {
+    if (sample.fingerCovered != null) {
+      return sample.fingerCovered!;
+    }
+    return sample.redMean >= 60.0 && sample.saturatedRatio < 0.90;
+  }
+
+  int _effectivePpgElapsedMs(int rawElapsedMs) {
+    if (!_ppgAligned) {
+      return 0;
+    }
+    final int measureStart = _ppgMeasureStartMs ?? 0;
+    if (measureStart <= 600) {
+      return rawElapsedMs;
+    }
+    return (rawElapsedMs - measureStart).clamp(0, _ppgTargetDurationMs);
+  }
+
+  void _emitPpgLiveSample(
+    PpgRawSample sample, {
+    required bool fingerDetected,
+  }) {
     double liveSqi = 0.0;
     if (!fingerDetected) {
       liveSqi = 0.0;
-    } else if (_ppgRedSamples.length >= 150) {
-      final double fs = _estimateFsHz(_ppgTimestampsMs);
-      final int start =
-          _ppgRedSamples.length > 300 ? _ppgRedSamples.length - 300 : 0;
-      final PpgProcessResult res = PpgSignalProcessor.processTrace(
-        _ppgRedSamples.sublist(start),
-        fsHz: fs,
-      );
-      liveSqi = res.sqi;
+      _ppgLastLiveSqi = 0.0;
+      _ppgLastLiveBpm = null;
+      _ppgLastDspEvalMs = -1000;
+    } else if (!_ppgAligned) {
+      liveSqi = (1.0 - sample.saturatedRatio).clamp(0.0, 0.45);
+      _ppgLastLiveSqi = liveSqi;
+    } else if (_ppgRedSamples.length >= 120) {
+      if (_ppgLastDspEvalMs < 0 ||
+          sample.elapsedMs - _ppgLastDspEvalMs >= 450) {
+        _ppgLastDspEvalMs = sample.elapsedMs;
+        final double fs = _estimateFsHz(_ppgTimestampsMs);
+        const int maxWin = 270;
+        final int start =
+            _ppgRedSamples.length > maxWin ? _ppgRedSamples.length - maxWin : 0;
+        final List<double> redSlice = _ppgRedSamples.sublist(start);
+        final List<double>? greenSlice =
+            _ppgGreenSamples.length == _ppgRedSamples.length
+                ? _ppgGreenSamples.sublist(start)
+                : null;
+        final PpgProcessResult res = PpgSignalProcessor.processLiveCapture(
+          redSlice,
+          greenSamples: greenSlice,
+          fsHz: fs,
+        );
+        _ppgLastLiveSqi = res.sqi;
+        if (res.bpm != null &&
+            res.bpm!.isFinite &&
+            res.bpm! >= CycleSignal.ppgBpmMinAccepted &&
+            res.bpm! <= CycleSignal.ppgBpmMaxAccepted &&
+            res.sqi >= 0.55) {
+          _ppgLastLiveBpm = (res.bpm! * 10.0).round() / 10.0;
+        }
+      }
+      liveSqi = _ppgLastLiveSqi;
     } else {
       liveSqi = (1.0 - sample.saturatedRatio).clamp(0.0, 0.55);
+      _ppgLastLiveSqi = liveSqi;
     }
     final String sqiState = liveSqi >= 0.75
         ? 'good'
         : (liveSqi >= 0.40 ? 'stabilizing' : 'poor');
-    final double progress =
-        (sample.elapsedMs / _ppgTargetDurationMs).clamp(0.0, 1.0);
+    final int effectiveElapsedMs = _effectivePpgElapsedMs(sample.elapsedMs);
+    final double progress = _ppgAligned
+        ? (effectiveElapsedMs / _ppgTargetDurationMs).clamp(0.0, 1.0)
+        : 0.0;
     final List<double> wave = _buildLiveWave(
-      _ppgRedSamples,
+      _ppgWaveSamples,
       fingerDetected: fingerDetected,
     );
     final Map<String, Object?> payload = <String, Object?>{
-      'elapsedMs': sample.elapsedMs,
+      'stage': _ppgAligned ? 'measuring' : 'aligning',
+      'elapsedMs': effectiveElapsedMs,
       'durationMs': _ppgTargetDurationMs,
       'progress': progress,
       'liveSqi': liveSqi,
       'sqiState': sqiState,
+      'liveBpm': _ppgAligned ? _ppgLastLiveBpm : null,
       'saturatedRatio': sample.saturatedRatio,
       'fingerDetected': fingerDetected,
+      'aeLocked': sample.aeLocked,
       'redMean': sample.redMean,
       'wave': wave,
     };
@@ -1154,6 +1303,7 @@ final class BridgeDispatcher {
     _ppgPendingLumaSize = 0;
     if (candidateLuma != null && candidateLumaSize > 0) {
       final bool shouldForwardLuma = !fingerDetected ||
+          !_ppgAligned ||
           sqiState != 'good' ||
           (sample.elapsedMs - _ppgLastLumaPushMs >= 300);
       if (shouldForwardLuma) {
@@ -1219,11 +1369,21 @@ final class BridgeDispatcher {
     _ppgFinalizing = true;
 
     final List<double> samplesCopy = List<double>.of(_ppgRedSamples);
+    final List<double> greenCopy = List<double>.of(_ppgGreenSamples);
     final List<int> tsCopy = List<int>.of(_ppgTimestampsMs);
     _ppgRedSamples.clear();
+    _ppgGreenSamples.clear();
     _ppgTimestampsMs.clear();
+    _ppgWaveSamples.clear();
     _ppgPendingLumaFrame = null;
     _ppgPendingLumaSize = 0;
+    _ppgAligned = false;
+    _ppgStableSinceMs = null;
+    _ppgMeasureStartMs = null;
+    _ppgLostFingerSinceMs = null;
+    _ppgLastLiveBpm = null;
+    _ppgLastLiveSqi = 0.0;
+    _ppgLastDspEvalMs = -1000;
 
     final StreamSubscription<PpgRawSample>? sub = _ppgSub;
     _ppgSub = null;
@@ -1238,11 +1398,13 @@ final class BridgeDispatcher {
     }
 
     final double fs = _estimateFsHz(tsCopy);
-    final PpgProcessResult processed = PpgSignalProcessor.processTrace(
+    final PpgProcessResult processed = PpgSignalProcessor.processLiveCapture(
       samplesCopy,
+      greenSamples: greenCopy.length == samplesCopy.length ? greenCopy : null,
       fsHz: fs,
     );
     samplesCopy.clear();
+    greenCopy.clear();
     tsCopy.clear();
 
     final CalendarDate today = _today();
@@ -1301,8 +1463,17 @@ final class BridgeDispatcher {
   void _scrubPpgRamAndCancel() {
     _ppgSessionId += 1;
     _ppgFinalizing = false;
+    _ppgAligned = false;
+    _ppgStableSinceMs = null;
+    _ppgMeasureStartMs = null;
+    _ppgLostFingerSinceMs = null;
+    _ppgLastLiveBpm = null;
+    _ppgLastLiveSqi = 0.0;
+    _ppgLastDspEvalMs = -1000;
     _ppgRedSamples.clear();
+    _ppgGreenSamples.clear();
     _ppgTimestampsMs.clear();
+    _ppgWaveSamples.clear();
     _ppgLastPushMs = -1000;
     _ppgLastLumaPushMs = -1000;
     _ppgPendingLumaFrame = null;

@@ -875,8 +875,8 @@ function boot_today(core, PG) {
         core.buzz(8);
         state.pulse = 1;
         ripple(cx, cy);
-        core.fx({ type: 'ring', x: cx, y: cy, dur: 760 });
-        core.fx({ type: 'bloom', x: cx, y: cy, dur: 560 });
+        core.fx({ type: 'ring', x: cx, y: cy, dur: 900 });
+        core.fx({ type: 'bloom', x: cx, y: cy, dur: 680 });
         if (core.ppg && typeof core.ppg.open === 'function') {
           core.ppg.open({ x: cx, y: cy });
         }

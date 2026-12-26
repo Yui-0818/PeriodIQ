@@ -305,20 +305,25 @@ void main() {
       await pumpEventQueue();
 
       const String validLuma = 'AQIDBAUGBwg=';
-      // 1. Valid lumaFrame + lumaSize
+      final String validLuma64 = 'A' * 5464;
+      // 1. Valid 64x64 Base64 lumaFrame (5464 chars) + lumaSize=64 + RGB/AE fields
       await messenger.handlePlatformMessage(
         eventChannelName,
-        codec.encodeSuccessEnvelope(const <String, Object?>{
+        codec.encodeSuccessEnvelope(<String, Object?>{
           'timestampMs': 100,
           'redMean': 190.0,
+          'greenMean': 95.5,
+          'blueMean': 62.25,
           'saturatedRatio': 0.01,
+          'fingerCovered': true,
+          'aeLocked': true,
           'elapsedMs': 0,
-          'lumaFrame': validLuma,
-          'lumaSize': 32,
+          'lumaFrame': validLuma64,
+          'lumaSize': 64,
         }),
         (_) {},
       );
-      // 2. Oversized lumaFrame (> 4096 chars) -> dropped cleanly
+      // 2. Oversized lumaFrame (> 8192 chars) -> dropped cleanly
       await messenger.handlePlatformMessage(
         eventChannelName,
         codec.encodeSuccessEnvelope(<String, Object?>{
@@ -326,8 +331,8 @@ void main() {
           'redMean': 191.0,
           'saturatedRatio': 0.01,
           'elapsedMs': 90,
-          'lumaFrame': 'A' * 4097,
-          'lumaSize': 32,
+          'lumaFrame': 'A' * 8193,
+          'lumaSize': 64,
         }),
         (_) {},
       );
@@ -372,12 +377,20 @@ void main() {
 
       await pumpEventQueue();
       expect(samples, hasLength(5));
-      expect(samples[0].lumaFrame, validLuma);
-      expect(samples[0].lumaSize, 32);
-      expect(samples[0].toString(), isNot(contains(validLuma)));
+      expect(samples[0].lumaFrame, validLuma64);
+      expect(samples[0].lumaSize, 64);
+      expect(samples[0].greenMean, 95.5);
+      expect(samples[0].blueMean, 62.25);
+      expect(samples[0].fingerCovered, isTrue);
+      expect(samples[0].aeLocked, isTrue);
+      expect(samples[0].toString(), isNot(contains(validLuma64)));
       for (int i = 1; i < 5; i++) {
         expect(samples[i].lumaFrame, isNull);
         expect(samples[i].lumaSize, 0);
+        expect(samples[i].greenMean, isNull);
+        expect(samples[i].blueMean, isNull);
+        expect(samples[i].fingerCovered, isNull);
+        expect(samples[i].aeLocked, isFalse);
       }
 
       await sub.cancel();

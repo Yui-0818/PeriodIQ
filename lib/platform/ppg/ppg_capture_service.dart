@@ -23,6 +23,10 @@ final class PpgRawSample {
     required this.elapsedMs,
     this.lumaFrame,
     this.lumaSize = 0,
+    this.greenMean,
+    this.blueMean,
+    this.fingerCovered,
+    this.aeLocked = false,
   });
 
   final int timestampMs;
@@ -31,6 +35,10 @@ final class PpgRawSample {
   final int elapsedMs;
   final String? lumaFrame;
   final int lumaSize;
+  final double? greenMean;
+  final double? blueMean;
+  final bool? fingerCovered;
+  final bool aeLocked;
 
   @override
   bool operator ==(Object other) =>
@@ -41,7 +49,11 @@ final class PpgRawSample {
           other.saturatedRatio == saturatedRatio &&
           other.elapsedMs == elapsedMs &&
           other.lumaFrame == lumaFrame &&
-          other.lumaSize == lumaSize;
+          other.lumaSize == lumaSize &&
+          other.greenMean == greenMean &&
+          other.blueMean == blueMean &&
+          other.fingerCovered == fingerCovered &&
+          other.aeLocked == aeLocked;
 
   @override
   int get hashCode => Object.hash(
@@ -51,12 +63,18 @@ final class PpgRawSample {
         elapsedMs,
         lumaFrame,
         lumaSize,
+        greenMean,
+        blueMean,
+        fingerCovered,
+        aeLocked,
       );
 
   @override
   String toString() =>
       'PpgRawSample(timestampMs: $timestampMs, redMean: $redMean, '
+      'greenMean: $greenMean, blueMean: $blueMean, '
       'saturatedRatio: $saturatedRatio, elapsedMs: $elapsedMs, '
+      'fingerCovered: $fingerCovered, aeLocked: $aeLocked, '
       'lumaSize: $lumaSize, lumaBytes: ${lumaFrame?.length ?? 0})';
 }
 
@@ -345,13 +363,26 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
     final Object? rawLumaSize = event['lumaSize'];
     if (rawLumaFrame is String &&
         rawLumaFrame.isNotEmpty &&
-        rawLumaFrame.length <= 4096 &&
+        rawLumaFrame.length <= 8192 &&
         rawLumaSize is int &&
         rawLumaSize >= 1 &&
         rawLumaSize <= 64) {
       lumaFrame = rawLumaFrame;
       lumaSize = rawLumaSize;
     }
+
+    double? parseOptionalChannel(Object? raw) {
+      if (raw is! num) return null;
+      final double v = raw.toDouble();
+      if (!v.isFinite) return null;
+      return v.clamp(0.0, 255.0);
+    }
+
+    final double? greenMean = parseOptionalChannel(event['greenMean']);
+    final double? blueMean = parseOptionalChannel(event['blueMean']);
+    final Object? rawFingerCovered = event['fingerCovered'];
+    final bool? fingerCovered = rawFingerCovered is bool ? rawFingerCovered : null;
+    final bool aeLocked = event['aeLocked'] == true;
 
     return PpgRawSample(
       timestampMs: rawTimestamp.toInt(),
@@ -360,6 +391,10 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
       elapsedMs: rawElapsedMs.toInt() < 0 ? 0 : rawElapsedMs.toInt(),
       lumaFrame: lumaFrame,
       lumaSize: lumaSize,
+      greenMean: greenMean,
+      blueMean: blueMean,
+      fingerCovered: fingerCovered,
+      aeLocked: aeLocked,
     );
   }
 }

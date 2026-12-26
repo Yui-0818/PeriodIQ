@@ -303,5 +303,58 @@ void main() {
       expect(RegExp(r'\b(red|green|amber|orange|yellow|lime|emerald)\b', caseSensitive: false)
           .hasMatch(ppgCss), isFalse);
     });
+
+    test('v4.1.0 PPG Visual Choreography: 心率观测 copy, 64x64 clarity, aligning/measuring stages, and graceful dismiss vs sync scrub', () {
+      final String zh = readRepoFile('web_frontend/js/i18n/zh-CN.js');
+      final String en = readRepoFile('web_frontend/js/i18n/en.js');
+      final String es = readRepoFile('web_frontend/js/i18n/es.js');
+      expect(zh, contains("'ppg.entryPill': '心率观测'"));
+      expect(zh, contains("'ppg.title': '心率观测'"));
+      expect(zh, contains("'optin.ppgTitle': '晨起心率观测'"));
+      expect(zh, contains('18 秒'));
+      expect(en, contains("'ppg.entryPill': 'Heart rate'"));
+      expect(en, contains('~18 s'));
+      expect(es, contains("'ppg.entryPill': 'Ritmo'"));
+      expect(es, contains('~18 s'));
+
+      final String html = readRepoFile('web_frontend/index.html');
+      expect(html, contains('id="ppg-live"'));
+      expect(html, contains('data-stage="idle"'));
+      expect(html, contains('data-closing="false"'));
+      expect(html, contains('class="ppg-ret-corner"'));
+
+      final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
+      expect(ppgJs, contains('const DEFAULT_SEC = 18;'));
+      expect(ppgJs, contains('const APERTURE_SIZE = 168;'));
+      expect(ppgJs, contains('const DISMISS_MS = 460;'));
+      expect(ppgJs, contains('ensureOffscreenBuffer(dim)'));
+      expect(ppgJs, contains('lumaHist'));
+      expect(ppgJs, contains("p.stage === 'aligning' || p.stage === 'measuring'"));
+      expect(ppgJs, contains('p.liveBpm'));
+      expect(ppgJs, contains('p.aeLocked'));
+      expect(ppgJs, contains("sheet.dataset.closing = 'true'"));
+      expect(ppgJs, contains('shutterT'));
+      expect(ppgJs, contains('irisReveal'));
+      expect(ppgJs, contains('dismiss,'));
+      expect(ppgJs, contains('function scrub()'));
+
+      final String baseCss = readRepoFile('web_frontend/css/base.css');
+      expect(baseCss, contains('#ppg-sheet[data-stage="aligning"] .ppg-finder{opacity:1;filter:none;transform:scale(1)}'));
+      expect(baseCss, contains('#ppg-sheet[data-stage="aligning"] .ppg-center{opacity:0;transform:scale(.86)}'));
+      expect(baseCss, contains('#ppg-sheet[data-stage="measuring"] .ppg-finder{opacity:.28;filter:blur(6px)'));
+      expect(baseCss, contains('#ppg-sheet[data-closing="true"]'));
+
+      final String appJs = readRepoFile('web_frontend/js/core/app.js');
+      final int topLayerIdx = appJs.indexOf('function topLayer()');
+      expect(topLayerIdx, greaterThan(0));
+      final String topLayerSlice = appJs.substring(topLayerIdx, topLayerIdx + 360);
+      expect(topLayerSlice, contains('core.ppg.dismiss()'),
+          reason: 'Hardware back must invoke graceful core.ppg.dismiss()');
+      final int scrubIdx = appJs.indexOf('const scrubOnLock = function scrubOnLock');
+      expect(scrubIdx, greaterThan(0));
+      final String scrubSlice = appJs.substring(scrubIdx, scrubIdx + 1600);
+      expect(scrubSlice, contains('core.ppg.scrub()'),
+          reason: 'vault:locked scrubOnLock must keep synchronous core.ppg.scrub()');
+    });
   });
 }

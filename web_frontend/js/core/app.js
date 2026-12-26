@@ -876,9 +876,10 @@ const setTheme = function setTheme(themeOrDark, x, y) {
     return true;
   };
   function topLayer() {
-    // -1) Full-screen PPG capture sheet
+    // -1) Full-screen PPG capture sheet (smooth graceful close on user hardware back)
     if (typeof core !== 'undefined' && core.ppg && typeof core.ppg.isOpen === 'function' && core.ppg.isOpen()) {
-      core.ppg.close();
+      if (typeof core.ppg.dismiss === 'function') core.ppg.dismiss();
+      else core.ppg.close();
       return true;
     }
     // 0) Auth portal sub-layers (migration, emergency wipe, etc.)

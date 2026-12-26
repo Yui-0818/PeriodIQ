@@ -31,7 +31,7 @@
 <button id="home" class="chip glass" tabindex="-1" aria-hidden="true" data-i18n="today.back">Back to today</button></div>
 <button id="sw" class="sw glass" data-i18n-attr="aria-label:today.swAria" aria-label="Switch between cycle day and days until period"><i class="thumb"></i><span data-i18n="today.lblCycle">Cycle day</span><span data-i18n="today.until">Until period</span></button>
 <div class="chips" id="chips" role="group" data-i18n-attr="aria-label:today.chipsAria" aria-label="Highlight a segment on the ring"></div>
-<div class="ppg-entry-wrap" id="ppg-entry-wrap" hidden><button type="button" class="ppg-pill glass" id="ppg-trigger" hidden data-i18n-attr="aria-label:ppg.title" aria-label="Resting pulse capture"><svg class="ppg-pill-star" viewBox="-12 -12 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M0-10Q0.55-0.55 10 0 0.55 0.55 0 10-0.55 0.55-10 0-0.55-0.55 0-10Z"/></svg><svg class="ppg-pill-wave" viewBox="0 0 26 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h5.2l2.3-5.2 3.4 8.6 2.4-4.8 1.9 1.4h7.8"/></svg><span class="ppg-pill-lbl" data-i18n="ppg.entryPill">Pulse check</span><i class="ppg-pill-dot" aria-hidden="true"></i></button></div>
+<div class="ppg-entry-wrap" id="ppg-entry-wrap" hidden><button type="button" class="ppg-pill glass" id="ppg-trigger" hidden data-i18n-attr="aria-label:ppg.title" aria-label="Heart rate"><svg class="ppg-pill-star" viewBox="-12 -12 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M0-10Q0.55-0.55 10 0 0.55 0.55 0 10-0.55 0.55-10 0-0.55-0.55 0-10Z"/></svg><svg class="ppg-pill-wave" viewBox="0 0 26 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h5.2l2.3-5.2 3.4 8.6 2.4-4.8 1.9 1.4h7.8"/></svg><span class="ppg-pill-lbl" data-i18n="ppg.entryPill">Heart rate</span><i class="ppg-pill-dot" aria-hidden="true"></i></button></div>
 <section class="grid">
 <article class="card glass" id="k1" data-u><div class="card-hd"><h2 id="c1t"></h2><button type="button" class="info-btn" data-info="k1" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c1s"></div><div class="ticks" id="tk"></div><div class="tl"><span data-i18n="today.todayMark">Today</span><span id="c1e"></span></div><p class="k1-prior" id="k1-prior-note" hidden data-i18n="s1.priorNote">Using initial reference; refines automatically with records</p><button type="button" class="k1-overdue-cta" id="k1-overdue-cta" hidden data-i18n="disrupt.overdueCta">Note unusual factor</button><div class="src-pop glass" hidden data-i18n="today.src1">One tick = one day · statistical interval from local records</div></article>
 <article class="card glass" id="k2" data-d><div class="card-hd"><h2 id="c2t"></h2><button type="button" class="info-btn" data-info="k2" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c2s"></div><div class="fw" id="fw"></div><div class="ov-det" id="k2-ov" hidden><div class="ov-grid"><div class="ov-cell"><span class="ov-k" data-i18n="today.ovSpanLbl">Estimated window</span><b class="ov-v" id="k2-ov-span">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovPeakLbl">Peak day</span><b class="ov-v" id="k2-ov-peak">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovSpreadLbl">Spread</span><b class="ov-v" id="k2-ov-sigma">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovConfLbl">Confidence</span><b class="ov-v" id="k2-ov-conf">—</b></div></div><p class="ov-note" id="k2-ov-note" data-i18n="today.ovStatNote">Estimated statistically from your local cycle history; timing shifts naturally.</p></div><div class="src-pop glass" hidden data-i18n="today.src2">Filled = elapsed · dashed = projected · ring = ovulation</div></article>
@@ -63,7 +63,7 @@
 <button type="button" class="orb-wave" data-s1-reg="moderate" aria-pressed="false"><svg viewBox="0 0 44 14" width="44" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true"><path d="M2 7 Q8 3 14 7 T26 7 T38 7 L42 6.4"/></svg><span data-i18n="s1.regModerate">Some shifts</span></button>
 <button type="button" class="orb-wave" data-s1-reg="irregular" aria-pressed="false"><svg viewBox="0 0 44 14" width="44" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true"><path d="M2 8 Q7 1.5 13 9 T25 4 T35 11 L42 4.5"/></svg><span data-i18n="s1.regIrregular">Variable</span></button>
 </div></div>
-<div class="orb-cal-ppg" id="ppg-optin-row" hidden><button type="button" class="orb-ppg-sw" id="s-ppg" role="switch" aria-checked="false"><span class="orb-ppg-lbl"><b data-i18n="optin.ppgTitle">Morning PPG pulse</b><small data-i18n="optin.ppgSub">Off by default · local-only scalar math, zero frames saved</small></span><span class="orb-ppg-tk" aria-hidden="true"><i></i></span></button></div>
+<div class="orb-cal-ppg" id="ppg-optin-row" hidden><button type="button" class="orb-ppg-sw" id="s-ppg" role="switch" aria-checked="false"><span class="orb-ppg-lbl"><b data-i18n="optin.ppgTitle">Morning heart rate</b><small data-i18n="optin.ppgSub">Off by default · local-only scalar math, zero frames saved</small></span><span class="orb-ppg-tk" aria-hidden="true"><i></i></span></button></div>
 </div></div>
 <p class="unm" id="unm"></p>
 <div class="dpw" id="dpw"><section class="dp glass" id="dp" aria-live="polite"><div class="dpi">
@@ -313,20 +313,21 @@
   </div>
 </div>
 </section>
-<section id="ppg-sheet" class="ppg-sheet" hidden inert aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ppg-title" data-open="false" data-phase="idle" data-sqi="poor" data-locked="false">
+<section id="ppg-sheet" class="ppg-sheet" hidden inert aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ppg-title" data-open="false" data-closing="false" data-phase="idle" data-stage="idle" data-sqi="poor" data-locked="false">
   <div class="ppg-inner glass">
     <header class="ppg-hd">
-      <div class="brand"><b>PeriodIQ</b><small id="ppg-title" data-i18n="ppg.title">Resting pulse capture</small></div>
+      <div class="brand"><b>PeriodIQ</b><small id="ppg-title" data-i18n="ppg.title">Heart rate</small></div>
       <button type="button" class="x" id="ppg-close" data-i18n-attr="aria-label:ui.close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
-    <p class="ppg-guide" data-i18n="ppg.guide">Cover rear camera and flash lightly; stay still for ~25 s</p>
+    <p class="ppg-guide" data-i18n="ppg.guide">Cover rear camera and flash lightly; stay still for ~18 s</p>
     <div class="ppg-stage">
       <div class="ppg-aperture" aria-hidden="true">
         <canvas id="ppg-finder" class="ppg-finder"></canvas>
         <div class="ppg-vignette"></div>
         <svg class="ppg-reticle" viewBox="0 0 120 120">
-          <circle cx="60" cy="60" r="30" stroke-dasharray="3 5"/>
-          <path d="M60 12v14M60 94v14M12 60h14M94 60h14"/>
+          <circle cx="60" cy="60" r="24" stroke-dasharray="2.5 4.5"/>
+          <path d="M60 10v13M60 97v13M10 60h13M97 60h13M54 60h12M60 54v12"/>
+          <path class="ppg-ret-corner" d="M27 38V27h11M93 38V27H82M27 82v11h11M93 82v11H82"/>
         </svg>
       </div>
       <canvas id="ppg-fx" class="ppg-fx" aria-hidden="true"></canvas>
@@ -336,7 +337,8 @@
         <circle id="ppg-ring-arc" class="ppg-ring-arc" cx="100" cy="100" r="86" stroke-dasharray="540.35" stroke-dashoffset="540.35"/>
       </svg>
       <div class="ppg-center">
-        <div class="ppg-readout"><b id="ppg-val">25</b><span id="ppg-sub">s</span></div>
+        <div class="ppg-readout"><b id="ppg-val">18</b><span id="ppg-sub">s</span></div>
+        <div class="ppg-live" id="ppg-live" data-on="false" aria-hidden="true"></div>
       </div>
     </div>
     <div class="ppg-status-strip">

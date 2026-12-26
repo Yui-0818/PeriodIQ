@@ -185,7 +185,7 @@ body:not(.piq-shell) #pg-today .card.glass .src-pop>.gl-sw,body:not(.piq-shell) 
 /* ---- companion orbital PPG star-pill (#ppg-entry-wrap / #ppg-trigger) & banners ---- */
 #pg-today .ppg-entry-wrap{display:flex;justify-content:center;margin:12px 0 0}
 #pg-today .ppg-entry-wrap[hidden],#pg-today .ppg-entry-wrap:has(#ppg-trigger[hidden]){display:none!important}
-#pg-today .ppg-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;min-width:148px;padding:0 18px 0 15px;border:0;border-radius:99px;font-weight:700;font-size:12.5px;letter-spacing:.01em;line-height:1;white-space:nowrap;cursor:pointer;color:rgb(var(--ink));text-shadow:0 0 14px rgba(var(--bg),.55);transition:transform .42s var(--e),background .35s var(--e),opacity .35s var(--e)}
+#pg-today .ppg-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;min-width:136px;padding:0 18px 0 15px;border:0;border-radius:99px;font-weight:700;font-size:12.5px;letter-spacing:.01em;line-height:1;white-space:nowrap;cursor:pointer;color:rgb(var(--ink));text-shadow:0 0 14px rgba(var(--bg),.55);transition:transform .46s var(--e),background .38s var(--e),opacity .38s var(--e)}
 #pg-today .ppg-pill[hidden]{display:none!important}
 #pg-today .ppg-pill:active{transform:scale(.94)}
 #pg-today .ppg-pill:focus-visible{outline:1.5px solid rgb(var(--ink));outline-offset:2px}
