@@ -27,6 +27,7 @@ import '../domain/reminder/reminder_models.dart';
 import '../domain/repositories/repositories.dart';
 import '../domain/rules/cycle_boundary_planner.dart';
 import '../domain/vault/vault_models.dart';
+import '../platform/app_info/app_info_provider.dart';
 import '../platform/file_io/file_io_service.dart';
 import '../platform/ppg/ppg_capture_service.dart';
 import '../platform/window/window_controller.dart';
@@ -905,9 +906,17 @@ final class BridgeDispatcher {
   Future<Map<String, Object?>> _handleSignalsUpsertMucus(
     Map<String, Object?> params,
   ) async {
+    final CalendarDate today = _today();
     final CalendarDate recordedDate = params['recordedDate'] == null
-        ? _today()
+        ? today
         : parseRequiredCalendarDate(params['recordedDate'], 'recordedDate');
+    if (recordedDate != today) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Cervical mucus observation can only be recorded for today.',
+        field: 'recordedDate',
+      );
+    }
     final Object? rawTier = params['tier'];
     final String? tier;
     if (rawTier == null) {
@@ -1414,6 +1423,7 @@ final class BridgeDispatcher {
             : TraceLocalizer.localize(
                 snapshot.predictionTrace!,
                 AppLocalizations(locale),
+                diagnostics: snapshot.traceDiagnostics,
               );
 
     return <String, Object?>{
@@ -1432,6 +1442,7 @@ final class BridgeDispatcher {
           ? null
           : serializeOvulationEstimate(snapshot.ovulationEstimate!),
       'trace': localizedTrace?.toJsonMap(),
+      'traceDiagnostics': snapshot.traceDiagnostics,
       'locale': locale.code,
       'modelVersion': snapshot.modelVersion,
       'activeModalityMask': snapshot.activeModalityMask,
@@ -1459,6 +1470,7 @@ final class BridgeDispatcher {
             : TraceLocalizer.localize(
                 snapshot.predictionTrace!,
                 AppLocalizations(locale),
+                diagnostics: snapshot.traceDiagnostics,
               );
 
     return <String, Object?>{
@@ -1896,8 +1908,15 @@ final class BridgeDispatcher {
   // ---------------------------------------------------------------------------
 
   Future<Map<String, Object?>> _handleAppInfo() async {
-    final String? versionName =
+    final String? rawVersionName =
         await _container.read(appInfoProvider).getVersionName();
+    final String? versionName;
+    if (rawVersionName == null) {
+      versionName = null;
+    } else {
+      final String cleaned = stripBuildMetadata(rawVersionName);
+      versionName = cleaned.isEmpty ? null : cleaned;
+    }
     final WindowController win = _container.read(windowControllerProvider);
     final FileIoService fileIo = _container.read(fileIoServiceProvider);
     final reminder = _container.read(reminderServiceProvider);

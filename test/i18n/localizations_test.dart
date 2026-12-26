@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:periodiq/app/i18n/app_locale.dart';
 import 'package:periodiq/app/i18n/app_localizations.dart';
 import 'package:periodiq/app/i18n/i18n_keys.dart';
+import 'package:periodiq/app/i18n/trace_localizer.dart';
 import 'package:periodiq/core/calendar_date.dart';
+import 'package:periodiq/domain/algo/prediction_result.dart';
 
 void main() {
   group('AppLocale resolution & CLDR plurals', () {
@@ -138,6 +140,91 @@ void main() {
       expect(const AppLocalizations(AppLocale.zhCn).t(I18nKeys.dockHist), '记录');
       expect(const AppLocalizations(AppLocale.es).t(I18nKeys.dockHist), 'Memoria');
       expect(const AppLocalizations(AppLocale.en).t(I18nKeys.dockHist), 'Memory');
+    });
+  });
+
+  group('TraceLocalizer v2 trilingual localization', () {
+    test('localizes v2 trace stages and diagnostics across zh-CN, en, and es', () {
+      const trace = PredictionTrace(
+        steps: <PredictionTraceStep>[
+          PredictionTraceStep(
+            step: 1,
+            name: 'base_log_nig_summary',
+            value: NumericTraceStepValue(28.5),
+            formula: 'Log-NIG(n_eff=5.42, sigma_post=2.10, skip_p1=0.960)',
+            description: 'Adaptive Log-NIG statistical baseline.',
+          ),
+          PredictionTraceStep(
+            step: 2,
+            name: 'multimodal_fusion_summary',
+            value: NumericTraceStepValue(28.8),
+            formula: 'regime=layer1_plus_layer2, mask=21, anchors=cervical_mucus',
+            description: 'Dual-regime multi-signal fusion.',
+          ),
+          PredictionTraceStep(
+            step: 3,
+            name: 'interval_80_summary',
+            value: TextTraceStepValue('26..31'),
+            formula: 'q_lo=26.20, pred=28.80, q_hi=31.40 (round=29)',
+            description: 'Calibrated 80% predictive interval.',
+          ),
+        ],
+        finalPrediction: PredictionTraceSummary(
+          predictedCycleLength: 28.8,
+          confidence: 0.85,
+          std: 2.1,
+          interval: 2.6,
+        ),
+        algorithmStage: 'v2_layer12_cqr',
+        bayesApplied: true,
+        n: 6,
+        modelVersion: 'v2_layer12_cqr',
+      );
+
+      final diagnostics = <String, Object?>{
+        'engineId': 'v2_layer12_cqr',
+        'regime': 'bayesian_layer12',
+        'fallbackLevel': 'L0',
+        'effectiveSampleSize': 5.42,
+        'posterior': <String, Object?>{'muDays': 28.5},
+        'skipTrack': <String, Object?>{'pNormal': 0.96},
+        'changepoint': <String, Object?>{'state': 'monitoring'},
+        'conformalInterval': <String, Object?>{
+          'qLoDays': 26.2,
+          'q50Days': 28.8,
+          'qHiDays': 31.4,
+          'widthDays': 5.2,
+        },
+        'signals': <String, Object?>{
+          's1PriorDays': 29.0,
+          's1Regularity': 'regular',
+          'disruptorMaskedCount': 0,
+          'weightDeltaPct': -0.065,
+          'tzJumpHours': null,
+          'mucusPeakDay': 14,
+          'mucusNarrowed': true,
+          'ppgAcceptedCount': 0,
+        },
+      };
+
+      for (final locale in AppLocale.values) {
+        final l10n = AppLocalizations(locale);
+        final localized = TraceLocalizer.localize(
+          trace,
+          l10n,
+          diagnostics: diagnostics,
+        );
+        expect(localized.steps.length, 3);
+        expect(localized.stageLabel, equals(l10n.t(I18nKeys.insTraceStageV2)));
+        expect(localized.steps[0].name, contains('Log-NIG'));
+        expect(localized.steps[0].description, contains('SkipTrack'));
+        expect(localized.steps[0].description, contains('CUSUM'));
+        expect(localized.steps[1].description, contains('S1'));
+        expect(localized.steps[1].description, contains('#3'));
+        expect(localized.steps[1].description, contains('#5'));
+        expect(localized.steps[2].description, contains('26.2'));
+        expect(localized.steps[2].description, contains('31.4'));
+      }
     });
   });
 }

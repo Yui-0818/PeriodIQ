@@ -590,4 +590,17 @@ abstract final class I18nKeys {
   static const String insTraceStageV2 = 'ins.traceStageV2';
   static const String insTraceStageHybrid = 'ins.traceStageHybrid';
   static const String insTraceStageFallback = 'ins.traceStageFallback';
+  static const String insTraceV2Step1Name = 'ins.traceV2Step1Name';
+  static const String insTraceV2Step1Desc = 'ins.traceV2Step1Desc';
+  static const String insTraceV2Step2Name = 'ins.traceV2Step2Name';
+  static const String insTraceV2Step2Desc = 'ins.traceV2Step2Desc';
+  static const String insTraceV2Step3Name = 'ins.traceV2Step3Name';
+  static const String insTraceV2Step3Desc = 'ins.traceV2Step3Desc';
+  static const String insTraceCpStable = 'ins.traceCpStable';
+  static const String insTraceCpMonitoring = 'ins.traceCpMonitoring';
+  static const String insTraceCpSoftReset = 'ins.traceCpSoftReset';
+  static const String insTraceRegimeL12 = 'ins.traceRegimeL12';
+  static const String insTraceRegimeHybrid = 'ins.traceRegimeHybrid';
+  static const String insTraceRegimeFallback = 'ins.traceRegimeFallback';
+  static const String insTraceSignalsNone = 'ins.traceSignalsNone';
 }

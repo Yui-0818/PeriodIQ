@@ -623,4 +623,20 @@ const Map<String, String> dictEs = <String, String>{
   I18nKeys.insTraceStageV2: 'Multiseñal de doble régimen',
   I18nKeys.insTraceStageHybrid: 'Calibración híbrida residual',
   I18nKeys.insTraceStageFallback: 'Respaldo estadístico seguro',
+  I18nKeys.insTraceV2Step1Name: 'Posterior Log-NIG y deriva',
+  I18nKeys.insTraceV2Step1Desc:
+      'Media posterior {mu} d · Kish n_eff {nEff} · SkipTrack normal {pNorm}% · CUSUM {cp}',
+  I18nKeys.insTraceV2Step2Name: 'Fusión multiseñal',
+  I18nKeys.insTraceV2Step2Desc:
+      'Régimen {regime} · señales activas {signals} · estimación {val} d',
+  I18nKeys.insTraceV2Step3Name: 'Intervalo conforme CQR-r 80%',
+  I18nKeys.insTraceV2Step3Desc:
+      'Rango conforme 80% {lo}–{hi} d · ancho {width} d · desv. {std} d',
+  I18nKeys.insTraceCpStable: 'estable',
+  I18nKeys.insTraceCpMonitoring: 'en vigilancia',
+  I18nKeys.insTraceCpSoftReset: 'reinicio suave',
+  I18nKeys.insTraceRegimeL12: 'Capa bayesiana 1+2',
+  I18nKeys.insTraceRegimeHybrid: 'ML híbrido maduro',
+  I18nKeys.insTraceRegimeFallback: 'Respaldo seguro',
+  I18nKeys.insTraceSignalsNone: 'solo base de ciclos',
 };

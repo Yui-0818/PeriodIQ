@@ -12,6 +12,7 @@ import 'package:periodiq/core/py_math.dart';
 import 'package:periodiq/core/sha256_pure.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/adaptive_model_state.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/adaptive_v2_engine.dart';
+import 'package:periodiq/domain/algo/adaptive_v2/cusum_hawkins.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/log_nig_welford.dart';
 import 'package:periodiq/domain/algo/algo_ovulation.dart';
 import 'package:periodiq/domain/algo/cycle_prediction_engine.dart';
@@ -20,6 +21,7 @@ import 'package:periodiq/domain/algo/hybrid/cqr_mondrian.dart';
 import 'package:periodiq/domain/algo/hybrid/hybrid_edge_ai_engine.dart';
 import 'package:periodiq/domain/algo/hybrid/piqb_v1_reader.dart';
 import 'package:periodiq/domain/algo/hybrid/stat_v1_emergency.dart';
+import 'package:periodiq/domain/algo/hybrid/treeshap_cube.dart';
 import 'package:periodiq/domain/algo/prediction_context.dart';
 import 'package:periodiq/domain/algo/prediction_result.dart';
 import 'package:periodiq/domain/algo/statistical_prediction_engine.dart';
@@ -808,6 +810,19 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
       conf: conf,
     );
 
+    final traceDiagnostics = _buildTraceDiagnostics(
+      state: state,
+      snap: snap,
+      l12: l12,
+      finalPred: finalPred,
+      effectiveModel: effectiveModel,
+      sortedCycles: sorted,
+      onboarding: safe.onboardingPrior,
+      wDelta: wDelta,
+      tzJump: tzJump,
+      featVec: featVec,
+    );
+
     return PredictionResult(
       predictedDate: predDate,
       windowLower: lowerDate,
@@ -825,8 +840,162 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
         'ppg_shift_detected': l12.ppgShift?.shiftDetected ?? false,
         'fused_anchor_sources': l12.fusedAnchorSources,
         'regime': l12.regime,
+        'trace_diagnostics': traceDiagnostics,
       },
     );
+  }
+
+  static double _finiteOrZero(double v) => v.isFinite ? v : 0.0;
+
+  Map<String, Object?> _buildTraceDiagnostics({
+    required AdaptiveModelState state,
+    required AdaptivePredictionSnapshot snap,
+    required MultiModalPredictionResult l12,
+    required Stage6FinalPrediction finalPred,
+    required String effectiveModel,
+    required List<CycleV2> sortedCycles,
+    required OnboardingPrior? onboarding,
+    required double wDelta,
+    required double tzJump,
+    required FeatureVectorV2 featVec,
+  }) {
+    final bool isFallback =
+        finalPred.degradationLevel == DegradationLevel.level1AdaptiveFallback ||
+            finalPred.degradationLevel == DegradationLevel.level2StatV1Emergency ||
+            bundleLoadError != null;
+    final String regime = finalPred.degradationLevel == DegradationLevel.level0Hybrid
+        ? 'mature_hybrid_ml'
+        : (isFallback ? 'fallback' : 'bayesian_layer12');
+
+    final String fallbackLevel;
+    if (finalPred.degradationLevel == DegradationLevel.level2StatV1Emergency) {
+      fallbackLevel = 'L2';
+    } else if (finalPred.degradationLevel ==
+            DegradationLevel.level1AdaptiveFallback ||
+        bundleLoadError != null) {
+      fallbackLevel = 'L1';
+    } else if (finalPred.degradationLevel == DegradationLevel.level0Hybrid ||
+        (calibrator != null && state.validCount >= 3)) {
+      fallbackLevel = 'L0';
+    } else {
+      fallbackLevel = 'L0-B';
+    }
+
+    final double rawHermite = config.gateMode == 'smooth_n4_6'
+        ? l12.dualRegimeGate
+        : snap.mlGateG;
+    final String cpStateName = switch (state.changepointStateEnum) {
+      ChangepointState.calm => 'stable',
+      ChangepointState.watch => 'monitoring',
+      ChangepointState.softReset => 'soft_reset',
+    };
+
+    final bool cqrCalibrated = !isFallback &&
+        (finalPred.cqrBucket >= 0 ||
+            (calibrator != null && state.validCount >= 3));
+
+    final int disruptorMaskedCount =
+        sortedCycles.where((CycleV2 c) => c.disruptorFlags != 0).length;
+
+    final List<Map<String, Object?>> treeShap = <Map<String, Object?>>[];
+    final FrozenResidualBundle? activeBundle = bundle;
+    final Stage5CalibratedCqr? s5 = finalPred.s5Ref;
+    if (finalPred.degradationLevel == DegradationLevel.level0Hybrid &&
+        activeBundle != null &&
+        activeBundle.leafWeights != null &&
+        s5 != null) {
+      final shap = TreeShapCube.compute(activeBundle, featVec.values);
+      final dual = TreeShapCube.dualChannelDecomposition(
+        shap,
+        gGate: finalPred.gGate,
+        wMl: finalPred.wMl,
+        rhoClamp50: s5.s4.s3.rhoClamp50,
+        wStat: s5.s4.s3.s2.s1.qHiStat - s5.s4.s3.s2.s1.qLoStat,
+        cScale: s5.cScale,
+        qLoCqrFactor: s5.qLoFactor,
+        qHiCqrFactor: s5.qHiFactor,
+        wPreWidth: math.max(
+          s5.s4.qPreSorted.$3 - s5.s4.qPreSorted.$1,
+          _fusionCfg.minCqrWidth,
+        ),
+        permRaw: s5.s4.permRaw,
+      );
+      for (var f = 0;
+          f < kFeatureKeysV2.length && f < dual.pointPhi.length;
+          f++) {
+        final double contrib = dual.pointPhi[f];
+        if (contrib.isFinite && contrib.abs() >= 1e-4) {
+          treeShap.add(<String, Object?>{
+            'feature': kFeatureKeysV2[f],
+            'contributionDays': PyMath.roundTo(contrib, 4),
+          });
+        }
+      }
+      treeShap.sort((Map<String, Object?> a, Map<String, Object?> b) {
+        final double va = (a['contributionDays']! as double).abs();
+        final double vb = (b['contributionDays']! as double).abs();
+        return vb.compareTo(va);
+      });
+    }
+
+    final double qLo = _finiteOrZero(PyMath.roundTo(finalPred.lowerContinuous, 4));
+    final double q50 = _finiteOrZero(PyMath.roundTo(finalPred.predContinuous, 4));
+    final double qHi = _finiteOrZero(PyMath.roundTo(finalPred.upperContinuous, 4));
+    final double width = _finiteOrZero(PyMath.roundTo(math.max(0.0, qHi - qLo), 4));
+
+    return Map<String, Object?>.unmodifiable(<String, Object?>{
+      'engineId': effectiveModel,
+      'regime': regime,
+      'fallbackLevel': fallbackLevel,
+      'sampleCount': state.validCount,
+      'effectiveSampleSize': _finiteOrZero(PyMath.roundTo(snap.nEff, 4)),
+      'hermiteGate': _finiteOrZero(PyMath.roundTo(rawHermite, 4)),
+      'posterior': Map<String, Object?>.unmodifiable(<String, Object?>{
+        'muDays': _finiteOrZero(PyMath.roundTo(math.exp(state.muN), 4)),
+        'priorMuDays': _finiteOrZero(PyMath.roundTo(math.exp(state.mu0), 4)),
+        'sigmaDays': _finiteOrZero(PyMath.roundTo(snap.sigmaPost, 4)),
+        'logMuN': _finiteOrZero(PyMath.roundTo(state.muN, 6)),
+        'logSigmaPost': _finiteOrZero(PyMath.roundTo(snap.sPredLog, 6)),
+      }),
+      'skipTrack': Map<String, Object?>.unmodifiable(<String, Object?>{
+        'pNormal': _finiteOrZero(PyMath.roundTo(snap.pSingleCycle, 6)),
+        'pSkipped': _finiteOrZero(PyMath.roundTo(snap.pMissedCycle, 6)),
+      }),
+      'changepoint': Map<String, Object?>.unmodifiable(<String, Object?>{
+        'state': cpStateName,
+        'resetCount': state.cpResetCount,
+        'sPos': _finiteOrZero(PyMath.roundTo(state.cpSPos, 4)),
+        'sNeg': _finiteOrZero(PyMath.roundTo(state.cpSNeg, 4)),
+        'sVar': _finiteOrZero(PyMath.roundTo(state.cpSVar, 4)),
+      }),
+      'conformalInterval': Map<String, Object?>.unmodifiable(<String, Object?>{
+        'targetCoverage': 0.80,
+        'qLoDays': qLo,
+        'q50Days': q50,
+        'qHiDays': qHi,
+        'widthDays': width,
+        'tier': cqrCalibrated ? 'calibrated' : 'uncalibrated',
+      }),
+      'signals': Map<String, Object?>.unmodifiable(<String, Object?>{
+        's1PriorDays': onboarding?.typicalCycleDays,
+        's1Regularity': onboarding?.selfRegularity,
+        'disruptorMaskedCount': disruptorMaskedCount,
+        'weightDeltaPct':
+            wDelta.isFinite ? PyMath.roundTo(wDelta, 4) : null,
+        'weightShiftWidened': wDelta.isFinite && wDelta.abs() >= 0.05,
+        'tzJumpHours':
+            (tzJump.isFinite && tzJump > 0.0) ? PyMath.roundTo(tzJump, 2) : null,
+        'mucusPeakDay':
+            l12.mucusPeak?.confirmed == true ? l12.mucusPeak!.peakCd : null,
+        'mucusNarrowed': l12.mucusPeak?.confirmed ?? false,
+        'ppgRhrDeltaBpm':
+            (l12.ppgShift != null && l12.ppgShift!.lutealDeltaBpm.isFinite)
+                ? PyMath.roundTo(l12.ppgShift!.lutealDeltaBpm, 2)
+                : null,
+        'ppgAcceptedCount': l12.ppgShift?.nTotalAccepted ?? 0,
+      }),
+      'treeShap': List<Map<String, Object?>>.unmodifiable(treeShap),
+    });
   }
 
   PredictionTrace _buildTrace({

@@ -212,13 +212,43 @@ void main() {
       final listWeights = await h.call('weights.list');
       expect(((listWeights.result! as Map)['logs']! as List).length, 2);
 
-      // #5 opt-in mucus.
-      final mucusRes = await h.call('signals.upsertMucus', <String, Object?>{
-        'recordedDate': '2026-12-14',
+      // #5 Today-only cervical mucus: works directly on today even with legacy toggle off.
+      final mucusTodayRes = await h.call('signals.upsertMucus', <String, Object?>{
+        'recordedDate': '2026-12-15',
         'tier': 'eggwhite',
       });
-      expect(mucusRes.ok, isTrue);
-      expect((mucusRes.result! as Map)['deleted'], isFalse);
+      expect(mucusTodayRes.ok, isTrue);
+      expect((mucusTodayRes.result! as Map)['deleted'], isFalse);
+
+      // Clear today's mucus entry cleanly.
+      final mucusClearRes = await h.call('signals.upsertMucus', <String, Object?>{
+        'recordedDate': '2026-12-15',
+        'tier': null,
+      });
+      expect(mucusClearRes.ok, isTrue);
+      expect((mucusClearRes.result! as Map)['deleted'], isTrue);
+
+      // Re-record today's mucus entry (defaults to today when recordedDate omitted).
+      final mucusDefaultRes = await h.call('signals.upsertMucus', <String, Object?>{
+        'tier': 'sticky',
+      });
+      expect(mucusDefaultRes.ok, isTrue);
+      expect((mucusDefaultRes.result! as Map)['deleted'], isFalse);
+
+      // Past and future dates must be rejected cleanly with VALIDATION_ERROR.
+      final mucusPastRes = await h.call('signals.upsertMucus', <String, Object?>{
+        'recordedDate': '2026-12-14',
+        'tier': 'dry',
+      });
+      expect(mucusPastRes.ok, isFalse);
+      expect(mucusPastRes.error?.code, BridgeErrorCode.validationError);
+
+      final mucusFutureRes = await h.call('signals.upsertMucus', <String, Object?>{
+        'recordedDate': '2026-12-16',
+        'tier': 'dry',
+      });
+      expect(mucusFutureRes.ok, isFalse);
+      expect(mucusFutureRes.error?.code, BridgeErrorCode.validationError);
 
       // #4 TZ jump: baseline +480, small shift +540 (1h -> no jump), big shift +120 (7h -> prompt).
       final tzBase = await h.call('signals.reportTimezone', <String, Object?>{
@@ -247,6 +277,24 @@ void main() {
       expect(snapMap['modelVersion'], 'v2_layer12_cqr');
       expect(snapMap['weightShiftWidened'], isTrue);
       expect(snapMap['tzJumpPrompt'], isNotNull);
+
+      final diag = snapMap['traceDiagnostics']! as Map<String, Object?>;
+      expect(diag['engineId'], 'v2_layer12_cqr');
+      expect(diag['regime'], 'bayesian_layer12');
+      expect(diag['fallbackLevel'], anyOf('L0', 'L0-B'));
+      expect(diag['sampleCount'], 0);
+      expect((diag['effectiveSampleSize'] as num).isFinite, isTrue);
+      expect((diag['hermiteGate'] as num).isFinite, isTrue);
+      final sigs = diag['signals']! as Map<String, Object?>;
+      expect(sigs['s1PriorDays'], 28.0);
+      expect(sigs['s1Regularity'], 'regular');
+      expect(sigs['disruptorMaskedCount'], 1);
+      expect((sigs['weightDeltaPct'] as num).toDouble(), closeTo(-0.0833, 1e-3));
+      expect(sigs['weightShiftWidened'], isTrue);
+      // Same-day TZ upserts replace the single (2026-12-15, tz_offset_min) row,
+      // so computeTzShiftHours sees 1 row (0.0h -> null) until a multi-day span exists.
+      expect(sigs['tzJumpHours'], isNull);
+      expect(diag['treeShap'], isEmpty);
 
       // Dismiss stops prompt and persists ONLY opaque token on disk.
       final dismissRes =

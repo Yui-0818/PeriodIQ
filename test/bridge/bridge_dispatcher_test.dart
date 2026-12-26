@@ -1354,7 +1354,7 @@ void main() {
           h.dispatcher.events.listen(events.add);
       addTearDown(sub.cancel);
 
-      // app.info (dynamic version, zero hardcoded version)
+      // app.info (dynamic version, strips +buildMetadata while preserving prerelease)
       final BridgeResponse info = await h.call('app.info');
       expect(info.ok, isTrue);
       final Map<String, Object?> infoMap = info.result! as Map<String, Object?>;
@@ -1365,6 +1365,22 @@ void main() {
       expect(infoMap['supportsNativeShare'], isTrue);
       expect(infoMap['supportsReminders'], isTrue);
       expect(infoMap['supportsTiltSensor'], isFalse);
+
+      // Build metadata stripping (+41 -> stripped, prerelease -rc.1+41 -> -rc.1)
+      final _Harness hBuild = _createHarness(versionName: '9.9.9+41');
+      addTearDown(hBuild.dispose);
+      final BridgeResponse infoBuild = await hBuild.call('app.info');
+      expect(infoBuild.ok, isTrue);
+      expect((infoBuild.result! as Map<String, Object?>)['versionName'], '9.9.9');
+
+      final _Harness hPreBuild = _createHarness(versionName: '9.9.9-rc.1+41');
+      addTearDown(hPreBuild.dispose);
+      final BridgeResponse infoPreBuild = await hPreBuild.call('app.info');
+      expect(infoPreBuild.ok, isTrue);
+      expect(
+        (infoPreBuild.result! as Map<String, Object?>)['versionName'],
+        '9.9.9-rc.1',
+      );
 
       // window.* & window:maximizedChanged stream
       expect((await h.call('window.minimize')).ok, isTrue);

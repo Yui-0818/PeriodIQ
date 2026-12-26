@@ -79,6 +79,7 @@ final class CycleDataSnapshot {
     this.mucusNarrowed = false,
     this.ppgShiftDetected = false,
     this.tzJumpPrompt,
+    this.traceDiagnostics,
   });
 
   final bool loaded;
@@ -109,6 +110,7 @@ final class CycleDataSnapshot {
   final bool mucusNarrowed;
   final bool ppgShiftDetected;
   final TzJumpPrompt? tzJumpPrompt;
+  final Map<String, Object?>? traceDiagnostics;
 
   List<Cycle> get cyclesDesc => cyclesAsc.reversed.toList(growable: false);
 
@@ -167,6 +169,8 @@ final class CycleDataSnapshot {
     bool? ppgShiftDetected,
     TzJumpPrompt? tzJumpPrompt,
     bool clearTzJumpPrompt = false,
+    Map<String, Object?>? traceDiagnostics,
+    bool clearTraceDiagnostics = false,
   }) {
     return CycleDataSnapshot(
       loaded: loaded ?? this.loaded,
@@ -211,6 +215,9 @@ final class CycleDataSnapshot {
       ppgShiftDetected: ppgShiftDetected ?? this.ppgShiftDetected,
       tzJumpPrompt:
           clearTzJumpPrompt ? null : (tzJumpPrompt ?? this.tzJumpPrompt),
+      traceDiagnostics: clearTraceDiagnostics
+          ? null
+          : (traceDiagnostics ?? this.traceDiagnostics),
     );
   }
 }
@@ -336,6 +343,11 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
           rawWeightDelta.abs() >= 0.05;
       final bool mucusNarrowed = meta['mucus_peak_confirmed'] == true;
       final bool ppgShiftDetected = meta['ppg_shift_detected'] == true;
+      final Object? rawDiagnostics = meta['trace_diagnostics'];
+      final Map<String, Object?>? traceDiagnostics =
+          rawDiagnostics is Map<String, Object?>
+              ? Map<String, Object?>.unmodifiable(rawDiagnostics)
+              : null;
 
       final TzJumpPrompt? effectiveTzPrompt = _reconcileTzJumpPrompt(
         existing: state.tzJumpPrompt,
@@ -374,6 +386,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         mucusNarrowed: mucusNarrowed,
         ppgShiftDetected: ppgShiftDetected,
         tzJumpPrompt: effectiveTzPrompt,
+        traceDiagnostics: traceDiagnostics,
       );
       unawaited(ref.read(devicePrefsProvider.notifier).rescheduleReminders());
     } on DomainError catch (e) {
@@ -486,6 +499,13 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
     required CalendarDate recordedDate,
     required String? tier,
   }) async {
+    if (recordedDate != today) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Cervical mucus observation can only be recorded for today.',
+        field: 'recordedDate',
+      );
+    }
     final CycleSignalRepository repo = ref.read(cycleSignalRepositoryProvider);
     if (tier == null) {
       await repo.deleteSignal(

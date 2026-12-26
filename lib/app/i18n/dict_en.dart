@@ -611,4 +611,20 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.insTraceStageV2: 'Dual-regime multi-signal',
   I18nKeys.insTraceStageHybrid: 'Hybrid residual calibration',
   I18nKeys.insTraceStageFallback: 'Safe statistical fallback',
+  I18nKeys.insTraceV2Step1Name: 'Log-NIG posterior & drift',
+  I18nKeys.insTraceV2Step1Desc:
+      'Posterior mean {mu} d · Kish n_eff {nEff} · SkipTrack normal {pNorm}% · CUSUM {cp}',
+  I18nKeys.insTraceV2Step2Name: 'Multi-signal fusion',
+  I18nKeys.insTraceV2Step2Desc:
+      'Regime {regime} · active signals {signals} · fused estimate {val} d',
+  I18nKeys.insTraceV2Step3Name: 'CQR-r 80% conformal interval',
+  I18nKeys.insTraceV2Step3Desc:
+      '80% conformal range {lo}–{hi} d · width {width} d · std {std} d',
+  I18nKeys.insTraceCpStable: 'stable',
+  I18nKeys.insTraceCpMonitoring: 'monitoring',
+  I18nKeys.insTraceCpSoftReset: 'soft reset',
+  I18nKeys.insTraceRegimeL12: 'Bayesian Layer 1+2',
+  I18nKeys.insTraceRegimeHybrid: 'Mature Hybrid ML',
+  I18nKeys.insTraceRegimeFallback: 'Safe fallback',
+  I18nKeys.insTraceSignalsNone: 'cycle baseline only',
 };

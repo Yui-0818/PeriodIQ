@@ -5,6 +5,17 @@
 
 import 'package:flutter/services.dart';
 
+/// Strips `+buildMetadata` from a SemVer string while preserving prerelease
+/// suffixes (e.g. `4.1.0+41` -> `4.1.0`, `4.1.0-test+41` -> `4.1.0-test`).
+String stripBuildMetadata(String raw) {
+  final String trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return '';
+  }
+  final int plusIndex = trimmed.indexOf('+');
+  return plusIndex < 0 ? trimmed : trimmed.substring(0, plusIndex).trim();
+}
+
 /// Platform-isolated contract exposing the native packaged application version
 /// (`V4-I04`: single source of truth from `pubspec.yaml` via native runner).
 abstract interface class AppInfoProvider {
@@ -30,8 +41,8 @@ final class MethodChannelAppInfoProvider implements AppInfoProvider {
       if (version == null) {
         return null;
       }
-      final String trimmed = version.trim();
-      return trimmed.isEmpty ? null : trimmed;
+      final String stripped = stripBuildMetadata(version);
+      return stripped.isEmpty ? null : stripped;
     } on MissingPluginException {
       return null;
     } on PlatformException {

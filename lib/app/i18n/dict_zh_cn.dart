@@ -550,4 +550,19 @@ const Map<String, String> dictZhCn = <String, String>{
   I18nKeys.insTraceStageV2: '双体制多信号预测',
   I18nKeys.insTraceStageHybrid: '混合残差校准阶段',
   I18nKeys.insTraceStageFallback: '稳健回退阶段',
+  I18nKeys.insTraceV2Step1Name: 'Log-NIG 后验与漂移状态',
+  I18nKeys.insTraceV2Step1Desc:
+      '后验均值 {mu} 天 · Kish 有效样本 {nEff} · SkipTrack 常规概率 {pNorm}% · CUSUM {cp}',
+  I18nKeys.insTraceV2Step2Name: '多信号融合推算',
+  I18nKeys.insTraceV2Step2Desc: '体制 {regime} · 活跃信号 {signals} · 融合点估计 {val} 天',
+  I18nKeys.insTraceV2Step3Name: 'CQR-r 80% 校准区间',
+  I18nKeys.insTraceV2Step3Desc:
+      '80% 校准区间 {lo}–{hi} 天 · 宽度 {width} 天 · 后验离散度 {std} 天',
+  I18nKeys.insTraceCpStable: '稳定',
+  I18nKeys.insTraceCpMonitoring: '漂移监测',
+  I18nKeys.insTraceCpSoftReset: '已软重置',
+  I18nKeys.insTraceRegimeL12: 'Bayesian 第 1+2 层',
+  I18nKeys.insTraceRegimeHybrid: '成熟混合 ML',
+  I18nKeys.insTraceRegimeFallback: '稳健统计回退',
+  I18nKeys.insTraceSignalsNone: '仅基础周期序列',
 };
