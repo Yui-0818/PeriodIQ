@@ -88,7 +88,7 @@ const I18N_ES = {
 
   // ---- auth y portal de bóveda
   'auth.sky': 'Your sky',
-  'auth.welcome': 'Regreso',
+  'auth.welcome': 'Anotar hoy',
   'auth.unlockSub': 'Ingresa tu clave para abrir el cielo.',
   'auth.begin': 'Comienzo',
   'auth.setupSub': 'Define una clave que sea solo tuya.',

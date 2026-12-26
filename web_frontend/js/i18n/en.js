@@ -88,7 +88,7 @@ const I18N_EN = {
 
   // ---- auth & vault portal
   'auth.sky': 'Your sky',
-  'auth.welcome': 'Return',
+  'auth.welcome': 'Note today',
   'auth.unlockSub': 'Enter your key to open your sky.',
   'auth.begin': 'Begin',
   'auth.setupSub': 'Set a key that belongs only to you.',

@@ -346,10 +346,8 @@ body:not(.piq-shell) #pg-ins:has(#x-forecast .x-fc-h:is(:focus-visible,:active))
 #x-trace-btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border:1px solid rgba(var(--ink),.28);border-radius:99px;background:rgba(var(--ink),.04);color:inherit;font-size:12px;font-weight:700;letter-spacing:.04em;cursor:pointer;transition:background .3s var(--e),border-color .3s var(--e)}
 #x-trace-btn:hover,#x-trace-btn[aria-expanded=true]{background:rgba(var(--ink),.1);border-color:rgb(var(--ink))}
 #x-trace-btn:focus-visible{outline:2px solid rgb(var(--ink));outline-offset:3px}
-#x-trace-body{margin-top:14px;padding:0 20px;display:flow-root;border-radius:22px;font-size:12px;line-height:1.55}
+#x-trace-body{margin-top:14px;padding:16px 20px 20px;display:flow-root;border-radius:22px;font-size:12px;line-height:1.55}
 #x-trace-body[hidden]{display:none}
-#x-trace-body>:first-child{margin-top:16px}
-#x-trace-body>:last-child{margin-bottom:16px}
 .x-trace-meta,.x-trace-empty{margin:0}
 .x-trace-meta{display:flex;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--hairline,rgba(var(--ink),.14));font-size:11px;font-weight:400;letter-spacing:.04em;opacity:.72;font-variant-numeric:tabular-nums}
 .x-trace-meta::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;background:rgb(var(--ink));box-shadow:0 0 8px rgba(var(--ink),.75)}

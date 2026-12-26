@@ -88,7 +88,7 @@ const I18N_ZH_CN = {
 
   // ---- auth 与密保门户
   'auth.sky': 'Your sky',
-  'auth.welcome': '归来',
+  'auth.welcome': '今天记点什么',
   'auth.unlockSub': '输入密匙，轻启星穹。',
   'auth.begin': '启幕',
   'auth.setupSub': '设一道只属于你的密匙。',

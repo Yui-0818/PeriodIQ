@@ -102,7 +102,7 @@ const Map<String, String> dictZhCn = <String, String>{
   // ---- vault
   I18nKeys.vaultSetupTitle: '启幕',
   I18nKeys.vaultSetupSub: '设一道只属于你的密匙',
-  I18nKeys.vaultUnlockTitle: '归来',
+  I18nKeys.vaultUnlockTitle: '今天记点什么',
   I18nKeys.vaultUnlockSub: '输入密匙，轻启星穹',
   I18nKeys.vaultNicknameLabel: '昵称',
   I18nKeys.vaultNicknameHint: '选填 · 仅留在本机',

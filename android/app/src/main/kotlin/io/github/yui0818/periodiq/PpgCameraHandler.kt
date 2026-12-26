@@ -58,6 +58,7 @@ class PpgCameraHandler(
         private const val REQUEST_CAMERA_PERMISSION = 4301
         private const val HARD_THERMAL_CUTOFF_SEC = 35
         private const val HARD_THERMAL_CUTOFF_MS = 35_000L
+        private const val AE_SETTLE_LOCK_MS = 1_500L
         private const val DEFAULT_DURATION_SEC = 30
         private const val ROI_SIZE = 64
         private const val SATURATION_THRESHOLD = 254.0
@@ -89,6 +90,7 @@ class PpgCameraHandler(
 
     private var durationStopRunnable: Runnable? = null
     private var thermalCutoffRunnable: Runnable? = null
+    private var aeLockRunnable: Runnable? = null
 
     init {
         methodChannel.setMethodCallHandler(this)
@@ -409,16 +411,39 @@ class PpgCameraHandler(
                     return
                 }
                 try {
-                    val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                    val warmupRequest = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                         addTarget(surface)
                         set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
                         set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
                         set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
-                        set(CaptureRequest.CONTROL_AE_LOCK, true)
-                        set(CaptureRequest.CONTROL_AWB_LOCK, true)
+                        set(CaptureRequest.CONTROL_AE_LOCK, false)
+                        set(CaptureRequest.CONTROL_AWB_LOCK, false)
                         set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
                     }.build()
-                    session.setRepeatingRequest(request, null, handler)
+                    session.setRepeatingRequest(warmupRequest, null, handler)
+
+                    val lockTask = Runnable {
+                        val stillActive = synchronized(lock) {
+                            !disposed && capturing && sessionId == captureSessionId && captureSession === session
+                        }
+                        if (!stillActive) return@Runnable
+                        runCatching {
+                            val lockedRequest = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                addTarget(surface)
+                                set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+                                set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+                                set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
+                                set(CaptureRequest.CONTROL_AE_LOCK, true)
+                                set(CaptureRequest.CONTROL_AWB_LOCK, true)
+                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                            }.build()
+                            session.setRepeatingRequest(lockedRequest, null, handler)
+                        }
+                    }
+                    synchronized(lock) {
+                        aeLockRunnable = lockTask
+                    }
+                    handler.postDelayed(lockTask, AE_SETTLE_LOCK_MS)
                 } catch (ex: Throwable) {
                     stopCaptureInternal(
                         emitCode = "CAMERA_ERROR",
@@ -514,8 +539,10 @@ class PpgCameraHandler(
         val oldDevice: CameraDevice?
         val oldReader: ImageReader?
         val oldThread: HandlerThread?
+        val oldHandler: Handler?
         val oldDurationTask: Runnable?
         val oldThermalTask: Runnable?
+        val oldAeLockTask: Runnable?
         val sink: EventChannel.EventSink?
 
         synchronized(lock) {
@@ -525,8 +552,10 @@ class PpgCameraHandler(
             oldDevice = cameraDevice
             oldReader = imageReader
             oldThread = cameraThread
+            oldHandler = cameraHandler
             oldDurationTask = durationStopRunnable
             oldThermalTask = thermalCutoffRunnable
+            oldAeLockTask = aeLockRunnable
             sink = eventSink
 
             captureSession = null
@@ -536,8 +565,12 @@ class PpgCameraHandler(
             cameraHandler = null
             durationStopRunnable = null
             thermalCutoffRunnable = null
+            aeLockRunnable = null
         }
 
+        if (oldAeLockTask != null && oldHandler != null) {
+            oldHandler.removeCallbacks(oldAeLockTask)
+        }
         if (oldDurationTask != null) {
             mainHandler.removeCallbacks(oldDurationTask)
         }

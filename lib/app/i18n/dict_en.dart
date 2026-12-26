@@ -116,7 +116,7 @@ const Map<String, String> dictEn = <String, String>{
   // ---- vault
   I18nKeys.vaultSetupTitle: 'Begin',
   I18nKeys.vaultSetupSub: 'Set a key that belongs only to you',
-  I18nKeys.vaultUnlockTitle: 'Return',
+  I18nKeys.vaultUnlockTitle: 'Note today',
   I18nKeys.vaultUnlockSub: 'Enter your key to open the sky',
   I18nKeys.vaultNicknameLabel: 'Nickname',
   I18nKeys.vaultNicknameHint: 'Optional · stays on this device',

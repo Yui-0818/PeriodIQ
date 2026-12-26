@@ -117,7 +117,7 @@ const Map<String, String> dictEs = <String, String>{
   // ---- vault
   I18nKeys.vaultSetupTitle: 'Comienzo',
   I18nKeys.vaultSetupSub: 'Define una clave que sea solo tuya',
-  I18nKeys.vaultUnlockTitle: 'Regreso',
+  I18nKeys.vaultUnlockTitle: 'Anotar hoy',
   I18nKeys.vaultUnlockSub: 'Ingresa tu clave para abrir el cielo',
   I18nKeys.vaultNicknameLabel: 'Apodo',
   I18nKeys.vaultNicknameHint: 'Opcional · solo en este dispositivo',
