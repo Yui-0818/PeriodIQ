@@ -1,0 +1,143 @@
+{
+  "bundle_schema_version": "1.0.0",
+  "model_id": "hybrid_mq_cb_sr_d4_t100_l2_15_w16",
+  "model_version": "1.0.0",
+  "engine_id": "hybrid_edge_ai_v1",
+  "base_engine_id": "statistical_adaptive_v2",
+  "min_host_domain_semver": "4.0.1",
+  "max_host_domain_major": 4,
+  "tree_spec": {
+    "family": "catboost_oblivious",
+    "quantiles": [
+      0.1,
+      0.5,
+      0.9
+    ],
+    "num_trees": 100,
+    "depth": 4,
+    "threshold_dtype": "float32",
+    "leaf_dtype": "float32",
+    "split_operator": "gt_f32",
+    "bit_order": "lsb_depth_0",
+    "has_leaf_weights": true
+  },
+  "feature_schema": [
+    {
+      "slot": 0,
+      "key": "stat.lag1_dev",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "recent_rhythm",
+      "fallback_value": null
+    },
+    {
+      "slot": 1,
+      "key": "stat.sd_raw_eb",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "variability",
+      "fallback_value": null
+    },
+    {
+      "slot": 2,
+      "key": "stat.cld_med",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "variability",
+      "fallback_value": null
+    },
+    {
+      "slot": 3,
+      "key": "stat.n_eff",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "history_depth",
+      "fallback_value": null
+    },
+    {
+      "slot": 4,
+      "key": "stat.anom_rate",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "variability",
+      "fallback_value": null
+    },
+    {
+      "slot": 5,
+      "key": "profile.age_years",
+      "source": "profile",
+      "signal_kind": "numeric",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "age_prior",
+      "fallback_value": null
+    },
+    {
+      "slot": 6,
+      "key": "profile.age_is_missing",
+      "source": "profile",
+      "signal_kind": "flag",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "zero_one",
+      "family": "age_prior",
+      "fallback_value": 1.0
+    }
+  ],
+  "calibration_summary": {
+    "method": "hybrid_mondrian_scaled_two_sided_cqr_r",
+    "bucket_feature": "stat.sd_raw_eb",
+    "num_buckets": 3,
+    "target_coverage": 0.8,
+    "gating_type": "cubic_hermite_n_eff",
+    "clamp_sigma_mult": 1.5,
+    "sigma_ml_floor_ratio": 0.55,
+    "lambda_var": 0.2
+  },
+  "artifacts": {
+    "weights_file": "weights.piqb",
+    "weights_size_bytes": 24792,
+    "weights_sha256": "c8d9589b1e01cab01680c79c0f849f68c7da3728927d367ec5024a320a5c4222"
+  },
+  "canary_self_test": {
+    "input_f32": [
+      -1.5,
+      2.8,
+      2.0,
+      6.0,
+      0.05,
+      29.0,
+      0.0
+    ],
+    "expected_raw_q": [
+      -2.9355590353250136,
+      0.2987384488224052,
+      7.485602224129252
+    ],
+    "tolerance": 1e-12
+  },
+  "provenance": {
+    "clean_room_verified": true,
+    "training_sources": [
+      "synthetic_biphasic_v1",
+      "utah_creighton_cc_by_nc"
+    ],
+    "exported_utc": "2026-12-25T07:07:32Z"
+  }
+}

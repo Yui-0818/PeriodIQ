@@ -143,22 +143,44 @@ final class DevicePrefs {
   final bool tiltParallaxEnabled;
   final WindowCloseAction windowCloseAction;
   final ReminderSettings reminders;
+  final bool cervicalMucusEnabled;
+  final bool ppgEnabled;
+  final int? lastTzOffsetMin;
+  final String? dismissedTzPromptCycleStart;
 
   const DevicePrefs({
     this.tiltParallaxEnabled = true,
     this.windowCloseAction = WindowCloseAction.exit,
     this.reminders = const ReminderSettings(),
+    this.cervicalMucusEnabled = false,
+    this.ppgEnabled = false,
+    this.lastTzOffsetMin,
+    this.dismissedTzPromptCycleStart,
   });
 
   DevicePrefs copyWith({
     bool? tiltParallaxEnabled,
     WindowCloseAction? windowCloseAction,
     ReminderSettings? reminders,
+    bool? cervicalMucusEnabled,
+    bool? ppgEnabled,
+    int? lastTzOffsetMin,
+    bool clearLastTzOffsetMin = false,
+    String? dismissedTzPromptCycleStart,
+    bool clearDismissedTzPromptCycleStart = false,
   }) {
     return DevicePrefs(
       tiltParallaxEnabled: tiltParallaxEnabled ?? this.tiltParallaxEnabled,
       windowCloseAction: windowCloseAction ?? this.windowCloseAction,
       reminders: reminders ?? this.reminders,
+      cervicalMucusEnabled: cervicalMucusEnabled ?? this.cervicalMucusEnabled,
+      ppgEnabled: ppgEnabled ?? this.ppgEnabled,
+      lastTzOffsetMin: clearLastTzOffsetMin
+          ? null
+          : (lastTzOffsetMin ?? this.lastTzOffsetMin),
+      dismissedTzPromptCycleStart: clearDismissedTzPromptCycleStart
+          ? null
+          : (dismissedTzPromptCycleStart ?? this.dismissedTzPromptCycleStart),
     );
   }
 
@@ -168,13 +190,21 @@ final class DevicePrefs {
       other is DevicePrefs &&
           tiltParallaxEnabled == other.tiltParallaxEnabled &&
           windowCloseAction == other.windowCloseAction &&
-          reminders == other.reminders;
+          reminders == other.reminders &&
+          cervicalMucusEnabled == other.cervicalMucusEnabled &&
+          ppgEnabled == other.ppgEnabled &&
+          lastTzOffsetMin == other.lastTzOffsetMin &&
+          dismissedTzPromptCycleStart == other.dismissedTzPromptCycleStart;
 
   @override
   int get hashCode => Object.hash(
         tiltParallaxEnabled,
         windowCloseAction,
         reminders,
+        cervicalMucusEnabled,
+        ppgEnabled,
+        lastTzOffsetMin,
+        dismissedTzPromptCycleStart,
       );
 }
 
