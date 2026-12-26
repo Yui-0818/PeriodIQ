@@ -1,17 +1,17 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="PeriodIQ v4.0.0 Banner" width="100%" />
+<img src="assets/banner.png" alt="PeriodIQ v4.1.0 Banner" width="100%" />
 
 <br />
 
 # PeriodIQ
 
 **私密、离线、全库加密。**
-一款面向 **Android** 与 **Windows** 的本地优先、零联网经期节律时计与统计预测工具。
+一款面向 **Android** 与 **Windows** 的本地优先、零联网经期节律时计与双体制预测工具。
 
-[![Release](https://img.shields.io/badge/版本-v4.0.0-111111)](#下载与校验)
-[![Android](https://img.shields.io/badge/Android-4.0.0%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#下载与校验)
-[![Windows](https://img.shields.io/badge/Windows-4.0.0%20(x64)-0078D6?logo=windows&logoColor=white)](#下载与校验)
+[![Release](https://img.shields.io/badge/版本-v4.1.0-111111)](#下载与校验)
+[![Android](https://img.shields.io/badge/Android-4.1.0%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#下载与校验)
+[![Windows](https://img.shields.io/badge/Windows-4.1.0%20(x64)-0078D6?logo=windows&logoColor=white)](#下载与校验)
 [![Encryption](https://img.shields.io/badge/加密-SQLCipher%20v4%20(sqlite3mc)-0F766E)](#安全与架构)
 [![Network](https://img.shields.io/badge/网络-零%20INTERNET%20权限-18181B)](PRIVACY.md)
 [![License](https://img.shields.io/badge/协议-PolyForm%20Noncommercial%201.0.0-E11D48)](LICENSE)
@@ -58,9 +58,9 @@
 
 ## 为什么选择 PeriodIQ？
 
-市面上绝大多数经期工具将最私密的健康记录上传至云端服务器，夹带广告或行为追踪，并要求强制登录。**PeriodIQ v4.0.0 从底层架构确保你的数据始终加密留在自己的设备上，彻底脱离网络。**
+市面上绝大多数经期工具将最私密的健康记录上传至云端服务器，夹带广告或行为追踪，并要求强制登录。**PeriodIQ v4.1.0 从底层架构确保你的数据始终加密留在自己的设备上，彻底脱离网络。**
 
-| 隐私与安全承诺 | PeriodIQ v4.0.0 | 常见云端经期应用 |
+| 隐私与安全承诺 | PeriodIQ v4.1.0 | 常见云端经期应用 |
 |---|---|---|
 | **存储与加密** | 100% 本机 SQLite，`sqlite3mc` SQLCipher v4 全库物理加密 + 信封 DEK（`600,000` 次 PBKDF2-HMAC-SHA256） | 远程云端服务器（通常对服务商可见） |
 | **Android 联网权限** | **无**（不声明 `INTERNET`，锁定 `allowBackup="false"`，Privacy Gate v2 强制核验） | 完整联网与后台同步 |
@@ -80,9 +80,10 @@
   - 两层信封密钥派生采用 **600,000 次 PBKDF2-HMAC-SHA256**（Android 端由 NDK 纯 C JNI `libpiq_pbkdf2.so` 加速并保留 Conscrypt 兜底；Windows 端在后台 Isolate 内经 `bcrypt.dll` FFI 加速）。
   - 彻底移除注册、用户名与云端 Token，仅需本地昵称与密保口令；「免密保查看」开启须经双步强确认，关闭时冷启动即锁、切后台满 `300` 秒自动上锁并经 `vault:locked` 同步清零内核 RAM 与 WebView DOM。
   - 锁屏态提供高门槛 5 点清空重置逃生口（零找回后门），并支持旧版 v3 明文 `app.db` 自动无损迁移（校验一致后覆零销毁旧库）。
-- **贝叶斯收缩 + EMA 预测引擎（`lib/domain/algo/`）**：
-  - 纯 Dart 实现的贝叶斯收缩与指数移动平均（EMA）统计预测引擎，提供前向滚动回测偏差分析与完整算法推算轨迹。
-  - 经 **71 组黄金向量** 与 **38 项配置常量** 全量校验（数值误差 `<= 1e-9`，Trace 逐字对齐），支持 `test/algo/golden_vector_cli.dart` 纯 Dart 命令行直验。
+- **PeriodIQ ML v2.0.0 双体制多信号预测引擎（`lib/domain/algo/`）**：
+  - 默认采用经校准验证的双体制引擎（`v2_layer12_cqr`），离线模型资产随包置于 `assets/models/v2.0.0/`，支持五级 Fail-Closed 自动回退至 `AdaptiveV2` / `stat-v1`。
+  - 冻结的 v1 统计基线仍通过全部 **71 组黄金向量** 与 **38 项配置常量**（`<= 1e-9`）；同时通过 **500 组 `adaptive_v2`**、**500 组 `hybrid` + 104 组 TreeSHAP**、**500 组 `v2_multimodal`** 与 **100 组 PPG** 黄金向量回归。
+  - 在死守 3 秒极简主流程前提下，提供 **6 项零硬件可选渐进式披露信号**：可一键跳过冷启动先验（`S1`）、折叠式 1-tap 周期干扰标记（`#1`）、静默相对体重轨迹（`#3`，零身高/BMI 列）、零权限被动整数时区偏移跳变提示（`#4`，零 GPS）、默认关闭的三档日常自然观察（`#5`），以及默认关闭且仅 Android 可用的 Camera2 后置镜头晨起 PPG 采样（`#6`，`SQI >= 0.75` 与 `40..110 bpm` Fail-Closed 门禁、35s 热保护断电、纯内存标量 ROI、严格单色星盘环、Windows 自动隐藏）。
   - 严格过滤 `7..90` 天范围外的异常周期以免污染统计均值，导入备份时完整保留既有历史回测结果。
 - **克制、去两性化的表达边界**：
   - 三语全量清退「安全期 / 易孕期」等表述，统一收敛为克制的 **排卵期 / 排卵日** 标记，常规日期留白，统计详情保持非生殖导向。
@@ -107,10 +108,10 @@
 
 | 平台 | 版本 | 成品文件 | 系统要求 |
 |---|---|---|---|
-| **Android（arm64-v8a）** | `4.0.0`（`versionCode 40`） | `app-arm64-v8a-release.apk` | Android 8.0+（API 26+），64 位 ARM（推荐） |
-| **Android（armeabi-v7a）** | `4.0.0`（`versionCode 40`） | `app-armeabi-v7a-release.apk` | Android 8.0+（API 26+），32 位 ARM |
-| **Android（x86_64）** | `4.0.0`（`versionCode 40`） | `app-x86_64-release.apk` | Android 8.0+（API 26+），x86_64 / 模拟器 |
-| **Windows（x64 绿色包）** | `4.0.0` | `PeriodIQ-v4.0.0-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime |
+| **Android（arm64-v8a）** | `4.1.0`（`versionCode 41`） | `app-arm64-v8a-release.apk` | Android 8.0+（API 26+），64 位 ARM（推荐） |
+| **Android（armeabi-v7a）** | `4.1.0`（`versionCode 41`） | `app-armeabi-v7a-release.apk` | Android 8.0+（API 26+），32 位 ARM |
+| **Android（x86_64）** | `4.1.0`（`versionCode 41`） | `app-x86_64-release.apk` | Android 8.0+（API 26+），x86_64 / 模拟器 |
+| **Windows（x64 绿色包）** | `4.1.0` | `PeriodIQ-v4.1.0-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime |
 
 ### 完整性校验
 
@@ -118,7 +119,7 @@
 
 ```powershell
 # Windows（PowerShell）
-Get-FileHash .\PeriodIQ-v4.0.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\PeriodIQ-v4.1.0-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash
@@ -151,13 +152,14 @@ PeriodIQ-v4/
 ├─ web_frontend/            # 统一 HTML/CSS/ES Module/Canvas 前端 + 本地 Inter woff2 子集字体
 ├─ lib/
 │  ├─ main.dart             # Headless 内核入口
-│  ├─ core/                 # CalendarDate 与对齐 Python 语义的数值基元
-│  ├─ domain/               # 纯 Dart 实体、业务门禁、提醒排程与 algo/（7 个统计模块）
-│  ├─ data/                 # sqlite3mc SQLCipher v4、信封加密、JSON/CSV 编解码、AES-GCM 快照、v3 迁移器
-│  ├─ platform/             # 原生抽象层（secure_store、crypto、file_io、reminder、sensor、storage、window、app_info）
+│  ├─ core/                 # CalendarDate、对齐 Python 的数值基元、SHA-256 与纯 Dart PPG 解算器
+│  ├─ domain/               # 纯 Dart 实体、业务门禁、提醒排程与 algo/（v1 + ML v2.0.0）
+│  ├─ data/                 # SQLCipher Schema v2、信封加密、JSON/CSV 编解码、AES-GCM 快照、v3 迁移器
+│  ├─ platform/             # 原生抽象层（secure_store、crypto、file_io、ppg、reminder、sensor、storage、window、app_info）
 │  ├─ app/                  # 无头 Riverpod 内核依赖、状态管理与三语本地化
-│  └─ bridge/               # 进程内 BridgeDispatcher（52 RPC 方法 / 9 命名空间）与 HeadlessBridgeHost
-├─ android/                 # Kotlin WebViewAssetLoader 宿主、NDK 纯 C libpiq_pbkdf2.so、SAF、提醒与 Privacy Gate v2
+│  └─ bridge/               # 进程内 BridgeDispatcher（62 RPC 方法 / 5 事件）与 HeadlessBridgeHost
+├─ assets/models/v2.0.0/    # 离线验证的 ML v2.0.0 运行时资产（SHA-256 锁定）
+├─ android/                 # Kotlin WebViewAssetLoader 宿主、可选 Camera2 PPG（CAMERA required=false）、NDK libpiq_pbkdf2.so、SAF、提醒与 Privacy Gate v2
 ├─ windows/                 # Win32/DWM 无边框壳、WebView2 虚拟主机、托盘常驻与 BCrypt FFI 通道
 ├─ design/logos/            # 品牌图标母版源
 └─ test/                    # 架构、隐私、三语、Bridge、数据、平台及 71 组黄金向量测试

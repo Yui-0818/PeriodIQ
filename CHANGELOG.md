@@ -23,6 +23,13 @@ Multi-signal, dual-regime prediction upgrade (**PeriodIQ ML v2.0.0**) preserving
   - Added 10 unlocked-only JSON-RPC methods (`62` total) and 3 PPG push events (`ppg:sample`, `ppg:result`, `ppg:error`); all new RPCs return `UNAUTHORIZED` while locked.
   - All 4 lock/wipe paths synchronously stop active PPG capture, scrub RAM waveforms/caches, and broadcast `vault:locked`.
 
+### Distribution / 分发产物
+
+- `app-arm64-v8a-release.apk` (recommended for modern Android devices)
+- `app-armeabi-v7a-release.apk`
+- `app-x86_64-release.apk`
+- `PeriodIQ-v4.1.0-windows-x64.zip`
+
 ---
 
 ## v4.0.0 (Android `versionCode 40` / Windows x64) — 2026-12-19
