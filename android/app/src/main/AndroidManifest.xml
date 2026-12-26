@@ -1,7 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Only 2 strictly required offline reminder permissions (zero network/exact-alarm permissions). -->
+    <!-- Only 2 strictly required offline reminder permissions + opt-in PPG camera (zero network/location permissions). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"

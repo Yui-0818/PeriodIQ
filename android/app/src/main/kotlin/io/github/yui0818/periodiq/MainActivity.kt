@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private var fileIoHandler: FileIoHandler? = null
     private var tiltSensorHandler: TiltSensorHandler? = null
     private var reminderHandler: ReminderHandler? = null
+    private var ppgCameraHandler: PpgCameraHandler? = null
 
     private lateinit var rootView: FrameLayout
     private lateinit var webView: WebView
@@ -190,6 +191,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             onTiltSample = { x, y -> pushTilt(x, y) }
         }
         reminderHandler = ReminderHandler(this, messenger)
+        ppgCameraHandler = PpgCameraHandler(this, messenger)
 
         val channel = MethodChannel(messenger, BRIDGE_CHANNEL)
         channel.setMethodCallHandler(this)
@@ -716,7 +718,13 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
+    override fun onPause() {
+        ppgCameraHandler?.onHostPause()
+        super.onPause()
+    }
+
     override fun onStop() {
+        ppgCameraHandler?.onHostPause()
         if (bridgeReady) {
             bridgeChannel?.invokeMethod("hostLifecycle", "paused")
         }
@@ -775,6 +783,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         if (reminderHandler?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
             return
         }
+        if (ppgCameraHandler?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
+            return
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
@@ -804,6 +815,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         tiltSensorHandler = null
         reminderHandler?.shutdown()
         reminderHandler = null
+        ppgCameraHandler?.shutdown()
+        ppgCameraHandler = null
         flutterEngine?.destroy()
         flutterEngine = null
         super.onDestroy()
