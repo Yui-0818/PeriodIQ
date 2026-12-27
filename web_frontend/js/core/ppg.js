@@ -16,11 +16,11 @@
 
   const CIRC = 2 * Math.PI * 86;
   const DEFAULT_SEC = 18;
+  const BEAD_COUNT = 18;
   const STAGE_SIZE = 252;
   const APERTURE_SIZE = 168;
   const MAX_WAVE_LEN = 48;
   const BEAT_REFRACTORY_MS = 420;
-  const STAR_WAIST = 0.055; // concave 4-point starflare (<= 0.06 per design DNA)
   const DISMISS_MS = 760;
   const OPEN_SWEEP_DUR = 1.35;
   const SHUTTER_DUR = 0.95;
@@ -538,16 +538,17 @@
     }
   }
 
-  function drawStar4(c, x, y, r, waistFactor) {
-    const w = r * waistFactor;
-    c.beginPath();
-    c.moveTo(x, y - r);
-    c.quadraticCurveTo(x + w, y - w, x + r, y);
-    c.quadraticCurveTo(x + w, y + w, x, y + r);
-    c.quadraticCurveTo(x - w, y + w, x - r, y);
-    c.quadraticCurveTo(x - w, y - w, x, y - r);
-    c.closePath();
-    c.fill();
+  function emitSkyWave() {
+    if (isReduced() || !core || typeof core.wave !== 'function') return;
+    const target = stageEl || innerEl;
+    if (target && typeof target.getBoundingClientRect === 'function') {
+      const r = target.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        core.wave(r.left + r.width * 0.5, r.top + r.height * 0.5);
+        return;
+      }
+    }
+    core.wave(window.innerWidth * 0.5, window.innerHeight * 0.48);
   }
 
   function renderFx() {
@@ -564,47 +565,64 @@
     c.setTransform(fxDpr, 0, 0, fxDpr, 0, 0);
     c.clearRect(0, 0, S, S);
 
-    // 1) Rotating 36-tick astrolabe calibration ring (radius 91..100.5px between aperture & progress arc)
-    const tickCount = 36;
-    const baseTickAlpha =
-      phase === 'accepted'
-        ? 0.44
-        : measuring
-          ? 0.25 + goodBlend * 0.24 + beatPulse * 0.14
-          : captureStage === 'aligning'
-            ? 0.26 + 0.055 * Math.sin(idleBreath * 1.15)
-            : 0.19 + 0.055 * Math.sin(idleBreath * 1.05);
+    // 1) 18-second celestial time-bead orbital track (r = 96.5px around progress orbit)
+    //    Each bead illuminates smoothly from hollow ring -> luminous solid bead second by second.
+    const beadR = 96.5;
     const sweepEase = openSweep >= 1 ? 1 : 1 - Math.pow(1 - openSweep, 3);
-    c.save();
-    c.translate(cx, cy);
-    c.rotate(dialAngle);
-    for (let i = 0; i < tickCount; i++) {
-      const frac = i / tickCount;
+    const activeSec =
+      phase === 'accepted'
+        ? BEAD_COUNT
+        : measuring
+          ? Math.max(0, Math.min(BEAD_COUNT, dispProgress * BEAD_COUNT))
+          : 0;
+
+    // Whisper-fine outer orbital guide hairline connecting the 18 time beads
+    c.strokeStyle = 'rgba(' + ink + ',' + ((0.09 + goodBlend * 0.08) * sweepEase).toFixed(3) + ')';
+    c.lineWidth = 0.65;
+    c.beginPath();
+    c.arc(cx, cy, beadR, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * sweepEase);
+    c.stroke();
+
+    for (let i = 0; i < BEAD_COUNT; i++) {
+      const frac = i / BEAD_COUNT;
       let sweepMul = 1;
       let sweepGlow = 0;
       if (sweepEase < 1) {
         const d = (sweepEase - frac) * 3.8;
         if (d <= 0) continue;
         sweepMul = Math.min(1, d);
-        sweepGlow = Math.max(0, 1 - Math.abs(d - 0.52) * 1.45) * 0.38;
+        sweepGlow = Math.max(0, 1 - Math.abs(d - 0.5) * 1.5) * 0.36;
       }
       const a = frac * Math.PI * 2 - Math.PI * 0.5;
-      const major = i % 3 === 0;
-      const cardinal = i % 9 === 0;
-      const r0 = major ? 91 : 93.5;
-      const r1 = cardinal ? 100.5 : major ? 98.5 : 96.5;
-      const alpha = Math.min(
-        0.92,
-        (baseTickAlpha * (cardinal ? 1.55 : major ? 1.15 : 0.65) + sweepGlow) * sweepMul
-      );
-      c.strokeStyle = 'rgba(' + ink + ',' + alpha.toFixed(3) + ')';
-      c.lineWidth = cardinal ? 1.3 : major ? 0.95 : 0.65;
-      c.beginPath();
-      c.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
-      c.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
-      c.stroke();
+      const bx = cx + Math.cos(a) * beadR;
+      const by = cy + Math.sin(a) * beadR;
+      const lit = phase === 'accepted' ? 1 : Math.max(0, Math.min(1, activeSec - i));
+      const isHead = measuring && i === Math.min(BEAD_COUNT - 1, Math.floor(activeSec));
+      const breath = 0.5 + 0.5 * Math.sin(idleBreath * 1.35 - frac * Math.PI * 2);
+      const cardinal = i % 3 === 0;
+
+      if (lit > 0.04) {
+        const haloR = (4.8 + lit * 4.2 + (isHead ? beatPulse * 3.5 : beatPulse * 1.2)) * (cardinal ? 1.15 : 1);
+        const haloA = (0.18 + lit * 0.28 + (isHead ? 0.16 : 0)) * sweepMul * att;
+        if (typeof PIQStarAtlas !== 'undefined' && PIQStarAtlas.drawGlow) {
+          PIQStarAtlas.drawGlow(c, ink, bx, by, haloR, haloA);
+        }
+        c.fillStyle = 'rgba(' + ink + ',' + Math.min(1, (0.38 + lit * 0.6 + sweepGlow) * sweepMul).toFixed(3) + ')';
+        c.beginPath();
+        c.arc(bx, by, (cardinal ? 2.15 : 1.75) + lit * 0.75 + (isHead ? beatPulse * 0.65 : 0), 0, Math.PI * 2);
+        c.fill();
+      } else {
+        const ringAlpha = Math.min(
+          0.78,
+          ((cardinal ? 0.34 : 0.2) + breath * 0.12 + sweepGlow) * sweepMul
+        );
+        c.strokeStyle = 'rgba(' + ink + ',' + ringAlpha.toFixed(3) + ')';
+        c.lineWidth = cardinal ? 1.05 : 0.8;
+        c.beginPath();
+        c.arc(bx, by, cardinal ? 2.2 : 1.75, 0, Math.PI * 2);
+        c.stroke();
+      }
     }
-    c.restore();
 
     // 2) Optical shutter iris awakening bloom on Start (0.95s ease-out-quart r = 14 -> 84px)
     if (shutterT < 0.999) {
@@ -621,11 +639,11 @@
       }
     }
 
-    // Subtle breathing aperture calibration halo in idle / aligning
+    // Subtle breathing eclipse aperture halo in idle / aligning
     if (phase === 'idle' || phase === 'requesting' || captureStage === 'aligning') {
       const breath = 0.5 + 0.5 * Math.sin(idleBreath * 1.15);
-      const rHalo = apR + 1.2 + breath * 2.2;
-      c.strokeStyle = 'rgba(' + ink + ',' + ((0.14 + 0.11 * breath) * att).toFixed(3) + ')';
+      const rHalo = apR + 1.4 + breath * 2.4;
+      c.strokeStyle = 'rgba(' + ink + ',' + ((0.14 + 0.12 * breath) * att).toFixed(3) + ')';
       c.lineWidth = 0.85;
       c.beginPath();
       c.arc(cx, cy, rHalo, 0, Math.PI * 2);
@@ -737,25 +755,34 @@
       c.stroke();
     }
 
-    // 5) Concave 4-point starflare corona ignition at 0/90/180/270 deg on progress ring
-    const ringR = (86 / 200) * S; // matches SVG r="86" in viewBox="0 0 200 200"
-    const starVis = Math.max(goodBlend, acceptBurst);
-    if (starVis > 0.02) {
-      const baseStarR = 5.5 + goodBlend * 4.5 + beatPulse * 3.4 + acceptBurst * 9.5;
-      const starAlpha = Math.min(
-        1,
-        (0.35 + goodBlend * 0.55 + acceptBurst * 0.45) * (isDayTheme ? 0.78 : 1)
-      );
-      c.fillStyle = 'rgba(' + ink + ',' + starAlpha.toFixed(3) + ')';
-      for (let q = 0; q < 4; q++) {
-        const a = (q * Math.PI) / 2 - Math.PI / 2;
-        const sx = cx + Math.cos(a) * ringR;
-        const sy = cy + Math.sin(a) * ringR;
-        drawStar4(c, sx, sy, baseStarR, STAR_WAIST);
+    // 5) Serene celestial eclipse syzygy corona on good signal lock & accepted completion
+    const ringR = (86 / 200) * S;
+    const coronaVis = Math.max(goodBlend, acceptBurst);
+    if (coronaVis > 0.02) {
+      const orbitA = dialAngle * 0.65 - Math.PI * 0.5;
+      const pulseR = ringR + 2.5 + beatPulse * 4.5 + acceptBurst * 10;
+      c.strokeStyle = 'rgba(' + ink + ',' + ((0.18 + goodBlend * 0.22 + acceptBurst * 0.34) * att).toFixed(3) + ')';
+      c.lineWidth = 0.9 + beatPulse * 0.55;
+      c.beginPath();
+      c.arc(cx, cy, pulseR, 0, Math.PI * 2);
+      c.stroke();
+
+      // Orbiting twin eclipse nodes gliding softly along the syzygy halo
+      for (let q = 0; q < 2; q++) {
+        const a = orbitA + q * Math.PI;
+        const nx = cx + Math.cos(a) * pulseR;
+        const ny = cy + Math.sin(a) * pulseR;
+        if (typeof PIQStarAtlas !== 'undefined' && PIQStarAtlas.drawGlow) {
+          PIQStarAtlas.drawGlow(c, ink, nx, ny, 7 + beatPulse * 3.5, (0.34 + goodBlend * 0.3) * att);
+        }
+        c.fillStyle = 'rgba(' + ink + ',' + Math.min(1, 0.5 + goodBlend * 0.45 + acceptBurst * 0.3).toFixed(3) + ')';
+        c.beginPath();
+        c.arc(nx, ny, 2.2 + beatPulse * 0.7, 0, Math.PI * 2);
+        c.fill();
       }
       if (acceptBurst > 0.02) {
         const bu = 1 - acceptBurst;
-        const br = ringR + (1 - Math.pow(1 - bu, 3)) * 16;
+        const br = ringR + (1 - Math.pow(1 - bu, 3)) * 20;
         c.strokeStyle = 'rgba(' + ink + ',' + (acceptBurst * 0.48 * att).toFixed(3) + ')';
         c.lineWidth = 1.6 * acceptBurst + 0.4;
         c.beginPath();
@@ -985,6 +1012,7 @@
       );
     }
     if (core.buzz) core.buzz(8);
+    emitSkyWave();
     applyArcStroke(0);
     paintUi();
     ensureLoop();
@@ -1155,6 +1183,7 @@
     renderFx();
 
     isClosing = true;
+    document.body.classList.remove('ppg-open');
     sheet.dataset.closing = 'true';
     sheet.dataset.open = 'false';
     cancelDismiss();
@@ -1265,6 +1294,7 @@
           beatPulse = 1;
           if (shockwaves.length >= 6) shockwaves.shift();
           shockwaves.push({ t: 0, dur: 1.2, amp: sqiState === 'good' ? 1 : 0.68 });
+          emitSkyWave();
           break;
         }
       }
@@ -1368,6 +1398,7 @@
       if (!isReduced()) {
         if (shockwaves.length >= 6) shockwaves.shift();
         shockwaves.push({ t: 0, dur: 1.55, amp: 1 });
+        emitSkyWave();
       }
       if (valEl) valEl.textContent = String(bpmRounded);
       if (subEl) subEl.textContent = 'bpm';

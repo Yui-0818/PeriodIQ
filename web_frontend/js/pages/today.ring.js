@@ -33,7 +33,12 @@ const TodayRing = (core, PG, state) => {
     dNext = new Int16Array(DUST_CAP),
     dX = new Float32Array(DUST_CAP),
     dY = new Float32Array(DUST_CAP),
-    dS = new Float32Array(DUST_CAP);
+    dS = new Float32Array(DUST_CAP),
+    ringPts = Array.from({ length: 72 }, () => [0, 0, 0, 0]),
+    _q1 = [0, 0, 0, 0],
+    _q2 = [0, 0, 0, 0],
+    _q3 = [0, 0, 0, 0],
+    _gObj = { R: 0, cx: 0, cy: 0, cT: 1, cR: 1, sR: 0, pts: ringPts };
   const nwEl = PG.querySelector('#nw');
   const stampGlow = (c, x, y, r, a) => {
     PIQStarAtlas.drawGlow(c, state.ink, x, y, r, a);
@@ -97,8 +102,8 @@ const TodayRing = (core, PG, state) => {
         state.sc.stroke();
         continue;
       }
-      if (s.k) PIQStarAtlas.drawFlare(state.sc, state.ink, x, y, 2.5 + 4 * s.z * tw + b, a);
-      else PIQStarAtlas.drawDot(state.sc, state.ink, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
+      if (s.k) PIQStarAtlas.drawFlareFast(state.sc, x, y, 2.5 + 4 * s.z * tw + b, a);
+      else PIQStarAtlas.drawDotFast(state.sc, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
     }
     state.sc.globalAlpha = 1;
     if (!lightMode) {
@@ -182,20 +187,33 @@ const TodayRing = (core, PG, state) => {
       cR = Math.cos(roll_),
       sR = Math.sin(roll_),
       rs = (1 - 0.04 * mm) * (0.8 + 0.2 * ie);
-    state.G = { R: R * rs, cx, cy, cT, cR, sR, pts: {} };
+    while (ringPts.length <= state.CL + 2) ringPts.push([0, 0, 0, 0]);
+    _gObj.R = R * rs;
+    _gObj.cx = cx;
+    _gObj.cy = cy;
+    _gObj.cT = cT;
+    _gObj.cR = cR;
+    _gObj.sR = sR;
+    state.G = _gObj;
     if (DK && lastR !== Math.round(R)) {
       lastR = Math.round(R);
       state.stage.style.setProperty('--x-R', lastR + 'px');
     }
-    const P = (a, k = 1) => {
-      const r = R * k * rs,
-        y0 = r * Math.sin(a),
-        z = y0 * sT,
-        s = 1 / (1 - z / (R * 4.2)),
-        X = r * Math.cos(a) * s,
-        Y = y0 * cT * s;
-      return [cx + X * cR - Y * sR, cy + X * sR + Y * cR, z / R, s];
-    };
+    const invR42 = 1 / (R * 4.2),
+      invR = 1 / R,
+      PInto = (a, k, out) => {
+        const r = R * k * rs,
+          y0 = r * Math.sin(a),
+          z = y0 * sT,
+          s = 1 / (1 - z * invR42),
+          X = r * Math.cos(a) * s,
+          Y = y0 * cT * s;
+        out[0] = cx + X * cR - Y * sR;
+        out[1] = cy + X * sR + Y * cR;
+        out[2] = z * invR;
+        out[3] = s;
+        return out;
+      };
     for (const c of [state.bc, state.fc]) {
       c.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
       c.clearRect(0, 0, state.W, state.H);
@@ -225,7 +243,7 @@ const TodayRing = (core, PG, state) => {
     const path = (c, k, a, b, n = 90) => {
       c.beginPath();
       for (let i = 0; i <= n; i++) {
-        const q = P(a + ((b - a) * i) / n, k);
+        const q = PInto(a + ((b - a) * i) / n, k, _q1);
         i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]);
       }
       c.stroke();
@@ -312,7 +330,7 @@ const TodayRing = (core, PG, state) => {
           const n = Math.round((e1 - e0) * 28 * kl) + 14;
           for (let i = 0; i < n; i++) {
             const a = e0 + (e1 - e0) * state.rnd(i, 21),
-              q = P(a + Math.sin(t * 0.5 + i) * 0.004, 1.095 + state.rnd(i, 22) * 0.09);
+              q = PInto(a + Math.sin(t * 0.5 + i) * 0.004, 1.095 + state.rnd(i, 22) * 0.09, _q1);
             c.fillStyle = ik(A * (0.3 + 0.55 * state.rnd(i, 23)));
             c.beginPath();
             c.arc(q[0], q[1], (0.5 + state.rnd(i, 24) * 1.1) * ks, 0, 7);
@@ -325,7 +343,7 @@ const TodayRing = (core, PG, state) => {
           path(c, 1.19, e0, e1, 60);
         }
         if (sw < 0.999 || g.kick > 0.05) {
-          const q = P(e1, rad);
+          const q = PInto(e1, rad, _q1);
           c.setLineDash([]);
           stampGlow(c, q[0], q[1], 18, 0.9 * A * Math.max(0.4, 1 - sw * 0.5));
         }
@@ -350,18 +368,27 @@ const TodayRing = (core, PG, state) => {
     }
     both((c, f) => {
       const e = (1 - 0.78 * mm) * ie,
-        N = 64;
+        N = 64,
+        spanA = a1 - a0;
       c.setLineDash([]);
+      let qa = _q1,
+        qb = _q2;
+      PInto(a0, 1, qa);
       for (let i = 0; i < N; i++) {
-        const u = i / N,
-          q1 = P(a0 + (a1 - a0) * u),
-          q2 = P(a0 + (a1 - a0) * (u + 1 / N));
-        c.strokeStyle = ik(Math.pow(u, 1.7) * 0.95 * e * (f ? 1 : 0.65));
-        c.lineWidth = (0.8 + 2.6 * u) * kl;
-        c.beginPath();
-        c.moveTo(q1[0], q1[1]);
-        c.lineTo(q2[0], q2[1]);
-        c.stroke();
+        const u = i / N;
+        PInto(a0 + spanA * (u + 1 / N), 1, qb);
+        const visible = f ? qa[2] > -0.04 || qb[2] > -0.04 : qa[2] < 0.04 || qb[2] < 0.04;
+        if (visible) {
+          c.strokeStyle = ik(Math.pow(u, 1.7) * 0.95 * e * (f ? 1 : 0.65));
+          c.lineWidth = (0.8 + 2.6 * u) * kl;
+          c.beginPath();
+          c.moveTo(qa[0], qa[1]);
+          c.lineTo(qb[0], qb[1]);
+          c.stroke();
+        }
+        const tmp = qa;
+        qa = qb;
+        qb = tmp;
       }
       c.strokeStyle = ik((0.22 + 0.6 * mm) * (f ? 1 : 0.65) * ie);
       c.lineWidth = 0.9 + 1.1 * mm;
@@ -372,7 +399,7 @@ const TodayRing = (core, PG, state) => {
     });
     for (let i = 0; state.NEXT && i < 14; i++) {
       const u = (t * (0.05 + 0.1 * mm) + i / 14) % 1,
-        q = P(a1 + (a2 - a1) * u),
+        q = PInto(a1 + (a2 - a1) * u, 1, _q1),
         c = cv(q[2]);
       c.fillStyle = ik((0.15 + 0.85 * mm) * (0.2 + 0.8 * u) * dep(q[2]));
       c.beginPath();
@@ -383,7 +410,7 @@ const TodayRing = (core, PG, state) => {
     dHead.fill(-1);
     const dn = Math.min(DUST_CAP, Math.round(150 * Math.max(1, Math.min(2.4, K * K * 0.8)) * qs));
     for (let i = 0; i < dn; i++) {
-      const q = P(state.rnd(i, 7) * 6.2832 + state.dustP * (0.5 + state.rnd(i, 8)), 0.78 + state.rnd(i, 9) * 0.46),
+      const q = PInto(state.rnd(i, 7) * 6.2832 + state.dustP * (0.5 + state.rnd(i, 8)), 0.78 + state.rnd(i, 9) * 0.46, _q1),
         a = (0.12 + 0.4 * state.rnd(i, 3)) * dep(q[2]) * (0.8 + 0.4 * Math.sin(t * 2 + i)) * ie;
       if (a <= 0.01) continue;
       const b = (a >= 1 ? 7 : (a * 8) | 0) + (q[2] > 0 ? 8 : 0),
@@ -407,10 +434,14 @@ const TodayRing = (core, PG, state) => {
       }
       c.fill();
     }
+    const wkFont = `700 ${DK ? 11.5 : 10.5}px Inter,'Noto Sans SC',system-ui,sans-serif`;
+    state.bc.font = state.fc.font = wkFont;
+    state.bc.textAlign = state.fc.textAlign = 'center';
+    state.bc.textBaseline = state.fc.textBaseline = 'middle';
     for (let d = 1; d <= state.CL; d++) {
       const wk = (d - 1) % 7 == 0,
-        q1 = P(th(d), 1.2),
-        q2 = P(th(d), wk ? 1.28 : 1.24),
+        q1 = PInto(th(d), 1.2, _q1),
+        q2 = PInto(th(d), wk ? 1.28 : 1.24, _q2),
         c = cv(q1[2]);
       c.strokeStyle = ik(0.38 * dep(q1[2]) * ie);
       c.lineWidth = wk ? 1 : 0.6;
@@ -419,11 +450,8 @@ const TodayRing = (core, PG, state) => {
       c.lineTo(q2[0], q2[1]);
       c.stroke();
       if (wk && d > 1 && Math.abs(d - state.cur) > 2.6) {
-        const q = P(th(d), 1.38);
+        const q = PInto(th(d), 1.38, _q3);
         c.fillStyle = ik(0.55 * dep(q[2]) * ie);
-        c.font = `700 ${DK ? 11.5 : 10.5}px Inter,'Noto Sans SC',system-ui,sans-serif`;
-        c.textAlign = 'center';
-        c.textBaseline = 'middle';
         if (!DK || (q[0] > 18 && q[0] < state.W - 18)) c.fillText('D' + d, q[0], q[1]);
       }
     }
@@ -432,8 +460,8 @@ const TodayRing = (core, PG, state) => {
       return k == 'lc' ? g.W.some(w => d >= w[0] && d <= w[1]) : d >= Math.round(g.a) && d <= Math.round(g.b);
     };
     for (let d = 1; d <= state.CL; d++) {
-      const q = P(th(d)),
-        c = ((state.G.pts[d] = q), cv(q[2])),
+      const q = PInto(th(d), 1, ringPts[d]),
+        c = cv(q[2]),
         on = d <= cd,
         vis = Math.max(0, Math.min(1, ie * (state.CL + 8) - d)),
         isPer = state.SG.period.lit > 0.01 && inW('period', d),
@@ -485,11 +513,11 @@ const TodayRing = (core, PG, state) => {
         on ? c.fill() : c.stroke();
       }
     }
-    if (state.NEXT) state.G.pts[state.CL + 1] = P(a2);
+    if (state.NEXT) PInto(a2, 1, ringPts[state.CL + 1]);
     if (state.SG.pred.lit > 0.004) {
       const g = state.SG.pred,
         L = Math.min(1, g.lit),
-        q = P(th(1)),
+        q = PInto(th(1), 1, _q1),
         c = state.bc,
         pr = (t * 0.45) % 1,
         dx = Math.sin(t * 0.8) * 1.4,
@@ -528,9 +556,9 @@ const TodayRing = (core, PG, state) => {
       }
       const tw_ = predTxW,
         lx = Math.max(tw_ / 2 + 8, Math.min(state.W - tw_ / 2 - 8, q[0])),
-        o = P(th(1), 1.3);
+        o = PInto(th(1), 1.3, _q2);
       let top = 1e9;
-      for (let i = 0; i < 24; i++) top = Math.min(top, P(i * 0.2618, 1.3)[1]);
+      for (let i = 0; i < 24; i++) top = Math.min(top, PInto(i * 0.2618, 1.3, _q3)[1]);
       const by = Math.max(fs + 8, Math.min(top - 10, (occ[0] ? occ[0][1] : cy) - 12));
       c.strokeStyle = ik((0.3 + 0.3 * mm) * ie * L);
       c.lineWidth = 0.6;
@@ -549,7 +577,7 @@ const TodayRing = (core, PG, state) => {
       occ.push([lx - tw_ / 2 - 3, by - fs, lx + tw_ / 2 + 3, by + 5]);
     }
     {
-      const q = P(a1),
+      const q = PInto(a1, 1, _q1),
         c = cv(q[2]),
         pl = 0.5 + 0.5 * Math.sin(t * 3);
       stampGlow(c, q[0], q[1], 28 * ks, (0.32 + 0.14 * pl + 0.35 * state.pulse) * ie);
@@ -557,9 +585,9 @@ const TodayRing = (core, PG, state) => {
       c.beginPath();
       c.arc(q[0], q[1], (4.6 + 2.4 * state.pulse) * ks, 0, 7);
       c.fill();
-      const l1 = P(a1, 1.1),
-        l2 = P(a1, 1.4),
-        l3 = P(a1, 1.66),
+      const l1 = PInto(a1, 1.1, _q1),
+        l2 = PInto(a1, 1.4, _q2),
+        l3 = PInto(a1, 1.66, _q3),
         side = l2[0] > cx + 4 ? 1 : l2[0] < cx - 4 ? -1 : 0,
         fs = DK ? 12.5 : 11.5,
         tx = state.sel == state.TODAY ? core.i18n.t('today.todayMark') : state.dt(state.sel, { month: 'short', day: 'numeric' }),

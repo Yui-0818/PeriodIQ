@@ -701,6 +701,14 @@ function boot_today(core, PG) {
   const nwEl = $('#nw'),
     uEls = $$('[data-u]'),
     dEls = $$('[data-d]');
+  const cpRect = r =>
+      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
+    shiftRect = (r, dy) => {
+      if (r) {
+        r.top += dy;
+        r.bottom += dy;
+      }
+    };
   let rectDirty = true,
     glassRects = [];
   const sky = $('#sky'),
@@ -759,9 +767,9 @@ function boot_today(core, PG) {
     const dt_ = Math.min(0.05, t - last || 0.016);
     last = t;
     if (rectDirty && !inTrans) {
-      state.sr = stage.getBoundingClientRect();
-      state.nr = nwEl.getBoundingClientRect();
-      glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
+      state.sr = cpRect(stage.getBoundingClientRect());
+      state.nr = cpRect(nwEl.getBoundingClientRect());
+      glassRects = $$('.glass').map(el => ({ el, r: cpRect(el.getBoundingClientRect()) }));
       rectDirty = false;
     }
     if (reduce) {
@@ -957,13 +965,13 @@ function boot_today(core, PG) {
   function syncSatelliteNodes() {
     const logBtn = PG.querySelector('#today-log-btn');
     const logNum = PG.querySelector('#today-log-num');
+    const logged = isTodayLogged();
     if (logBtn) {
-      const logged = isTodayLogged();
       logBtn.dataset.logged = logged ? 'true' : 'false';
-      logBtn.setAttribute('aria-label', t('cal.logToday'));
+      logBtn.setAttribute('aria-label', logged ? t('today.loggedToday') : t('cal.logToday'));
     }
     if (logNum) {
-      logNum.textContent = String(core.m.dOf(core.m.TODAY).getUTCDate());
+      logNum.textContent = logged ? t('today.loggedToday') : t('cal.logToday');
     }
     const ppgWrap = PG.querySelector('#ppg-entry-wrap');
     const ppgBtn = PG.querySelector('#ppg-trigger');
@@ -984,14 +992,16 @@ function boot_today(core, PG) {
       const bpm = todayRhrReading();
       ppgBtn.dataset.measured = bpm != null ? 'true' : 'false';
       if (ppgNum) {
-        ppgNum.hidden = bpm == null;
-        ppgNum.textContent = bpm != null ? String(bpm) : '';
+        ppgNum.hidden = false;
+        ppgNum.textContent = bpm != null ? t('ppg.entryShort', { bpm }) : t('ppg.entryPill');
       }
       ppgBtn.setAttribute('aria-label', bpm != null ? `${t('ppg.title')} · ${bpm} bpm` : t('ppg.title'));
     } else if (ppgNum) {
       ppgNum.hidden = true;
       ppgNum.textContent = '';
     }
+    const driftLbl = PG.querySelector('#drift-lbl');
+    if (driftLbl) driftLbl.textContent = t('today.driftShort');
     if (changed) rectDirty = true;
   }
 
@@ -1355,10 +1365,27 @@ function boot_today(core, PG) {
     size,
     cacheInk,
     setSY: val => {
+      const prev = state.scrollY;
       state.scrollY = val;
-      rectDirty = true;
+      if (!rectDirty && state.sr) {
+        const dy = prev - val;
+        if (dy) {
+          shiftRect(state.sr, dy);
+          shiftRect(state.nr, dy);
+          for (let i = 0; i < glassRects.length; i++) shiftRect(glassRects[i].r, dy);
+        }
+      } else {
+        rectDirty = true;
+      }
     },
-    wave: () => {
+    wave: (x, y) => {
+      const hasXY = typeof x === 'number' && isFinite(x) && typeof y === 'number' && isFinite(y);
+      if (core.ppg && typeof core.ppg.isOpen === 'function' && core.ppg.isOpen()) {
+        if (hasXY) ripple(x, y);
+        state.pulse = Math.max(state.pulse, 0.35);
+        return;
+      }
+      if (hasXY) ripple(x, y);
       state.warp = Math.max(state.warp, 0.7);
       state.pulse = 1;
     },

@@ -1117,7 +1117,6 @@ const CalendarDetail = (core, PG, state) => {
   }
 
   const subOf = (n, c) => {
-    const today = core.m.TODAY;
     const g = api.getDaily(n);
     return g
       ? core.i18n.t('cal.subFlow', {
@@ -1125,9 +1124,7 @@ const CalendarDetail = (core, PG, state) => {
           p: g.pain_present ? core.i18n.t('cal.subPain', { p: g.pain_level }) : core.i18n.t('cal.subNoPain'),
           m: g.mood_level
         })
-      : c && c.e == null && n == today
-        ? core.i18n.t('cal.ongoingLogged')
-        : core.i18n.t('cal.logged');
+      : core.i18n.t('cal.logged');
   };
 
   function fill(dir) {
@@ -1212,7 +1209,7 @@ const CalendarDetail = (core, PG, state) => {
       s3 = `<b class="w">${core.i18n.t('cal.statHazy')}</b><span>${core.i18n.t('cal.statLc')}</span>`;
     } else {
       hl = core.i18n.t('cal.quietT');
-      sub = f.until != null ? core.i18n.t(core.i18n.plural(f.until, 'cal.untilNext'), { n: f.until }) : '';
+      sub = '';
       s3 = `<b class="w">${core.i18n.t('cal.statQuiet')}</b><span>${core.i18n.t('cal.statNone')}</span>`;
     }
     if (calOvRow) {

@@ -213,9 +213,9 @@ function boot_cal(core, PG) {
         sc.lineTo(x - sg * l, y);
         sc.stroke();
       } else if (s.k) {
-        PIQStarAtlas.drawFlare(sc, state.ink, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, a);
+        PIQStarAtlas.drawFlareFast(sc, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, a);
       } else {
-        PIQStarAtlas.drawDot(sc, state.ink, x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, a);
+        PIQStarAtlas.drawDotFast(sc, x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, a);
       }
     }
     sc.globalAlpha = 1;
@@ -392,6 +392,7 @@ function boot_cal(core, PG) {
     orbTrack = PG.querySelector('#orb-arc-track'),
     orbArcLit = PG.querySelector('#orb-arc-lit'),
     orbArcTicks = PG.querySelector('#orb-arc-ticks'),
+    orbArcHalo = PG.querySelector('#orb-arc-halo'),
     orbArcNode = PG.querySelector('#orb-arc-node'),
     orbStops = [...PG.querySelectorAll('#orb-cal-panel [data-s1-days]')],
     orbWaves = [...PG.querySelectorAll('#orb-cal-panel [data-s1-reg]')],
@@ -401,41 +402,67 @@ function boot_cal(core, PG) {
     ppgInfoPop = PG.querySelector('#ppg-optin-info-pop');
   const ORB_MIN = 18,
     ORB_MAX = 60,
-    ORB_ARC_LEN = 228;
-  let orbDays = null,
+    ORB_LOG_K = 7,
+    ORB_LOG_DEN = Math.log(1 + (ORB_MAX - ORB_MIN) / ORB_LOG_K);
+  let orbArcLen = 224,
+    orbDays = null,
     orbReg = null,
     orbSaveTm = 0,
     orbOpen = false;
+
+  const orbDaysToFrac = d =>
+    Math.log(1 + clamp(d - ORB_MIN, 0, ORB_MAX - ORB_MIN) / ORB_LOG_K) / ORB_LOG_DEN;
+  const orbFracToDays = u =>
+    ORB_MIN + ORB_LOG_K * (Math.exp(clamp(u, 0, 1) * ORB_LOG_DEN) - 1);
 
   const orbArcPt = frac => {
     const u = clamp(frac, 0, 1),
       v = 1 - u;
     return [
-      v * v * 14 + 2 * v * u * 120 + u * u * 226,
-      v * v * 40 + 2 * v * u * 6 + u * u * 40
+      v * v * 16 + 2 * v * u * 120 + u * u * 224,
+      v * v * 44 + 2 * v * u * 6 + u * u * 44
     ];
   };
+
+  if (orbArcLit && typeof orbArcLit.getTotalLength === 'function') {
+    const measured = orbArcLit.getTotalLength();
+    if (Number.isFinite(measured) && measured > 20) orbArcLen = measured;
+  }
 
   if (orbArcTicks && !orbArcTicks.childNodes.length) {
     const ns = 'http://www.w3.org/2000/svg';
     const vernierTargets = { 26: 30, 28: 90, 30: 150, 32: 210 };
-    for (let d = ORB_MIN; d <= ORB_MAX; d += 2) {
-      const f = (d - ORB_MIN) / (ORB_MAX - ORB_MIN),
+    const tickDays = [
+      18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 38, 40, 45, 50, 55, 60
+    ];
+    const majorSet = new Set([18, 21, 24, 26, 28, 30, 32, 40, 50, 60]);
+    const labelSet = new Set([18, 28, 40, 60]);
+    for (let i = 0; i < tickDays.length; i++) {
+      const d = tickDays[i],
+        f = orbDaysToFrac(d),
         [x, y] = orbArcPt(f),
-        maj = d === 26 || d === 28 || d === 30 || d === 32 || d % 10 === 0,
+        maj = majorSet.has(d),
         ln = document.createElementNS(ns, 'line');
       ln.setAttribute('x1', x.toFixed(1));
       ln.setAttribute('y1', (y + 3).toFixed(1));
       ln.setAttribute('x2', x.toFixed(1));
-      ln.setAttribute('y2', (y + (maj ? 9.5 : 6)).toFixed(1));
+      ln.setAttribute('y2', (y + (maj ? 9.5 : 5.8)).toFixed(1));
       ln.setAttribute('class', maj ? 'maj' : 'min');
       orbArcTicks.append(ln);
+      if (labelSet.has(d)) {
+        const tx = document.createElementNS(ns, 'text');
+        tx.setAttribute('x', x.toFixed(1));
+        tx.setAttribute('y', (y - 11.5).toFixed(1));
+        tx.setAttribute('class', 'lbl');
+        tx.textContent = String(d);
+        orbArcTicks.append(tx);
+      }
       if (vernierTargets[d] != null) {
         const vl = document.createElementNS(ns, 'line');
         vl.setAttribute('x1', x.toFixed(1));
         vl.setAttribute('y1', (y + 10.5).toFixed(1));
         vl.setAttribute('x2', String(vernierTargets[d]));
-        vl.setAttribute('y2', '56');
+        vl.setAttribute('y2', '66');
         vl.setAttribute('class', 'ver');
         orbArcTicks.append(vl);
       }
@@ -489,16 +516,21 @@ function boot_cal(core, PG) {
       if (days != null) orbDaysUnit.textContent = core.i18n.t(core.i18n.plural(days, 'ui.dayW'));
     }
     const shown = days != null ? clamp(days, ORB_MIN, ORB_MAX) : 28;
-    const frac = (shown - ORB_MIN) / (ORB_MAX - ORB_MIN);
+    const frac = orbDaysToFrac(shown);
     const [nx, ny] = orbArcPt(frac);
+    if (orbArcHalo) {
+      orbArcHalo.setAttribute('cx', nx.toFixed(1));
+      orbArcHalo.setAttribute('cy', ny.toFixed(1));
+      orbArcHalo.classList.toggle('is-unset', days == null);
+    }
     if (orbArcNode) {
       orbArcNode.setAttribute('cx', nx.toFixed(1));
       orbArcNode.setAttribute('cy', ny.toFixed(1));
       orbArcNode.classList.toggle('is-unset', days == null);
     }
     if (orbArcLit) {
-      orbArcLit.style.strokeDasharray = String(ORB_ARC_LEN);
-      orbArcLit.style.strokeDashoffset = String(days == null ? ORB_ARC_LEN : (ORB_ARC_LEN * (1 - frac)).toFixed(1));
+      orbArcLit.style.strokeDasharray = orbArcLen.toFixed(1);
+      orbArcLit.style.strokeDashoffset = (days == null ? orbArcLen : orbArcLen * (1 - frac)).toFixed(1);
     }
     if (orbTrack) {
       orbTrack.setAttribute('aria-valuenow', String(shown));
@@ -667,8 +699,9 @@ function boot_cal(core, PG) {
     const scrubArc = e => {
       const r = orbTrack.getBoundingClientRect();
       if (r.width <= 0) return;
-      const frac = clamp((e.clientX - r.left - 12) / Math.max(1, r.width - 24), 0, 1);
-      const next = clamp(Math.round(ORB_MIN + frac * (ORB_MAX - ORB_MIN)), ORB_MIN, ORB_MAX);
+      const pad = r.width * (16 / 240);
+      const frac = clamp((e.clientX - r.left - pad) / Math.max(1, r.width - pad * 2), 0, 1);
+      const next = clamp(Math.round(orbFracToDays(frac)), ORB_MIN, ORB_MAX);
       if (next !== orbDays) {
         orbDays = next;
         paintOrbital();
@@ -1003,10 +1036,15 @@ function boot_cal(core, PG) {
     rectDirty = true;
   }
 
-  function syncCalRects() {
-    state.calRect = state.cal.getBoundingClientRect();
-    glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
-    rectDirty = false;
+  const cpRect = r =>
+      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
+    shiftRect = (r, dy) => {
+      if (r) {
+        r.top += dy;
+        r.bottom += dy;
+      }
+    };
+  function syncCalOcclusion() {
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
     if (!perf) return;
     if (cfEl && !cfEl.hidden) {
@@ -1021,6 +1059,13 @@ function boot_cal(core, PG) {
       }
     }
     perf.clearOcclusion('cal');
+  }
+
+  function syncCalRects() {
+    state.calRect = cpRect(state.cal.getBoundingClientRect());
+    glassRects = $$('.glass').map(el => ({ el, r: cpRect(el.getBoundingClientRect()) }));
+    rectDirty = false;
+    syncCalOcclusion();
   }
 
   let last = 0,
@@ -1198,8 +1243,18 @@ function boot_cal(core, PG) {
     size,
     cacheInk,
     setSY: v => {
+      const prev = scrollY;
       scrollY = v;
-      rectDirty = true;
+      if (!rectDirty && state.calRect) {
+        const dy = prev - v;
+        if (dy) {
+          shiftRect(state.calRect, dy);
+          for (let i = 0; i < glassRects.length; i++) shiftRect(glassRects[i].r, dy);
+          syncCalOcclusion();
+        }
+      } else {
+        rectDirty = true;
+      }
     },
     wave,
     refresh: syncAll,

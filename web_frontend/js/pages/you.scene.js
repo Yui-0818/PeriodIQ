@@ -213,8 +213,8 @@ const YouScene = (core, PG, state) => {
       }
       s.X = x;
       s.Y = y;
-      if (s.k) PIQStarAtlas.drawFlare(sc, state.ink, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, a);
-      else PIQStarAtlas.drawDot(sc, state.ink, x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, a);
+      if (s.k) PIQStarAtlas.drawFlareFast(sc, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, a);
+      else PIQStarAtlas.drawDotFast(sc, x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, a);
     }
     sc.globalAlpha = 1;
     if (!trans && !expanding) {

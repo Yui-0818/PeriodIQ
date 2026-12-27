@@ -223,7 +223,9 @@ const I18N_ES = {
   'today.ovStatNote': 'Estimado estadísticamente con tu historial local; la fecha puede variar.',
   'today.ovExpandAria': 'Mostrar u ocultar detalles de estimación de ovulación',
   'today.driftAria': 'Nota de desvío orbital',
+  'today.driftShort': 'Desvío',
   'today.driftOverdue': 'Este ciclo superó la ventana estimada. Anota cualquier factor inusual.',
+  'today.loggedToday': 'Registrado',
 
   // ---- cal (cal.dow0..6 bloqueados en inglés)
   'cal.prevAria': 'Mes anterior',
@@ -592,7 +594,7 @@ const I18N_ES = {
   'ins.capAvg': ' · media {av}',
   'ins.typical': 'RANGO TÍPICO',
   'ins.todayLbl': 'Hoy',
-  'ins.fcCheck': 'Revisión de predicción · ',
+  'ins.fcCheck': 'Retrospectiva',
   'ins.fcTitle': 'Cómo se cumple la forma.',
   'ins.fcLede': 'Cada predicción pasada, repetida contra el día en que ese ciclo realmente comenzó.',
   'ins.fcMedian': 'Desviación mediana · días',
@@ -986,6 +988,7 @@ const I18N_ES = {
   'optin.ppgSub': 'Desactivado por defecto · cálculo local sin guardar imagen',
   'ppg.title': 'Ritmo en reposo',
   'ppg.entryPill': 'Ritmo',
+  'ppg.entryShort': 'Pulso {bpm}',
   'ppg.infoAria': 'Guía de observación',
   'ppg.guide': 'Cubre suavemente la cámara y el flash; quédate inmóvil ~18 s',
   'ppg.finderWait': 'Cubre el lente',

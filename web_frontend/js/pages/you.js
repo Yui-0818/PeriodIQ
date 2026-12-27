@@ -2220,9 +2220,17 @@ function boot_you(core, PG) {
     nmDirty = true;
     skyOnce = true;
   }
+  const cpRect = r =>
+      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
+    shiftRect = (r, dy) => {
+      if (r) {
+        r.top += dy;
+        r.bottom += dy;
+      }
+    };
   function syncStageRects() {
-    state.sr = stage.getBoundingClientRect();
-    for (let i = 0; i < otherRects.length; i++) otherRects[i].r = otherRects[i].el.getBoundingClientRect();
+    state.sr = cpRect(stage.getBoundingClientRect());
+    for (let i = 0; i < otherRects.length; i++) otherRects[i].r = cpRect(otherRects[i].el.getBoundingClientRect());
     srDirty = false;
     lastEmSync = state.now;
   }
@@ -3074,8 +3082,17 @@ function boot_you(core, PG) {
     size,
     cacheInk,
     setSY: v => {
+      const prev = state.scrollY;
       state.scrollY = v;
-      srDirty = true;
+      if (!srDirty && state.sr) {
+        const dy = prev - v;
+        if (dy) {
+          shiftRect(state.sr, dy);
+          for (let i = 0; i < otherRects.length; i++) shiftRect(otherRects[i].r, dy);
+        }
+      } else {
+        srDirty = true;
+      }
     },
     wave,
     resetView,

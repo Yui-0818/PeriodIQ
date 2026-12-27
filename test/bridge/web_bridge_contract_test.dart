@@ -324,7 +324,10 @@ void main() {
       expect(html, contains('id="ppg-live"'));
       expect(html, contains('data-stage="idle"'));
       expect(html, contains('data-closing="false"'));
-      expect(html, contains('class="ppg-ret-corner"'));
+      expect(html, contains('class="ppg-orb-a"'));
+      expect(html, contains('class="ppg-orb-b"'));
+      expect(html, contains('class="sat-ico sat-heart"'));
+      expect(html, isNot(contains('class="ppg-ret-corner"')));
 
       final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
       expect(ppgJs, contains('const DEFAULT_SEC = 18;'));
@@ -533,6 +536,53 @@ void main() {
         expect(html, isNot(contains(boxedCallout)),
             reason: 'Callout must be de-boxed with .piq-callout, not $boxedCallout');
       }
+    });
+
+    test('v4.1.0 Final Polish, Edge-to-Edge, Deduplication & Zero-Loss 120Hz Fluency Guards', () {
+      // Android Edge-to-Edge: MainActivity sets transparent system bars across all API levels (incl. API 35+).
+      final String mainAct = readRepoFile(
+        'android/app/src/main/kotlin/io/github/yui0818/periodiq/MainActivity.kt',
+      );
+      expect(mainAct, contains('WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS'));
+      expect(mainAct, contains('window.statusBarColor = Color.TRANSPARENT'));
+      expect(mainAct, contains('window.navigationBarColor = Color.TRANSPARENT'));
+      expect(mainAct, contains('isStatusBarContrastEnforced = false'));
+      expect(mainAct, contains('isNavigationBarContrastEnforced = false'));
+      expect(mainAct, contains('ViewCompat.requestApplyInsets(webView)'));
+
+      // Today #sw cross-OEM alignment hardening + satellite wordmark + PPG star-wave & 18 time-beads.
+      final String todayCss = readRepoFile('web_frontend/css/today.css');
+      expect(todayCss, contains('grid-template-rows:minmax(0,1fr)'));
+      expect(todayCss, contains('align-items:stretch'));
+      expect(todayCss, contains('.sat-heart'));
+      final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
+      expect(ppgJs, contains('const BEAD_COUNT = 18;'));
+      expect(ppgJs, contains('emitSkyWave('));
+
+      // Calendar logarithmic ephemeris calibration + Time-Cadence Star-Beat glyphs + no inner duplicate header.
+      final String calJs = readRepoFile('web_frontend/js/pages/calendar.js');
+      expect(calJs, contains('ORB_LOG_K = 7'));
+      expect(calJs, contains('orbDaysToFrac'));
+      expect(calJs, contains('orbFracToDays'));
+      final String html = readRepoFile('web_frontend/index.html');
+      expect(html, isNot(contains('class="orb-cal-hd"')));
+      expect(html, contains('id="orb-arc-halo"'));
+      expect(html, contains('<b data-fc="mode" hidden>Backtest</b>'));
+
+      // Single-source deduplication & 120Hz fluency caches.
+      final String insJs = readRepoFile('web_frontend/js/pages/insights.js');
+      expect(insJs, isNot(contains("id: 'rhr'")));
+      expect(insJs, contains("is-rhr-hide"));
+      expect(insJs, contains('shiftAllRects'));
+      final String insChartJs = readRepoFile('web_frontend/js/pages/insights.chart.js');
+      expect(insChartJs, contains('ensureCycLut'));
+      expect(insChartJs, contains('ensureRhrLut'));
+      final String fxJs = readRepoFile('web_frontend/js/core/fx.js');
+      expect(fxJs, contains('drawDotFast'));
+      expect(fxJs, contains('drawFlareFast'));
+      final String ringJs = readRepoFile('web_frontend/js/pages/today.ring.js');
+      expect(ringJs, contains('PInto'));
+      expect(ringJs, contains('ringPts'));
     });
   });
 }

@@ -137,6 +137,21 @@ const PIQStarAtlas = (() => {
     ctx.globalAlpha = 1;
   };
 
+  // Batched fast paths for star loops: caller calls sync(ink) once before loop and restores ctx.globalAlpha = 1 after loop.
+  const drawDotFast = (ctx, x, y, r, a) => {
+    if (a <= 0.004 || r <= 0.01) return;
+    const s = r * DOT_SCALE;
+    ctx.globalAlpha = a >= 1 ? 1 : a;
+    ctx.drawImage(dot, x - s, y - s, s * 2, s * 2);
+  };
+
+  const drawFlareFast = (ctx, x, y, r, a) => {
+    if (a <= 0.004 || r <= 0.01) return;
+    const s = r * FLARE_SCALE;
+    ctx.globalAlpha = a >= 1 ? 1 : a;
+    ctx.drawImage(flare, x - s, y - s, s * 2, s * 2);
+  };
+
   const drawGlow = (ctx, inkVal, x, y, r, a) => {
     if (a <= 0.002 || r <= 0.01) return;
     sync(inkVal);
@@ -146,7 +161,7 @@ const PIQStarAtlas = (() => {
     ctx.globalAlpha = prev;
   };
 
-  return { sync, ik, drawDot, drawFlare, drawGlow, dot, flare, glow };
+  return { sync, ik, drawDot, drawFlare, drawDotFast, drawFlareFast, drawGlow, dot, flare, glow };
 })();
 if (typeof window !== 'undefined') window.PIQStarAtlas = PIQStarAtlas;
 
@@ -400,7 +415,12 @@ const glassLight = function glassLight(el, px, py, ang, w, h) {
     return;
   }
   if (el.classList && el.classList.contains('chip')) return;
-  if (typeof PIQPerf !== 'undefined' && PIQPerf.isTransitioning()) return;
+  if (
+    typeof PIQPerf !== 'undefined' &&
+    (PIQPerf.isTransitioning() || (PIQPerf.isExpanding && PIQPerf.isExpanding()))
+  ) {
+    return;
+  }
   syncGlSprites();
   const g = ensureGl(el);
   let dChg = false;

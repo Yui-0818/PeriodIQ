@@ -142,7 +142,7 @@ function boot_hist(core, PG) {
 
   const lab = (o, s) => {
     if (s == 0 && (OPEN || isOngoing(o))) {
-      return `<span>${t('hist.inProgress')}</span><span>${t('hist.dayN', { n: TD + 1 })}${
+      return `<span>${t('hist.dayN', { n: TD + 1 })}${
         PRED && TD < o.segLen ? t('hist.ofSeg', { n: o.segLen }) : ''
       }</span>`;
     }
@@ -867,24 +867,34 @@ function boot_hist(core, PG) {
       pgiOy = 0;
     }
   }
+  const cpRect = r =>
+      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
+    shiftRect = (r, dy) => {
+      if (r) {
+        r.top += dy;
+        r.bottom += dy;
+      }
+    };
+  function syncHistOcclusion() {
+    if (typeof PIQPerf === 'undefined') return;
+    const occEl = openI >= 0 ? enGps[openI] : cOpen ? cycGp : null,
+      or = occEl ? glassMap.get(occEl) : null;
+    if (or && or.width > 16 && or.height > 16) PIQPerf.setOcclusion('hist', or.left, or.top, or.right, or.bottom);
+    else PIQPerf.clearOcclusion('hist');
+  }
   function syncRects() {
-    mainRect = main.getBoundingClientRect();
-    segRects = segs.map(el => el.getBoundingClientRect());
-    enRects = ens.map(el => el.getBoundingClientRect());
+    mainRect = cpRect(main.getBoundingClientRect());
+    segRects = segs.map(el => cpRect(el.getBoundingClientRect()));
+    enRects = ens.map(el => cpRect(el.getBoundingClientRect()));
     glassMap.clear();
     glassRects = glass.map(el => {
-      const r = el.getBoundingClientRect();
+      const r = cpRect(el.getBoundingClientRect());
       glassMap.set(el, r);
       return { el, r };
     });
-    ciRect = ci.getBoundingClientRect();
-    csRect = cs.getBoundingClientRect();
-    if (typeof PIQPerf !== 'undefined') {
-      const occEl = openI >= 0 ? enGps[openI] : cOpen ? cycGp : null,
-        or = occEl ? glassMap.get(occEl) : null;
-      if (or && or.width > 16 && or.height > 16) PIQPerf.setOcclusion('hist', or.left, or.top, or.right, or.bottom);
-      else PIQPerf.clearOcclusion('hist');
-    }
+    ciRect = cpRect(ci.getBoundingClientRect());
+    csRect = cpRect(cs.getBoundingClientRect());
+    syncHistOcclusion();
     lastRectSync = now;
     rectDirty = false;
   }
@@ -955,9 +965,9 @@ function boot_hist(core, PG) {
         sc.lineTo(x, y + Math.sign(sv) * l);
         sc.stroke();
       } else if (s.k) {
-        PIQStarAtlas.drawFlare(sc, ink, x, y, 2.4 + 3.6 * s.z + b, a);
+        PIQStarAtlas.drawFlareFast(sc, x, y, 2.4 + 3.6 * s.z + b, a);
       } else {
-        PIQStarAtlas.drawDot(sc, ink, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
+        PIQStarAtlas.drawDotFast(sc, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
       }
     }
     sc.globalAlpha = 1;
@@ -1963,8 +1973,22 @@ function boot_hist(core, PG) {
     size,
     cacheInk,
     setSY: v => {
+      const prev = scrollY;
       scrollY = v;
-      rectDirty = true;
+      if (!rectDirty && !histFlip.active && mainRect) {
+        const dy = prev - v;
+        if (dy) {
+          shiftRect(mainRect, dy);
+          for (let i = 0; i < segRects.length; i++) shiftRect(segRects[i], dy);
+          for (let i = 0; i < enRects.length; i++) shiftRect(enRects[i], dy);
+          for (let i = 0; i < glassRects.length; i++) shiftRect(glassRects[i].r, dy);
+          shiftRect(ciRect, dy);
+          shiftRect(csRect, dy);
+          syncHistOcclusion();
+        }
+      } else {
+        rectDirty = true;
+      }
     },
     wave,
     resetView,

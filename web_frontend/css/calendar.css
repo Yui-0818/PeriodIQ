@@ -11,7 +11,7 @@
 #pg-cal .brand b{font-weight:800;font-size:19px;letter-spacing:-.03em}
 #pg-cal .brand small{display:block;font-size:12px;font-weight:600;opacity:.55}
 #pg-cal .eb{font-size:10.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;opacity:.5}
-#pg-cal .ib{width:48px;height:48px;border:0;border-radius:50%;display:grid;place-items:center;padding:0;cursor:pointer;flex:none;-webkit-tap-highlight-color:transparent;transition:transform .5s var(--e)}
+#pg-cal .ib{width:48px;height:48px;border:0;border-radius:50%;-webkit-appearance:none;appearance:none;display:grid;place-items:center;padding:0;cursor:pointer;flex:none;-webkit-tap-highlight-color:transparent;transition:transform .5s var(--e)}
 #pg-cal .ib:active{transform:scale(.9)}
 #pg-cal .ib:disabled{cursor:default;transform:none;outline:1px dashed rgba(var(--ink),.8);outline-offset:-5px}
 #pg-cal .ib:disabled svg{stroke-dasharray:1.5 3.5}
@@ -66,7 +66,7 @@
 #pg-cal .dh{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 #pg-cal .dh h2{margin:8px 0 0;font-size:30px;font-weight:800;letter-spacing:-.05em;line-height:1.05;min-width:0}
 #pg-cal .dsub{font-size:13px;font-weight:600;opacity:.62;margin-top:8px;min-height:19px}
-#pg-cal .x{width:48px;height:48px;border-radius:50%;border:0;background:rgba(var(--ink),.07);box-shadow:inset 0 0 0 .5px rgba(var(--ink),.4);cursor:pointer;display:grid;place-items:center;flex:none}
+#pg-cal .x{width:48px;height:48px;border-radius:50%;border:0;-webkit-appearance:none;appearance:none;background:rgba(var(--ink),.07);box-shadow:inset 0 0 0 .5px rgba(var(--ink),.4);cursor:pointer;display:grid;place-items:center;flex:none}
 #pg-cal .x svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;fill:none}
 /* ---- stats: one readout; marker 3 = legend glyph of the day type */
 #pg-cal .sts{display:grid;margin:20px 0 0;padding-top:6px;border-top:1px solid rgba(var(--ink),.14)}
@@ -272,7 +272,7 @@ body.piq-shell #pg-cal .c:hover::before,body.piq-shell #pg-cal .c:focus-visible:
 /* ---- 7-day star-orbit ruler (#druler), confidence note (#cal-ov-row / #cal-ov-pop), star-chain tags (#mtags), journal lock (#nt-lock / #nt-tip) ---- */
 #pg-cal .druler{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));align-items:center;margin:14px 0 2px;padding:6px 0;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 #pg-cal .druler::before{content:"";position:absolute;left:7.14%;right:7.14%;top:50%;height:1px;background:linear-gradient(90deg,transparent,rgba(var(--ink),.28) 18%,rgba(var(--ink),.28) 82%,transparent);pointer-events:none}
-#pg-cal .dr-d{position:relative;z-index:1;display:grid;justify-items:center;align-content:center;gap:4px;min-width:0;min-height:48px;padding:4px 0;border:0;border-radius:14px;background:none;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .35s var(--e),opacity .3s}
+#pg-cal .dr-d{position:relative;z-index:1;-webkit-appearance:none;appearance:none;display:grid;justify-items:center;align-items:center;align-content:center;gap:4px;min-width:0;min-height:48px;padding:4px 0;border:0;border-radius:14px;background:none;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .35s var(--e),opacity .3s}
 #pg-cal .dr-d:active{transform:scale(.92)}
 #pg-cal .dr-d:focus-visible{outline:2px solid rgb(var(--ink));outline-offset:2px}
 #pg-cal .dr-wk{font-size:9.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.48;line-height:1}
@@ -400,34 +400,42 @@ body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
 #pg-cal .orb-cal-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pg-cal .orb-cal-chev{flex:none;width:5.5px;height:5.5px;margin-left:1px;border-right:1.3px solid currentColor;border-bottom:1.3px solid currentColor;transform:rotate(45deg) translateY(-1px);opacity:.66;transition:transform .44s cubic-bezier(.16,1,.3,1),opacity .4s}
 #pg-cal .orb-cal-pill[aria-expanded=true] .orb-cal-chev{transform:rotate(-135deg) translateY(-1px);opacity:1}
-#pg-cal .orb-cal-panel{position:relative;z-index:5;width:100%;margin-top:12px;padding:18px 18px 16px;border-radius:24px;display:grid;gap:16px}
-#pg-cal .orb-cal-hd{display:flex;align-items:center;justify-content:space-between;gap:10px}
-#pg-cal .orb-cal-reset{min-height:44px;padding:0 10px;border:0;border-radius:99px;background:none;color:rgba(var(--ink),.56);font-size:11.5px;font-weight:700;cursor:pointer;transition:color .38s var(--e),background .38s var(--e)}
+#pg-cal .orb-cal-panel{position:relative;z-index:5;width:100%;margin-top:12px;padding:18px 18px 16px;border-radius:26px;display:grid;gap:14px}
+#pg-cal .orb-cal-panel::before{background:radial-gradient(210px 96px at 50% 18%,rgba(var(--ink),.075),transparent 74%),radial-gradient(260px circle at var(--px,30%) var(--py,0),rgba(var(--hl),.22),transparent 62%),linear-gradient(180deg,rgba(var(--hl),.1),transparent 26%),var(--grain);background-size:auto,auto,auto,64px 64px}
+#pg-cal .orb-cal-reset{min-height:36px;padding:0 10px;border:0;border-radius:99px;-webkit-appearance:none;appearance:none;background:none;color:rgba(var(--ink),.52);font-size:11px;font-weight:700;letter-spacing:.04em;cursor:pointer;transition:color .38s var(--e),background .38s var(--e)}
 #pg-cal .orb-cal-reset:hover{color:rgb(var(--ink));background:rgba(var(--ink),.08)}
 #pg-cal .orb-cal-sec{display:grid;gap:8px}
-#pg-cal .orb-cal-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+#pg-cal .orb-cal-cad{padding-top:12px;border-top:1px solid rgba(var(--ink),.12)}
+#pg-cal .orb-cal-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+#pg-cal .orb-cal-rgrp{display:inline-flex;align-items:baseline;gap:6px}
 #pg-cal .orb-cal-readout{display:inline-flex;align-items:baseline;gap:4px;font-variant-numeric:tabular-nums}
-#pg-cal .orb-cal-readout b{font-size:28px;font-weight:800;letter-spacing:-.04em;line-height:1}
+#pg-cal .orb-cal-readout b{font-size:30px;font-weight:800;letter-spacing:-.045em;line-height:1}
 #pg-cal .orb-cal-readout small{font-size:11px;font-weight:700;opacity:.55}
 #pg-cal .orb-arc-wrap{display:flex;align-items:center;gap:6px}
-#pg-cal .orb-step{flex:none;width:44px;height:44px;border:1px solid rgba(var(--ink),.22);border-radius:50%;background:none;color:inherit;font-size:18px;font-weight:600;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .38s var(--e),border-color .38s var(--e),transform .42s cubic-bezier(.16,1,.3,1)}
-#pg-cal .orb-step:hover:not(:disabled){background:rgba(var(--ink),.09);border-color:rgba(var(--ink),.52)}
+#pg-cal .orb-step{flex:none;width:44px;height:44px;border:1px solid rgba(var(--ink),.22);border-radius:50%;-webkit-appearance:none;appearance:none;background:none;color:inherit;font-size:18px;font-weight:500;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .38s var(--e),border-color .38s var(--e),transform .42s cubic-bezier(.16,1,.3,1)}
+#pg-cal .orb-step:hover:not(:disabled){background:rgba(var(--ink),.09);border-color:rgba(var(--ink),.56)}
 #pg-cal .orb-step:active:not(:disabled){transform:scale(.92)}
 #pg-cal .orb-step:disabled{opacity:.28;cursor:default}
-#pg-cal .orb-arc-track{flex:1;min-width:0;height:58px;cursor:ew-resize;touch-action:none;user-select:none;-webkit-user-select:none}
+#pg-cal .orb-arc-track{flex:1;min-width:0;height:68px;cursor:ew-resize;touch-action:none;user-select:none;-webkit-user-select:none}
 #pg-cal .orb-arc-track:focus-visible{outline:1.5px solid rgb(var(--ink));outline-offset:3px;border-radius:12px}
 #pg-cal .orb-arc-svg{display:block;width:100%;height:100%;overflow:visible}
-#pg-cal .orb-arc-base{fill:none;stroke:rgba(var(--ink),.2);stroke-width:1.1;stroke-linecap:round}
-#pg-cal .orb-arc-lit{fill:none;stroke:rgb(var(--ink));stroke-width:1.6;stroke-linecap:round;transition:stroke-dashoffset .36s cubic-bezier(.16,1,.3,1)}
-#pg-cal .orb-arc-ticks line.min{stroke:rgba(var(--ink),.2);stroke-width:.8}
-#pg-cal .orb-arc-ticks line.maj{stroke:rgba(var(--ink),.56);stroke-width:1.15}
-#pg-cal .orb-arc-ticks line.ver{stroke:rgba(var(--ink),.26);stroke-width:.85;stroke-dasharray:1.5 2.5}
+#pg-cal .orb-arc-bg circle{fill:rgba(var(--ink),.36)}
+#pg-cal .orb-arc-mer{stroke:rgba(var(--ink),.24);stroke-width:.75;stroke-dasharray:1.5 2}
+#pg-cal .orb-arc-aux{fill:none;stroke:rgba(var(--ink),.14);stroke-width:.65;stroke-dasharray:1.5 4.5}
+#pg-cal .orb-arc-base{fill:none;stroke:rgba(var(--ink),.22);stroke-width:1.1;stroke-linecap:round}
+#pg-cal .orb-arc-lit{fill:none;stroke:rgb(var(--ink));stroke-width:1.7;stroke-linecap:round;transition:stroke-dashoffset .36s cubic-bezier(.16,1,.3,1)}
+#pg-cal .orb-arc-ticks line.min{stroke:rgba(var(--ink),.22);stroke-width:.7}
+#pg-cal .orb-arc-ticks line.maj{stroke:rgba(var(--ink),.6);stroke-width:1.1}
+#pg-cal .orb-arc-ticks line.ver{stroke:rgba(var(--ink),.24);stroke-width:.75;stroke-dasharray:1.5 2.5}
+#pg-cal .orb-arc-ticks text.lbl{fill:rgba(var(--ink),.46);font-size:8px;font-weight:700;font-family:Inter,system-ui,sans-serif;text-anchor:middle}
+#pg-cal .orb-arc-halo{fill:none;stroke:rgba(var(--ink),.42);stroke-width:.85;transition:cx .28s cubic-bezier(.16,1,.3,1),cy .28s cubic-bezier(.16,1,.3,1),opacity .36s var(--e)}
+#pg-cal .orb-arc-halo.is-unset{opacity:.28;stroke-dasharray:1.5 2.5}
 #pg-cal .orb-arc-node{fill:rgb(var(--ink));stroke:rgb(var(--bg));stroke-width:2;transition:cx .28s cubic-bezier(.16,1,.3,1),cy .28s cubic-bezier(.16,1,.3,1),opacity .36s var(--e)}
-#pg-cal .orb-arc-node.is-unset{fill:rgb(var(--bg));stroke:rgba(var(--ink),.65);stroke-width:1.5}
-/* integrated vernier star-notches directly beneath the curved arc caliper */
-#pg-cal .orb-notches{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:-6px;padding-top:2px}
-#pg-cal .orb-notches::before{content:"";position:absolute;left:12%;right:12%;top:2px;height:1px;background:linear-gradient(90deg,transparent,rgba(var(--ink),.22) 18%,rgba(var(--ink),.22) 82%,transparent);pointer-events:none}
-#pg-cal .orb-notch{position:relative;min-height:44px;min-width:44px;padding:4px 0 2px;border:0;border-radius:10px;background:none;color:rgba(var(--ink),.56);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:color .42s cubic-bezier(.16,1,.3,1),transform .42s cubic-bezier(.16,1,.3,1)}
+#pg-cal .orb-arc-node.is-unset{fill:rgb(var(--bg));stroke:rgba(var(--ink),.68);stroke-width:1.5}
+/* integrated vernier star-notches directly beneath the curved logarithmic arc caliper */
+#pg-cal .orb-notches{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:-8px;padding-top:2px}
+#pg-cal .orb-notches::before{content:"";position:absolute;left:12%;right:12%;top:2px;height:1px;background:linear-gradient(90deg,transparent,rgba(var(--ink),.2) 18%,rgba(var(--ink),.2) 82%,transparent);pointer-events:none}
+#pg-cal .orb-notch{position:relative;min-height:44px;min-width:44px;padding:4px 0 2px;border:0;border-radius:10px;-webkit-appearance:none;appearance:none;background:none;color:rgba(var(--ink),.56);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:color .42s cubic-bezier(.16,1,.3,1),transform .42s cubic-bezier(.16,1,.3,1)}
 #pg-cal .orb-notch:hover{color:rgb(var(--ink))}
 #pg-cal .orb-notch:active{transform:scale(.93)}
 #pg-cal .orb-notch:focus-visible{outline:1.5px solid rgb(var(--ink));outline-offset:2px}
@@ -436,17 +444,25 @@ body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
 #pg-cal .orb-notch[aria-pressed=true]{color:rgb(var(--ink))}
 #pg-cal .orb-notch[aria-pressed=true] .orb-notch-pip{height:10px;background:rgb(var(--ink))}
 #pg-cal .orb-notch[aria-pressed=true] .orb-notch-pip::after{opacity:1;transform:scale(1.25)}
-/* unboxed hairline wave-glyph regularity controls */
+/* unboxed time-cadence star-beat regularity controls */
 #pg-cal .orb-waves{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;border-bottom:1px solid rgba(var(--ink),.14)}
-#pg-cal .orb-wave{position:relative;min-height:54px;padding:6px 4px 10px;border:0;border-radius:10px 10px 0 0;background:none;color:rgba(var(--ink),.56);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:11.5px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:color .44s cubic-bezier(.16,1,.3,1),transform .42s cubic-bezier(.16,1,.3,1)}
+#pg-cal .orb-wave{position:relative;min-height:58px;padding:6px 4px 10px;border:0;border-radius:10px 10px 0 0;-webkit-appearance:none;appearance:none;background:none;color:rgba(var(--ink),.56);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:11.5px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:color .44s cubic-bezier(.16,1,.3,1),transform .42s cubic-bezier(.16,1,.3,1)}
 #pg-cal .orb-wave:hover{color:rgb(var(--ink))}
 #pg-cal .orb-wave:active{transform:scale(.95)}
 #pg-cal .orb-wave:focus-visible{outline:1.5px solid rgb(var(--ink));outline-offset:2px}
-#pg-cal .orb-wave svg{opacity:.54;transition:opacity .44s cubic-bezier(.16,1,.3,1),filter .44s cubic-bezier(.16,1,.3,1)}
+#pg-cal .orb-beat{display:block;overflow:visible;opacity:.62;transition:opacity .44s cubic-bezier(.16,1,.3,1),filter .44s cubic-bezier(.16,1,.3,1),transform .46s cubic-bezier(.16,1,.3,1)}
+#pg-cal .orb-beat .bt-ax{stroke-width:.8;opacity:.34}
+#pg-cal .orb-beat .bt-dash{stroke-dasharray:1.6 3.2}
+#pg-cal .orb-beat .bt-arc{stroke-width:.95;stroke-linecap:round;opacity:.42}
+#pg-cal .orb-beat .bt-link{stroke-width:.75;stroke-dasharray:1.5 2;opacity:.34}
+#pg-cal .orb-beat .bt-ring{stroke-width:.85;opacity:.45}
+#pg-cal .orb-beat .bt-dot{fill:currentColor;stroke:none}
+#pg-cal .orb-beat .bt-hol{fill:rgb(var(--bg));stroke:currentColor;stroke-width:1.15}
 #pg-cal .orb-wave-pip{position:absolute;left:16%;right:16%;bottom:-1px;height:1.5px;background:rgb(var(--ink));opacity:0;transform:scaleX(.25);pointer-events:none;transition:opacity .44s cubic-bezier(.16,1,.3,1),transform .48s cubic-bezier(.16,1,.3,1)}
 #pg-cal .orb-wave-pip::after{content:"";position:absolute;left:50%;top:50%;width:4.5px;height:4.5px;margin:-2.25px 0 0 -2.25px;border-radius:50%;background:rgb(var(--ink));box-shadow:0 0 8px rgba(var(--ink),.7)}
 #pg-cal .orb-wave[aria-pressed=true]{color:rgb(var(--ink))}
-#pg-cal .orb-wave[aria-pressed=true] svg{opacity:1;filter:drop-shadow(0 0 5px rgba(var(--ink),.35))}
+#pg-cal .orb-wave[aria-pressed=true] .orb-beat{opacity:1;transform:translateY(-1px);filter:drop-shadow(0 0 5px rgba(var(--ink),.36))}
+#pg-cal .orb-wave[aria-pressed=true] .bt-ring{opacity:.85}
 #pg-cal .orb-wave[aria-pressed=true] .orb-wave-pip{opacity:1;transform:scaleX(1)}
 #pg-cal .orb-cal-ppg{padding-top:12px;border-top:1px solid rgba(var(--ink),.12)}
 #pg-cal .orb-ppg-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
@@ -497,14 +513,16 @@ body:not(.piq-shell) #pg-cal .lgd{margin-top:22px;padding-top:18px}
 body.piq-shell #pg-cal .orb-cal-panel.glass{margin-top:8px;padding:10px 4px 10px 16px;border-radius:0;gap:10px;background:linear-gradient(90deg,rgba(var(--ink),.028),transparent 88%);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border:0;border-left:1.5px solid rgba(var(--ink),.36)}
 body.piq-shell #pg-cal .orb-cal-panel.glass::before{content:"";position:absolute;inset:auto;left:-2.5px;top:0;width:3.5px;height:3.5px;border-radius:50%;background:rgb(var(--ink));pointer-events:none}
 body.piq-shell #pg-cal .orb-cal-panel.glass::after,body.piq-shell #pg-cal .orb-cal-panel.glass>.gl-sw,body.piq-shell #pg-cal .orb-cal-panel.glass>.gl-rw{display:none!important}
-body.piq-shell #pg-cal .orb-cal-reset{min-height:44px;margin:-8px 0}
+body.piq-shell #pg-cal .orb-cal-reset{min-height:36px;margin:-4px 0}
 body.piq-shell #pg-cal .orb-cal-sec{gap:4px}
+body.piq-shell #pg-cal .orb-cal-cad{padding-top:8px}
 body.piq-shell #pg-cal .orb-cal-readout b{font-size:22px}
-body.piq-shell #pg-cal .orb-arc-track{height:44px}
+body.piq-shell #pg-cal .orb-arc-track{height:52px}
 body.piq-shell #pg-cal .orb-notches{margin-top:-8px}
 body.piq-shell #pg-cal .orb-notch{min-height:44px;margin:-4px 0 -2px;padding:2px 0 0;gap:3px;font-size:12px}
-body.piq-shell #pg-cal .orb-wave{min-height:46px;padding:4px 4px 8px;gap:4px;font-size:11px}
+body.piq-shell #pg-cal .orb-wave{min-height:48px;padding:4px 4px 8px;gap:4px;font-size:11px}
 @media (min-width:880px){
 body.piq-shell #pg-cal .orb-cal-panel.glass{grid-template-columns:1.25fr 1fr;column-gap:20px;row-gap:8px;align-items:end}
-body.piq-shell #pg-cal .orb-cal-panel.glass .orb-cal-hd,body.piq-shell #pg-cal .orb-cal-panel.glass .orb-cal-ppg{grid-column:1/-1}
+body.piq-shell #pg-cal .orb-cal-cad{padding-top:0;border-top:0}
+body.piq-shell #pg-cal .orb-cal-panel.glass .orb-cal-ppg{grid-column:1/-1}
 }

@@ -387,10 +387,7 @@ function boot_journal(core, PG) {
       build(rows);
     }
     const total = rows.length + (has ? 1 : 0);
-    meta.textContent =
-      dfmt(today, { weekday: 'long', month: 'long', day: 'numeric' }) +
-      ' · ' +
-      (total ? t(core.i18n.plural(total, 'journal.metaDays'), { n: total }) : t('journal.metaNone'));
+    meta.textContent = total ? t(core.i18n.plural(total, 'journal.metaDays'), { n: total }) : t('journal.metaNone');
     emp.hidden = total > 0;
   }
 
@@ -575,6 +572,8 @@ function boot_journal(core, PG) {
   }
 
   const act = () => PG.classList.contains('cur') || PG.classList.contains('entering');
+  const cpRect = r =>
+    r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null;
   function size() {
     W = innerWidth;
     H = innerHeight;
@@ -585,7 +584,7 @@ function boot_journal(core, PG) {
     seed();
     readInk();
     fit();
-    paneRect = pane.getBoundingClientRect();
+    paneRect = cpRect(pane.getBoundingClientRect());
     if (on) paint(performance.now() / 1000, 0);
   }
   function enter() {
@@ -661,7 +660,7 @@ function boot_journal(core, PG) {
     const e = lp;
     lp = null;
     if (!e) return;
-    const r = (paneRect = pane.getBoundingClientRect());
+    const r = (paneRect = cpRect(pane.getBoundingClientRect()));
     jpx = clamp(e.clientX / (W || innerWidth || 1), 0.04, 0.96);
     jpy = clamp(e.clientY / (H || innerHeight || 1), 0.04, 0.96);
     jLastMove = performance.now() / 1000;
@@ -713,8 +712,14 @@ function boot_journal(core, PG) {
     setSY(y) {
       const v = +y;
       if (isFinite(v)) {
+        const dy = sy - v;
         sy = v;
-        paneRect = pane.getBoundingClientRect();
+        if (paneRect) {
+          paneRect.top += dy;
+          paneRect.bottom += dy;
+        } else {
+          paneRect = cpRect(pane.getBoundingClientRect());
+        }
       }
     },
     resetView() {

@@ -545,7 +545,7 @@ function boot_ins(core, PG) {
     );
   };
 
-  function mkConstellation(Q, fc, rhr) {
+  function mkConstellation(Q, fc) {
     const n = Q.complete,
       tt = Q.total,
       has = n > 0,
@@ -558,7 +558,7 @@ function boot_ins(core, PG) {
         : null;
     const accTxt = fc && fin(fc.exactMedian) ? `±${fc.exactMedian.toFixed(1)}` : null;
 
-    const list = [
+    return [
       {
         id: 'span',
         target: 'trend',
@@ -574,8 +574,8 @@ function boot_ins(core, PG) {
           : !has
             ? t('ins.n2t')
             : n === 1
-              ? `${kp(n, 'ins.kCyc')} · ${t('ins.n4only')}`
-              : `${kp(n, 'ins.kCyc')} · ${t('ins.srcN', { a: fd(Q.first), b: fd(Q.last) })}`
+              ? t('ins.n4only')
+              : t('ins.srcN', { a: fd(Q.first), b: fd(Q.last) })
       },
       {
         id: 'period',
@@ -608,7 +608,7 @@ function boot_ins(core, PG) {
         ok: !!accTxt,
         k: tOpt('ins.sAccK'),
         g: () => meridianGlyph(fc ? fc.exactMedian : null),
-        n: fc && fc.scored > 0 ? `${fc.scored} ${t('ins.scoredSuf')}${fc.conf ? ' · ' + fc.conf : ''}` : t('ins.fcEmptyT')
+        n: fc && fc.scored > 0 ? fc.conf || `${fc.scored} ${t('ins.scoredSuf')}` : t('ins.fcEmptyT')
       },
       {
         id: 'outliers',
@@ -629,24 +629,6 @@ function boot_ins(core, PG) {
               : t('ins.n6all', { a: T0, b: T1 })
       }
     ];
-
-    // Conditional 5th companion star: blooms ONLY when accepted ppg_rhr readings exist
-    if (rhr && rhr.has) {
-      list.push({
-        id: 'rhr',
-        target: 'rhr',
-        companion: true,
-        v: null,
-        txt: rhr.baseStr,
-        isSpan: rhr.baseStr.length >= 4,
-        unit: 'bpm',
-        ok: true,
-        k: t('ins.rhrEb'),
-        g: () => pulseGlyph(rhr.pts),
-        n: `${t('ins.rhrMedN', { n: rhr.baseCount })} · ${rhr.deltaTxt}`
-      });
-    }
-    return list;
   }
 
   const SP = 'M0-11Q0 0 11 0Q0 0 0 11Q0 0-11 0Q0 0 0-11Z',
@@ -940,6 +922,32 @@ function boot_ins(core, PG) {
     cwRect = null,
     traceRect = null,
     glassRects = [];
+  const cpRect = r =>
+      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
+    shiftRect = (r, dy) => {
+      if (r) {
+        r.top += dy;
+        r.bottom += dy;
+      }
+    };
+  function syncInsOcclusion() {
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+    if (!perf) return;
+    if (cwRect && cwRect.width > 10 && cwRect.height > 10 && cwRect.bottom > 0 && cwRect.top < SH) {
+      perf.setOcclusion('ins', cwRect.left, cwRect.top, cwRect.right, cwRect.bottom);
+    } else {
+      perf.clearOcclusion('ins');
+    }
+  }
+  function shiftAllRects(dy) {
+    if (!dy) return;
+    shiftRect(orbitRect, dy);
+    shiftRect(sixRect, dy);
+    shiftRect(cwRect, dy);
+    shiftRect(traceRect, dy);
+    for (let i = 0; i < glassRects.length; i++) shiftRect(glassRects[i].r, dy);
+    syncInsOcclusion();
+  }
 
   const resizeC = (c, w, h) => {
     const pw = Math.max(0, Math.round(w)),
@@ -975,6 +983,8 @@ function boot_ins(core, PG) {
     $('#cet').textContent = isRhr ? rhrHead.eb : cycHead.eb;
     $('#cht').textContent = isRhr ? rhrHead.h : cycHead.h;
     if (obsLede) obsLede.textContent = isRhr ? rhrHead.lede : cycHead.lede;
+    const capEl = $('#cap');
+    if (capEl) capEl.classList.toggle('is-rhr-hide', isRhr);
     if (isRhr) {
       if (state.RHR.pts.length && state.chart && state.chart.rhrSelText) {
         state.chart.rhrSelText(state.RHR.selI, 1);
@@ -1055,23 +1065,16 @@ function boot_ins(core, PG) {
   }
 
   function syncRects() {
-    orbitRect = orbit.getBoundingClientRect();
-    sixRect = sixBox.getBoundingClientRect();
-    cwRect = cw$.getBoundingClientRect();
-    glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
+    orbitRect = cpRect(orbit.getBoundingClientRect());
+    sixRect = cpRect(sixBox.getBoundingClientRect());
+    cwRect = cpRect(cw$.getBoundingClientRect());
+    glassRects = $$('.glass').map(el => ({ el, r: cpRect(el.getBoundingClientRect()) }));
     traceRect = null;
     if (traceBody && !traceBody.hidden) {
       const r = traceBody.getBoundingClientRect();
-      if (r.width > 10 && r.height > 10) traceRect = r;
+      if (r.width > 10 && r.height > 10) traceRect = cpRect(r);
     }
-    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
-    if (perf) {
-      if (cwRect && cwRect.width > 10 && cwRect.height > 10 && cwRect.bottom > 0 && cwRect.top < SH) {
-        perf.setOcclusion('ins', cwRect.left, cwRect.top, cwRect.right, cwRect.bottom);
-      } else {
-        perf.clearOcclusion('ins');
-      }
-    }
+    syncInsOcclusion();
     rectDirty = false;
   }
 
@@ -1156,9 +1159,9 @@ function boot_ins(core, PG) {
         sc.lineTo(x, y - Math.sign(sv) * l);
         sc.stroke();
       } else if (s.k) {
-        PIQStarAtlas.drawFlare(sc, ink, x, y, 2.4 + 3.6 * s.z + b, a);
+        PIQStarAtlas.drawFlareFast(sc, x, y, 2.4 + 3.6 * s.z + b, a);
       } else {
-        PIQStarAtlas.drawDot(sc, ink, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
+        PIQStarAtlas.drawDotFast(sc, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
       }
     }
     sc.globalAlpha = 1;
@@ -1355,8 +1358,10 @@ function boot_ins(core, PG) {
       syncObsIndicator();
     }
     if (!inTrans && !document.body.classList.contains('busy') && window.scrollY !== scrollY) {
+      const prev = scrollY;
       scrollY = window.scrollY;
-      rectDirty = true;
+      if (!rectDirty && orbitRect) shiftAllRects(prev - scrollY);
+      else rectDirty = true;
     }
     if (!inTrans && (rectDirty || (t < rectUntil && t >= nextRectAt))) {
       syncRects();
@@ -2140,8 +2145,8 @@ function boot_ins(core, PG) {
     applyObsHeaders();
   }
 
-  function fillNodes(fcMeta, rhrMeta) {
-    six = mkConstellation(read(), fcMeta, rhrMeta);
+  function fillNodes(fcMeta) {
+    six = mkConstellation(read(), fcMeta);
     syncConstellationNodes();
     nodes.forEach((d, i) => {
       const o = six[i],
@@ -2297,22 +2302,34 @@ function boot_ins(core, PG) {
             : t('ins.rhrHtDown', { b: meta.baseStr });
 
     rhrHead = {
-      eb: t('ins.rhrEb'),
+      eb: t('ins.srcN', { a: fd(meta.winStart), b: fd(meta.winEnd) }),
       h: rhrTitle,
       lede: tOpt('ins.rhrDrag')
     };
 
     $('#rhr-ht').textContent = `${meta.baseStr} bpm`;
-    $('#rhr-strip').innerHTML =
-      `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrLatest'))}</span><b class="rhr-v">${esc(
-        meta.latestStr
-      )}<small>bpm</small></b><span class="rhr-d">${esc(meta.deltaTxt)}</span></div>` +
-      `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrBase'))}</span><b class="rhr-v">${esc(
-        meta.baseStr
-      )}<small>bpm</small></b><span class="rhr-d">${esc(t('ins.rhrMedN', { n: meta.baseCount }))}</span></div>` +
-      `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrSpan'))}</span><b class="rhr-v">${spanTxt}</b><span class="rhr-d">${esc(
-        t('ins.rhrLastDate', { d: fd(meta.latest.n) })
-      )}</span></div>`;
+    const stripEl = $('#rhr-strip');
+    if (meta.pts.length === 1) {
+      stripEl.classList.add('is-one');
+      stripEl.innerHTML =
+        `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrLatest'))}</span><b class="rhr-v">${esc(
+          meta.latestStr
+        )}<small>bpm</small></b><span class="rhr-d">${esc(
+          t('ins.rhrLastDate', { d: fd(meta.latest.n) })
+        )}</span></div>`;
+    } else {
+      stripEl.classList.remove('is-one');
+      stripEl.innerHTML =
+        `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrLatest'))}</span><b class="rhr-v">${esc(
+          meta.latestStr
+        )}<small>bpm</small></b><span class="rhr-d">${esc(meta.deltaTxt)}</span></div>` +
+        `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrBase'))}</span><b class="rhr-v">${esc(
+          meta.baseStr
+        )}<small>bpm</small></b><span class="rhr-d">${esc(t('ins.rhrMedN', { n: meta.baseCount }))}</span></div>` +
+        `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrSpan'))}</span><b class="rhr-v">${spanTxt}</b><span class="rhr-d">${esc(
+          t('ins.rhrLastDate', { d: fd(meta.latest.n) })
+        )}</span></div>`;
+    }
 
     if (rhrSec) rhrSec.hidden = false;
     if (obsSw) obsSw.hidden = false;
@@ -2331,7 +2348,7 @@ function boot_ins(core, PG) {
     const fcMeta = computeBacktestMeta();
     const rhrMeta = computeRhrMeta();
     bindData(first);
-    fillNodes(fcMeta, rhrMeta);
+    fillNodes(fcMeta);
     fillForecast(fromLang, fcMeta);
     bindRhr(rhrMeta);
     syncObsIndicator();
@@ -2430,9 +2447,14 @@ function boot_ins(core, PG) {
     size,
     cacheInk,
     setSY: v => {
+      const prev = scrollY;
       scrollY = v;
-      rectDirty = true;
-      rectUntil = state.now + 0.5;
+      if (!rectDirty && orbitRect) {
+        shiftAllRects(prev - v);
+      } else {
+        rectDirty = true;
+        rectUntil = state.now + 0.5;
+      }
     },
     wave,
     resetView,

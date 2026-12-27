@@ -34,19 +34,21 @@ const InsightsChart = (core, PG, state) => {
     const A = state.AV,
       d = p.len - A,
       ad = Math.abs(d);
-    return (
-      core.i18n.t('ins.capBase', { n: p.n, d: fmt(p.d), len: p.len, days: plw(p.len, 'ui.dayW') }) +
-      (fin(A)
-        ? d == 0
+    const dev = fin(A)
+      ? (d == 0
           ? core.i18n.t('ins.capExact', { av: A })
           : d > 0
             ? core.i18n.t('ins.capLonger', { ad, d: plw(ad, 'ui.dayW'), av: A })
             : core.i18n.t('ins.capShorter', { ad, d: plw(ad, 'ui.dayW'), av: A })
-        : '') +
-      (p.len < state.T0 || p.len > state.T1
+        ).replace(/^[\s—–-]+/, '')
+      : '';
+    const band = (
+      p.len < state.T0 || p.len > state.T1
         ? core.i18n.t('ins.capOut', { a: state.T0, b: state.T1 })
-        : core.i18n.t('ins.capIn', { a: state.T0, b: state.T1 }))
-    );
+        : core.i18n.t('ins.capIn', { a: state.T0, b: state.T1 })
+    ).replace(/^[,，\s]+/, dev ? ' · ' : '');
+    const out = dev + band;
+    return out ? out.charAt(0).toUpperCase() + out.slice(1) : '';
   };
 
   let amp = 0,
@@ -147,6 +149,28 @@ const InsightsChart = (core, PG, state) => {
     if (j != state.selI) setSel(j, true);
   });
 
+  let cycLut = null,
+    cycLutLen = 0,
+    cycLutKey = '';
+  function ensureCycLut() {
+    const ch = state.CH,
+      w = Math.ceil(state.cw);
+    if (ch.length < 2 || w < 2) return false;
+    const lastP = ch[ch.length - 1],
+      key = `${w}|${state.CHH}|${state.Y0}|${state.Y1}|${state.DOM}|${ch.length}|${ch[0].d}:${ch[0].len}|${lastP.d}:${lastP.len}`;
+    if (cycLutKey === key && cycLut && cycLutLen > w) return true;
+    if (!cycLut || cycLut.length <= w) cycLut = new Float32Array(w + 2);
+    cycLutLen = w + 1;
+    for (let x = 0; x <= w; x++) cycLut[x] = Y(val(dayOf(x)));
+    cycLutKey = key;
+    return true;
+  }
+  const cyBase = x => {
+    const ix = x <= 0 ? 0 : x >= cycLutLen - 2 ? cycLutLen - 2 : x | 0;
+    const f = x - ix;
+    return cycLut[ix] + (cycLut[ix + 1] - cycLut[ix]) * (f < 0 ? 0 : f > 1 ? 1 : f);
+  };
+
   function drawChart(t, dt) {
     if (state.CH.length < 2) {
       if (!blank) {
@@ -160,7 +184,8 @@ const InsightsChart = (core, PG, state) => {
     blank = 0;
     const c = state.cx2,
       rd = state.reduce,
-      tm = rd ? 0 : t;
+      tm = rd ? 0 : t,
+      hasLut = ensureCycLut();
     c.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
     c.clearRect(0, 0, state.cw, state.CHH);
     c.lineCap = 'round';
@@ -178,7 +203,7 @@ const InsightsChart = (core, PG, state) => {
       state.lit[i] += (Math.max(g, 0.1) - state.lit[i]) * (rd ? 1 : 1 - Math.exp(-dt * 9));
     }
     const dy = x => -amp * gauss(x - state.trx, 34) * (0.7 + 0.3 * Math.cos((x - state.trx) / 16 - tm * 9)),
-      cy = x => Y(val(dayOf(x))) + dy(x);
+      cy = x => (hasLut ? cyBase(x) : Y(val(dayOf(x)))) + dy(x);
     const y35 = Y(state.T1),
       y21 = Y(state.T0);
     c.fillStyle = state.ik(0.035);
@@ -417,10 +442,17 @@ const InsightsChart = (core, PG, state) => {
     RY = v => RT + (R.H - RT - RBM) * (1 - (v - R.y0) / Math.max(1, R.y1 - R.y0)),
     rDayOf = x =>
       R.winStart + state.clamp((x - RL) / Math.max(1, R.cw - RL - RR2), 0, 1) * Math.max(1, R.winEnd - R.winStart);
-  let rTangents = [];
+  let rTangents = [],
+    rhrLut = null,
+    rhrLutLen = 0,
+    rhrLutKey = '',
+    rPtSet = new Set();
   function buildRhrSpline() {
+    rhrLutKey = '';
+    rPtSet.clear();
     const pts = R.pts,
       n = pts.length;
+    for (let i = 0; i < n; i++) rPtSet.add(pts[i].n);
     rTangents = new Array(n).fill(0);
     if (n < 2) return;
     const h = new Array(n - 1),
@@ -514,7 +546,6 @@ const InsightsChart = (core, PG, state) => {
         ? core.i18n.t('ins.rhrCapSqi', { d: dStr, v: vStr, delta: dl, q })
         : core.i18n.t('ins.rhrCap', { d: dStr, v: vStr, delta: dl });
     state.roll(state.$('#rhr-cap'), capTxt, dir);
-    if (state.obsMode === 'rhr') state.roll(state.$('#cap'), capTxt, dir);
     rTipDirty = true;
   }
 
@@ -714,6 +745,25 @@ const InsightsChart = (core, PG, state) => {
     }
   }
 
+  function ensureRhrLut() {
+    const pts = R.pts,
+      w = Math.ceil(R.cw);
+    if (pts.length < 2 || w < 2) return false;
+    const lastP = pts[pts.length - 1],
+      key = `${w}|${R.H}|${R.y0}|${R.y1}|${R.winStart}|${R.winEnd}|${pts.length}|${pts[0].n}:${pts[0].v}|${lastP.n}:${lastP.v}`;
+    if (rhrLutKey === key && rhrLut && rhrLutLen > w) return true;
+    if (!rhrLut || rhrLut.length <= w) rhrLut = new Float32Array(w + 2);
+    rhrLutLen = w + 1;
+    for (let x = 0; x <= w; x++) rhrLut[x] = RY(rVal(rDayOf(x)));
+    rhrLutKey = key;
+    return true;
+  }
+  const rBaseY = x => {
+    const ix = x <= 0 ? 0 : x >= rhrLutLen - 2 ? rhrLutLen - 2 : x | 0;
+    const f = x - ix;
+    return rhrLut[ix] + (rhrLut[ix + 1] - rhrLut[ix]) * (f < 0 ? 0 : f > 1 ? 1 : f);
+  };
+
   function drawRhr(t, dt) {
     if (!rhrCtx || !rhrCv) return;
     const pts = R.pts;
@@ -798,11 +848,9 @@ const InsightsChart = (core, PG, state) => {
     }
 
     // X-axis daily ticks + cycle markers (period micro-dots, ovulation micro-star)
-    const ptSet = new Set();
-    for (let i = 0; i < pts.length; i++) ptSet.add(pts[i].n);
     for (let d = R.winStart; d <= R.winEnd; d++) {
       const x = RX(d),
-        has = ptSet.has(d),
+        has = rPtSet.has(d),
         wk = (d - R.winStart) % 7 === 0,
         h = has ? 11 : wk ? 7 : 3.5;
       c.strokeStyle = ik(has ? 0.58 : wk ? 0.32 : 0.16);
@@ -852,8 +900,9 @@ const InsightsChart = (core, PG, state) => {
     if (pts.length > 1) putLbl(Math.round((R.winStart + R.winEnd) / 2), 'center', 0.38);
 
     // Fluid monotone cubic Hermite ribbon + feathered aura + drifting starlight motes
-    const rDy = x => -rAmp * gauss(x - R.trx, 36) * (0.72 + 0.28 * Math.cos((x - R.trx) / 18 - tm * 7.5)),
-      rCy = x => RY(rVal(rDayOf(x))) + rDy(x),
+    const hasRLut = pts.length >= 2 && ensureRhrLut(),
+      rDy = x => -rAmp * gauss(x - R.trx, 36) * (0.72 + 0.28 * Math.cos((x - R.trx) / 18 - tm * 7.5)),
+      rCy = x => (hasRLut ? rBaseY(x) : RY(rVal(rDayOf(x)))) + rDy(x),
       selY = sy + rDy(sx);
     if (pts.length >= 2) {
       const x0 = RX(pts[0].n),

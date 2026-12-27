@@ -223,6 +223,8 @@ const I18N_EN = {
   'today.ovStatNote': 'Estimated statistically from your local cycle history; timing shifts naturally.',
   'today.ovExpandAria': 'Toggle ovulation estimate and confidence details',
   'today.driftAria': 'Orbit drift note',
+  'today.driftShort': 'Drift',
+  'today.loggedToday': 'Logged today',
   'today.driftOverdue': 'This cycle is past its estimated window. Note any unusual factor to keep future estimates steady.',
 
   // ---- cal (cal.dow0..6 are E-layer locked English)
@@ -592,7 +594,7 @@ const I18N_EN = {
   'ins.capAvg': ' · avg {av}',
   'ins.typical': 'TYPICAL RANGE',
   'ins.todayLbl': 'Today',
-  'ins.fcCheck': 'Forecast check · ',
+  'ins.fcCheck': 'Backtest',
   'ins.fcTitle': 'How the shape lands.',
   'ins.fcLede': 'Every past forecast, replayed against the day that cycle actually began.',
   'ins.fcMedian': 'Median miss · days',
@@ -986,6 +988,7 @@ const I18N_EN = {
   'optin.ppgSub': 'Off by default · local-only scalar math, zero frames saved',
   'ppg.title': 'Heart rate',
   'ppg.entryPill': 'Heart rate',
+  'ppg.entryShort': 'HR {bpm}',
   'ppg.infoAria': 'Heart rate observation guide',
   'ppg.guide': 'Cover rear camera and flash lightly; stay still for ~18 s',
   'ppg.finderWait': 'Cover lens to start',

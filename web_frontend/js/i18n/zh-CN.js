@@ -223,6 +223,8 @@ const I18N_ZH_CN = {
   'today.ovStatNote': '基于本机过往周期统计学推算，实际日期会随节律自然漂移。',
   'today.ovExpandAria': '展开或收起排卵推算与置信详情',
   'today.driftAria': '轨偏提示',
+  'today.driftShort': '轨偏',
+  'today.loggedToday': '今日已记',
   'today.driftOverdue': '本周期已超过预估窗口，可标记特殊情况避免影响后续推算。',
 
   // ---- cal（cal.dow0..6 为 E 层锁英文）
@@ -592,7 +594,7 @@ const I18N_ZH_CN = {
   'ins.capAvg': ' · 均值 {av}',
   'ins.typical': '常见范围',
   'ins.todayLbl': '今天',
-  'ins.fcCheck': '预测回测 · ',
+  'ins.fcCheck': '预测回测',
   'ins.fcTitle': '预测如何应验。',
   'ins.fcLede': '把每一次过去的预测，重新对准那个周期真正开始的日子。',
   'ins.fcMedian': '偏差中位数 · 天',
@@ -986,6 +988,7 @@ const I18N_ZH_CN = {
   'optin.ppgSub': '默认关闭 · 仅使用期间本地解算，不保存画面',
   'ppg.title': '心率观测',
   'ppg.entryPill': '心率观测',
+  'ppg.entryShort': '心率 {bpm}',
   'ppg.infoAria': '心率观测说明',
   'ppg.guide': '轻覆后置镜头与闪光灯，保持静止约 18 秒',
   'ppg.finderWait': '轻覆镜头开始',
