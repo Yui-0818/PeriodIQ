@@ -15,27 +15,27 @@ const PIQMotion = (() => {
   // Unhurried timing floors (instant close <= 50ms always preserved).
   const MIN_OPEN_MS = 440;
   const MIN_CLOSE_MS = 380;
-  const DEF_OPEN_POP_SHELL = 460;
-  const DEF_OPEN_POP_MOB = 480;
-  const DEF_OPEN_CARD_SHELL = 520;
-  const DEF_OPEN_CARD_MOB = 540;
-  const DEF_CLOSE_POP_SHELL = 380;
-  const DEF_CLOSE_POP_MOB = 400;
-  const DEF_CLOSE_CARD_SHELL = 420;
-  const DEF_CLOSE_CARD_MOB = 440;
+  const DEF_OPEN_POP_SHELL = 680;
+  const DEF_OPEN_POP_MOB = 700;
+  const DEF_OPEN_CARD_SHELL = 780;
+  const DEF_OPEN_CARD_MOB = 800;
+  const DEF_CLOSE_POP_SHELL = 580;
+  const DEF_CLOSE_POP_MOB = 600;
+  const DEF_CLOSE_CARD_SHELL = 640;
+  const DEF_CLOSE_CARD_MOB = 660;
 
   const clampOpenDur = (raw, fallback) => {
     const v = raw != null ? Number(raw) : NaN;
     if (!Number.isFinite(v)) return fallback;
     if (v <= 50) return v;
-    return Math.max(MIN_OPEN_MS, Math.round(v));
+    return Math.max(MIN_OPEN_MS, Math.max(fallback, Math.round(v)));
   };
 
   const clampCloseDur = (raw, fallback) => {
     const v = raw != null ? Number(raw) : NaN;
     if (!Number.isFinite(v)) return fallback;
     if (v <= 50) return v;
-    return Math.max(MIN_CLOSE_MS, Math.round(v));
+    return Math.max(MIN_CLOSE_MS, Math.max(fallback, Math.round(v)));
   };
 
   const reduced = () =>
@@ -516,7 +516,7 @@ const PIQMotion = (() => {
         return;
       }
 
-      const dur = Math.max(220, Math.round(durOpen * (1 - p0 * 0.55)));
+      const dur = Math.max(300, Math.round(durOpen * (1 - p0 * 0.55)));
       const perfTag = discPerfTag(el);
       if (typeof PIQPerf !== 'undefined' && PIQPerf.beginExpand) {
         PIQPerf.beginExpand(perfTag, dur + 60);
@@ -703,8 +703,8 @@ const PIQMotion = (() => {
                 { opacity: 1, transform: 'translate3d(0,0,0)' }
               ],
               {
-                duration: 420,
-                delay: 70 + idx * 44,
+                duration: 640,
+                delay: 100 + idx * 60,
                 easing: MOB_EASE_OPEN_CARD,
                 fill: 'backwards'
               }
@@ -816,7 +816,7 @@ const PIQMotion = (() => {
       return;
     }
 
-    const dur = Math.max(180, Math.round(durClose * p0));
+    const dur = Math.max(240, Math.round(durClose * p0));
     const perfTag = discPerfTag(el);
     if (typeof PIQPerf !== 'undefined' && PIQPerf.beginExpand) {
       PIQPerf.beginExpand(perfTag, dur + 60);
@@ -949,7 +949,7 @@ const PIQMotion = (() => {
         typeof o.revealChildren === 'string'
           ? el.querySelectorAll(o.revealChildren)
           : el.children;
-      const childDur = Math.max(120, Math.round(dur * 0.58));
+      const childDur = Math.max(180, Math.round(dur * 0.58));
       for (let i = 0; i < rawChildren.length && childAnims.length < 6; i++) {
         const ch = rawChildren[i];
         if (!ch || !ch.isConnected || ch.hidden || typeof ch.animate !== 'function') continue;
@@ -1040,7 +1040,7 @@ const PIQMotion = (() => {
       backdrop.dataset.motionState = 'opening';
       clearModalStyles(backdrop, panel);
 
-      const durOpen = clampOpenDur(o.durOpen, isShell ? 440 : 480);
+      const durOpen = clampOpenDur(o.durOpen, isShell ? 680 : 720);
       if (reduced() || typeof backdrop.animate !== 'function') {
         backdrop.dataset.motionState = 'open';
         backdrop._piqModal = { animBg: null, animPanel: null, state: 'open', token };
@@ -1048,7 +1048,7 @@ const PIQMotion = (() => {
         return;
       }
 
-      const bgDur = Math.min(isShell ? 360 : 400, durOpen);
+      const bgDur = Math.min(isShell ? 560 : 600, durOpen);
       const easeOpen = isShell ? EASE_OUT : MOB_EASE_OPEN_LIGHT;
       const animBg = backdrop.animate(
         [{ opacity: fromBgO }, { opacity: 1 }],
@@ -1101,7 +1101,7 @@ const PIQMotion = (() => {
     cancelAnim(prev.animBg);
     cancelAnim(prev.animPanel);
 
-    const durClose = clampCloseDur(o.durClose, isShell ? 380 : 400);
+    const durClose = clampCloseDur(o.durClose, isShell ? 580 : 600);
     if (reduced() || typeof backdrop.animate !== 'function' || durClose <= 50) {
       backdrop.hidden = true;
       clearModalStyles(backdrop, panel);

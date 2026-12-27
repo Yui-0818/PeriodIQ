@@ -267,7 +267,7 @@ function boot_you(core, PG) {
     morphT = setTimeout(() => {
       stage.classList.remove('morphing');
       srDirty = true;
-    }, 760);
+    }, 980);
   };
   const fadeOut = el => {
     const s = sats.find(t => t.el === el);
@@ -285,7 +285,7 @@ function boot_you(core, PG) {
           t.fz = false;
           t.bd.style.transform = '';
         }),
-      460
+      700
     );
   };
   const setState = (i, text) => {
@@ -368,12 +368,12 @@ function boot_you(core, PG) {
     _lay.h = 52;
     return _lay;
   }
-  const MOB_OPEN_DUR = 540,
-    MOB_CLOSE_DUR = 440,
-    MOB_SWITCH_OUT_DUR = 240,
-    MOB_SWITCH_IN_DELAY = 90,
-    MOB_SWITCH_IN_DUR = 480,
-    MOB_SWITCH_DOCK_DUR = 280,
+  const MOB_OPEN_DUR = 780,
+    MOB_CLOSE_DUR = 660,
+    MOB_SWITCH_OUT_DUR = 360,
+    MOB_SWITCH_IN_DELAY = 120,
+    MOB_SWITCH_IN_DUR = 720,
+    MOB_SWITCH_DOCK_DUR = 420,
     MOB_OPEN_BEZ = [0.18, 0.92, 0.26, 1],
     MOB_CLOSE_BEZ = [0.22, 0.72, 0.24, 1],
     MOB_DOCK_IN_BEZ = [0.18, 0.92, 0.26, 1],
@@ -1358,6 +1358,7 @@ function boot_you(core, PG) {
     if (oi === i) return;
     const prevIdx = oi;
     const prev = oi >= 0 ? sats[oi].el : null;
+    if (prevIdx === 0 && state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
     if (isMob) {
       const nowMs = performance.now();
       if (mobMorph.active) snapshotMobLive(nowMs);
@@ -1464,6 +1465,7 @@ function boot_you(core, PG) {
   }
   function closeZ() {
     if (oi < 0) return;
+    if (oi === 0 && state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
     const s = sats[oi];
     if (isMob) {
       const nowMs = performance.now();
@@ -1585,7 +1587,7 @@ function boot_you(core, PG) {
             stage.style.height = stageH + 'px';
             _stH = stageH + 'px';
           }
-        }, 560);
+        }, 760);
       }
       try {
         nin.blur();
@@ -2893,6 +2895,7 @@ function boot_you(core, PG) {
 
   function resetView() {
     if (state.dS) state.dialog.closeDlg();
+    if (state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
     clearTimeout(morphT);
     clearTimeout(closeT);
     clearTimeout(stHT);

@@ -345,7 +345,7 @@ const InsightsChart = (core, PG, state) => {
       const x = X(p.d),
         y = cy(x),
         l = state.lit[i],
-        fl = rd ? 0 : Math.exp(-(t - snapT) * 4) * (i == state.selI),
+        fl = rd ? 0 : Math.exp(-(t - snapT) * 3.2) * (i == state.selI),
         r = 6 + 7 * l + 5 * fl;
       stampGlow(c, x, y, 34 * (0.4 + l), 0.55 * l + 0.12);
       c.strokeStyle = state.ik(0.5 + 0.5 * l);
@@ -399,6 +399,7 @@ const InsightsChart = (core, PG, state) => {
       }
     }
 
+    const wasTipZero = !tipW;
     if (tipDirty || !tipW) {
       tipW = state.tip.offsetWidth;
       tipH = state.tip.offsetHeight;
@@ -406,7 +407,7 @@ const InsightsChart = (core, PG, state) => {
     }
     const w = tipW,
       tt = state.clamp(X(state.CH[state.selI].d), w / 2 + 10, state.cw - w / 2 - 10);
-    if (rd) {
+    if (rd || (wasTipZero && w > 0)) {
       tv = 0;
       state.tipX = tt;
       tipY = state.hold ? 4 : 12;
@@ -1014,7 +1015,7 @@ const InsightsChart = (core, PG, state) => {
     c.lineTo(sx, RYA);
     c.stroke();
 
-    const fl = rd ? 0 : Math.exp(-(t - rSnapT) * 4.5),
+    const fl = rd ? 0 : Math.exp(-(t - rSnapT) * 3.4),
       orbR = (pts.length === 1 ? 8.5 : 7.2) + 3 * fl;
     PIQStarAtlas.drawGlow(c, ink, sx, selY, pts.length === 1 ? 32 : 24, 0.56);
     c.strokeStyle = ik(0.68);
@@ -1034,6 +1035,7 @@ const InsightsChart = (core, PG, state) => {
     PIQStarAtlas.drawFlare(c, ink, sx, selY, orbR, 0.98);
 
     if (rhrTip) {
+      const wasRZero = !rTipW;
       if (rTipDirty || !rTipW) {
         rTipW = rhrTip.offsetWidth;
         rTipH = rhrTip.offsetHeight;
@@ -1041,7 +1043,7 @@ const InsightsChart = (core, PG, state) => {
       }
       if (rTipW) {
         const tt = state.clamp(sx, rTipW / 2 + 10, R.cw - rTipW / 2 - 10);
-        if (rd) {
+        if (rd || wasRZero) {
           rTv = 0;
           R.tipX = tt;
           rTipY = R.hold ? 4 : 10;

@@ -152,7 +152,7 @@ function boot_ins(core, PG) {
     ik = a => PIQStarAtlas.ik(ink, a),
     wave = (x, y) => reduce || waves.push({ x, y, t: state.now });
 
-  const pulseSkyFocus = (ms = 560) => {
+  const pulseSkyFocus = (ms = 780) => {
     if (reduce) return;
     clearTimeout(skyFocusTm);
     PG.classList.add('is-sky-focus');
@@ -174,7 +174,7 @@ function boot_ins(core, PG) {
       linkPulseTm = 0;
       if (linkedEl) linkedEl.classList.remove('is-linked');
       linkedEl = null;
-    }, 760);
+    }, 1000);
   };
 
   const fd = (n, o = { month: 'short', day: 'numeric' }) => {
@@ -380,7 +380,7 @@ function boot_ins(core, PG) {
         o.remove();
         return;
       }
-      const young = t0 - (o._t || 0) < 260;
+      const young = t0 - (o._t || 0) < 320;
       o.classList.add('out');
       o.setAttribute('aria-hidden', 'true');
       o.getAnimations().forEach(a => a.cancel());
@@ -391,15 +391,15 @@ function boot_ins(core, PG) {
             o.remove();
           }
         },
-        du = young ? 140 : 520;
+        du = young ? 200 : 760;
       o.animate(
         [
           { transform: 'none', opacity: 1, filter: 'blur(0)' },
           { transform: `translateY(${-dir * 38}%) scale(.92)`, opacity: 0, filter: 'blur(9px)' }
         ],
-        { duration: du, easing: 'cubic-bezier(.5,0,.2,1)', fill: 'forwards' }
+        { duration: du, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
       ).onfinish = kill;
-      setTimeout(kill, du + 120);
+      setTimeout(kill, du + 140);
     });
     el.append(n);
     if (had && !reduce) {
@@ -408,7 +408,7 @@ function boot_ins(core, PG) {
           { transform: `translateY(${dir * 38}%) scale(1.08)`, opacity: 0, filter: 'blur(12px)' },
           { transform: 'none', opacity: 1, filter: 'blur(0)' }
         ],
-        { duration: 760, easing: 'cubic-bezier(.2,.9,.1,1)' }
+        { duration: 1050, easing: 'cubic-bezier(.18,.92,.26,1)' }
       );
     }
   }
@@ -660,7 +660,7 @@ function boot_ins(core, PG) {
     const wy = ev && fin(ev.clientY) && ev.clientY > 0 ? ev.clientY : sr.top + sr.height / 2;
     wave(wx, wy);
     core.buzz(6);
-    pulseSkyFocus(560);
+    pulseSkyFocus(780);
 
     const scrollToEl = el => {
       if (!el || !el.scrollIntoView) return;
@@ -799,7 +799,7 @@ function boot_ins(core, PG) {
     } else if (fin(o.v)) {
       if (!n._c) {
         n._c = 1;
-        count(sn, o.v, 820);
+        count(sn, o.v, 1050);
       } else {
         sn.textContent = String(o.v);
       }
@@ -854,7 +854,9 @@ function boot_ins(core, PG) {
     obsTabCyc = PG.querySelector('#obs-tab-cyc'),
     obsTabRhr = PG.querySelector('#obs-tab-rhr'),
     obsInd = PG.querySelector('#obs-ind'),
+    obsBeam = PG.querySelector('#obs-beam'),
     obsLede = PG.querySelector('#obs-lede') || PG.querySelector('#cht + .lede'),
+    capFold = PG.querySelector('#cap-fold'),
     lensCyc = PG.querySelector('.obs-lens.is-cyc'),
     lensRhr = PG.querySelector('.obs-lens.is-rhr'),
     rhrSec = PG.querySelector('#ins-rhr-sec'),
@@ -978,13 +980,65 @@ function boot_ins(core, PG) {
     }
   }
 
-  function applyObsHeaders() {
+  if (obsBeam) {
+    obsBeam.addEventListener('animationend', () => {
+      obsBeam.classList.remove('is-sweep-fwd', 'is-sweep-back');
+    });
+  }
+
+  function swapHead(el, txt, dir, anim) {
+    if (!el) return;
+    const next = txt == null ? '' : String(txt);
+    const tok = (el._hTok = (el._hTok || 0) + 1);
+    if (el._hAnim) {
+      try {
+        el._hAnim.onfinish = null;
+        el._hAnim.cancel();
+      } catch (_) {}
+      el._hAnim = null;
+    }
+    if (el.textContent === next) return;
+    if (!anim || reduce || typeof el.animate !== 'function' || !el.textContent) {
+      el.textContent = next;
+      return;
+    }
+    const a1 = el.animate(
+      [
+        { opacity: 1, transform: 'translate3d(0,0,0)', filter: 'blur(0px)' },
+        { opacity: 0, transform: `translate3d(0,${-dir * 7}px,0)`, filter: 'blur(3.5px)' }
+      ],
+      { duration: 210, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
+    );
+    el._hAnim = a1;
+    a1.onfinish = () => {
+      if (el._hTok !== tok) return;
+      el.textContent = next;
+      try {
+        a1.cancel();
+      } catch (_) {}
+      const a2 = el.animate(
+        [
+          { opacity: 0, transform: `translate3d(0,${dir * 9}px,0)`, filter: 'blur(4px)' },
+          { opacity: 1, transform: 'translate3d(0,0,0)', filter: 'blur(0px)' }
+        ],
+        { duration: 540, easing: 'cubic-bezier(.18,.92,.26,1)' }
+      );
+      el._hAnim = a2;
+      a2.onfinish = () => {
+        if (el._hTok === tok) el._hAnim = null;
+      };
+    };
+  }
+
+  function applyObsHeaders(animate = false) {
     const isRhr = state.obsMode === 'rhr' && hasRhr;
-    $('#cet').textContent = isRhr ? rhrHead.eb : cycHead.eb;
-    $('#cht').textContent = isRhr ? rhrHead.h : cycHead.h;
+    const dir = isRhr ? 1 : -1;
+    swapHead($('#cet'), isRhr ? rhrHead.eb : cycHead.eb, dir, animate);
+    swapHead($('#cht'), isRhr ? rhrHead.h : cycHead.h, dir, animate);
     if (obsLede) obsLede.textContent = isRhr ? rhrHead.lede : cycHead.lede;
     const capEl = $('#cap');
     if (capEl) capEl.classList.toggle('is-rhr-hide', isRhr);
+    if (capFold) capFold.classList.toggle('is-rhr-hide', isRhr);
     if (isRhr) {
       if (state.RHR.pts.length && state.chart && state.chart.rhrSelText) {
         state.chart.rhrSelText(state.RHR.selI, 1);
@@ -1000,6 +1054,9 @@ function boot_ins(core, PG) {
     const next = mode === 'rhr' && hasRhr ? 'rhr' : 'cycle';
     const changed = next !== state.obsMode;
     state.obsMode = next;
+    if (changed) {
+      cw$.dataset.lensDir = next === 'rhr' ? 'fwd' : 'back';
+    }
     cw$.dataset.lens = next;
     if (obsTabCyc) obsTabCyc.setAttribute('aria-selected', next === 'cycle' ? 'true' : 'false');
     if (obsTabRhr) obsTabRhr.setAttribute('aria-selected', next === 'rhr' ? 'true' : 'false');
@@ -1007,26 +1064,35 @@ function boot_ins(core, PG) {
     if (lensRhr) lensRhr.setAttribute('aria-hidden', next === 'rhr' ? 'false' : 'true');
     if (cv) cv.tabIndex = next === 'cycle' && state.CH.length >= 2 ? 0 : -1;
     if (rhrCv) rhrCv.tabIndex = next === 'rhr' && state.RHR.pts.length ? 0 : -1;
-    if (rhrPulseBtn) rhrPulseBtn.setAttribute('aria-pressed', next === 'rhr' ? 'true' : 'false');
+    if (rhrPulseBtn) {
+      rhrPulseBtn.setAttribute('aria-pressed', next === 'rhr' ? 'true' : 'false');
+      rhrPulseBtn.tabIndex = next === 'rhr' ? -1 : 0;
+      rhrPulseBtn.setAttribute('aria-hidden', next === 'rhr' ? 'true' : 'false');
+    }
     if (rhrSec) rhrSec.classList.toggle('is-rhr-on', next === 'rhr');
 
     syncObsIndicator();
     if (changed || opts.force) {
-      applyObsHeaders();
+      applyObsHeaders(changed && !opts.instant);
       if (state.RHR.pts.length && state.chart) {
         if (next === 'rhr') state.chart.syncRhr();
         else state.chart.drawRhrMini();
       }
       if (changed) {
-        lensFadeUntil = state.now + (reduce ? 0 : 0.56);
+        if (!reduce && obsBeam) {
+          obsBeam.classList.remove('is-sweep-fwd', 'is-sweep-back');
+          void obsBeam.offsetWidth;
+          obsBeam.classList.add(next === 'rhr' ? 'is-sweep-fwd' : 'is-sweep-back');
+        }
+        lensFadeUntil = state.now + (reduce ? 0 : 0.86);
         if (opts.fromUser && !opts.silentWave) {
           const r = cw$.getBoundingClientRect();
           wave(r.left + r.width / 2, r.top + r.height / 2);
           core.buzz(5);
-          pulseSkyFocus(560);
+          pulseSkyFocus(780);
         }
         rectDirty = true;
-        rectUntil = state.now + 0.6;
+        rectUntil = state.now + 0.95;
       }
     }
   }
@@ -1056,7 +1122,7 @@ function boot_ins(core, PG) {
       const wy = ev && ev.clientY > 0 ? ev.clientY : br.top + br.height / 2;
       wave(wx, wy);
       core.buzz(6);
-      pulseSkyFocus(560);
+      pulseSkyFocus(780);
       setObsMode(next, { fromUser: true, silentWave: true });
       if (next === 'rhr' && typeof PIQMotion !== 'undefined' && PIQMotion.floatIntoView) {
         PIQMotion.floatIntoView(cw$, { align: 'nearest' });
@@ -1198,7 +1264,7 @@ function boot_ins(core, PG) {
     pulse = (x, y) => {
       res = 1;
       wave(x, y);
-      fin(state.AV) && count($('#big'), state.AV, 1100);
+      fin(state.AV) && count($('#big'), state.AV, 1300);
       core.buzz(8);
     };
   orbit.tabIndex = 0;
@@ -1754,8 +1820,8 @@ function boot_ins(core, PG) {
         trigger: rhrInfoBtn,
         tier: 'popover',
         siblings: rhrPopSibs(),
-        durClose: 400,
-        mobDurClose: 420,
+        durClose: 580,
+        mobDurClose: 600,
         onClose: () => {
           rectDirty = true;
         }
@@ -1776,8 +1842,8 @@ function boot_ins(core, PG) {
         trigger: v2NotesBtn,
         tier: 'popover',
         siblings: v2NotesSibs(),
-        durClose: 400,
-        mobDurClose: 420,
+        durClose: 580,
+        mobDurClose: 600,
         onClose: () => {
           rectDirty = true;
         }
@@ -1793,16 +1859,16 @@ function boot_ins(core, PG) {
       const br = rhrInfoBtn.getBoundingClientRect();
       wave(ev && ev.clientX > 0 ? ev.clientX : br.left + br.width / 2, ev && ev.clientY > 0 ? ev.clientY : br.top + br.height / 2);
       rectDirty = true;
-      rectUntil = state.now + 0.65;
+      rectUntil = state.now + (nextOpen ? 0.82 : 0.74);
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(rhrInfoPop, nextOpen, {
           trigger: rhrInfoBtn,
           tier: 'popover',
           siblings: rhrPopSibs(),
-          durOpen: 460,
-          durClose: 400,
-          mobDurOpen: 480,
-          mobDurClose: 420,
+          durOpen: 680,
+          durClose: 580,
+          mobDurOpen: 700,
+          mobDurClose: 600,
           onOpen: () => {
             rectDirty = true;
           },
@@ -1824,16 +1890,16 @@ function boot_ins(core, PG) {
       const br = v2NotesBtn.getBoundingClientRect();
       wave(ev && ev.clientX > 0 ? ev.clientX : br.left + br.width / 2, ev && ev.clientY > 0 ? ev.clientY : br.top + br.height / 2);
       rectDirty = true;
-      rectUntil = state.now + 0.65;
+      rectUntil = state.now + (nextOpen ? 0.82 : 0.74);
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(v2NotesEl, nextOpen, {
           trigger: v2NotesBtn,
           tier: 'popover',
           siblings: v2NotesSibs(),
-          durOpen: 460,
-          durClose: 400,
-          mobDurOpen: 480,
-          mobDurClose: 420,
+          durOpen: 680,
+          durClose: 580,
+          mobDurOpen: 700,
+          mobDurClose: 600,
           onOpen: () => {
             rectDirty = true;
           },
@@ -1889,11 +1955,11 @@ function boot_ins(core, PG) {
       const br = traceBtn.getBoundingClientRect();
       wave(ev && ev.clientX > 0 ? ev.clientX : br.left + br.width / 2, ev && ev.clientY > 0 ? ev.clientY : br.top + br.height / 2);
       core.buzz(5);
-      pulseSkyFocus(560);
+      pulseSkyFocus(780);
       rectDirty = true;
-      rectUntil = state.now + (nextOpen ? 0.65 : 0.56);
+      rectUntil = state.now + (nextOpen ? 0.95 : 0.82);
       if (typeof PIQPerf !== 'undefined' && PIQPerf.beginExpand) {
-        PIQPerf.beginExpand('ins-trace', nextOpen ? 580 : 480);
+        PIQPerf.beginExpand('ins-trace', nextOpen ? 840 : 700);
       }
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(traceBody, nextOpen, {
@@ -1901,10 +1967,10 @@ function boot_ins(core, PG) {
           tier: 'card',
           siblings: traceSibs(),
           revealChildren: '.x-trace-meta, .x-tr-strip, .x-tr-ledger, .x-tr-fusion, .x-tr-shap, .x-trace-steps, .x-trace-empty',
-          durOpen: 520,
-          durClose: 430,
-          mobDurOpen: 540,
-          mobDurClose: 440,
+          durOpen: 780,
+          durClose: 640,
+          mobDurOpen: 800,
+          mobDurClose: 660,
           autoFloat: nextOpen,
           floatOpts: { align: 'nearest' },
           onOpen: () => {
@@ -2017,13 +2083,7 @@ function boot_ins(core, PG) {
               : t('ins.hOnly', { n, c: pn });
     if (n) h += t(core.i18n.plural(Q.abn, 'ins.abnSuf'), { n: Q.abn });
     $('#h1s').textContent = h;
-    $('#h1k').textContent = !live
-      ? tt
-        ? t('ins.ringOuter')
-        : t('ins.ringDashed')
-      : n
-        ? t('ins.ringsInner', { r: n > 3 ? t('ins.rings3') : n > 1 ? t('ins.ringsN') : t('ins.ring1'), cd })
-        : t('ins.ringLive', { cd });
+    $('#h1k').textContent = '';
 
     // Constellation section eyebrow
     const sixEbEl = PG.querySelector('#six-eb');
@@ -2066,11 +2126,7 @@ function boot_ins(core, PG) {
       tk.innerHTML = '';
       mark(0);
     }
-    $('#srct').textContent = !tt
-      ? t('ins.src0')
-      : tt == 1
-        ? t('ins.src1', { d: f(Q.first) })
-        : t('ins.srcN', { a: f(Q.first), b: f(Q.last) });
+    $('#srct').textContent = '';
 
     big._k = 0;
     big.classList.toggle('x-w3', AV != null && String(AV).length > 2);
@@ -2078,7 +2134,7 @@ function boot_ins(core, PG) {
     if (AV == null) big.textContent = '—';
     else {
       big.textContent = first ? '0' : String(AV);
-      count(big, AV, first ? 1400 : 900);
+      count(big, AV, first ? 1600 : 1100);
     }
 
     if (!plot) {
@@ -2135,7 +2191,7 @@ function boot_ins(core, PG) {
     cycHead = {
       eb: t('ins.cetLast', { n: cl }),
       h: hi - lo <= 1 ? t('ins.chtSame', { n: cl }) : t('ins.chtRange', { n: cl, a: lo, b: hi }),
-      lede: t('ins.ledeDrag'),
+      lede: '',
       cap: ''
     };
     $('#chart').setAttribute(
@@ -2174,6 +2230,11 @@ function boot_ins(core, PG) {
       };
 
     fcSec.dataset.fcStatus = status;
+    const fcLede = fcSec.querySelector('.lede');
+    if (fcLede) {
+      fcLede.textContent = '';
+      fcLede.hidden = true;
+    }
     set('[data-fc=mode]', t('ins.fcMode'));
     set('[data-fc=next-date]', nextDate);
     set('[data-fc=next-window]', nextWindow);
@@ -2304,7 +2365,7 @@ function boot_ins(core, PG) {
     rhrHead = {
       eb: t('ins.srcN', { a: fd(meta.winStart), b: fd(meta.winEnd) }),
       h: rhrTitle,
-      lede: tOpt('ins.rhrDrag')
+      lede: ''
     };
 
     $('#rhr-ht').textContent = `${meta.baseStr} bpm`;
@@ -2420,6 +2481,8 @@ function boot_ins(core, PG) {
       })
     );
     state.obsMode = 'cycle';
+    delete cw$.dataset.lensDir;
+    if (obsBeam) obsBeam.classList.remove('is-sweep-fwd', 'is-sweep-back');
     state.rhrMiniKey = '';
     state.chart.resetRhr(!keepRhr);
     if (!keepRhr) {
@@ -2435,7 +2498,7 @@ function boot_ins(core, PG) {
       $('#rhr-t2').textContent = '';
       $('#rhr-cap').textContent = '';
     }
-    setObsMode('cycle', { force: true });
+    setObsMode('cycle', { force: true, instant: true });
     lensFadeUntil = 0;
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('ins');
     root.style.setProperty('--hp', '0');

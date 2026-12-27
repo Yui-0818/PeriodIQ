@@ -57,18 +57,18 @@ html,body{margin:0;background:rgb(var(--bg));color:rgb(var(--ink));font:500 15px
 body.piq-shell:lang(zh){font-weight:400}
 body.piq-shell:lang(zh) :is(b,strong,h1,h2,h3,h4,h5,h6,th,.tb){font-weight:700}
 body:not(.piq-shell)::before{content:"";position:fixed;top:0;left:0;right:0;height:calc(var(--sai-top) + 10px);z-index:18;pointer-events:none;background:linear-gradient(to bottom,rgba(var(--bg),.72) 0%,rgba(var(--bg),.34) 55%,rgba(var(--bg),0) 100%)}
-.dock{position:fixed;z-index:20;left:50%;transform:translateX(-50%);bottom:max(14px,var(--sai-bottom));width:min(394px,calc(100% - 28px));height:68px;border-radius:34px;display:grid;grid-template-columns:repeat(5,1fr);padding:6px;overflow:hidden;transition:transform .2s var(--e),opacity .16s ease}
+.dock{position:fixed;z-index:20;left:50%;transform:translateX(-50%);bottom:max(14px,var(--sai-bottom));width:min(394px,calc(100% - 28px));height:68px;border-radius:34px;display:grid;grid-template-columns:repeat(5,1fr);padding:6px;overflow:hidden;transition:transform .32s var(--e),opacity .26s ease}
 body.piq-ime .dock{bottom:14px;opacity:0;pointer-events:none;transform:translate(-50%,calc(100% + 48px))}
 body.piq-ime #pg-cal main,body.piq-ime #pg-journal main,body.piq-ime #pg-you main{padding-bottom:calc(20px + var(--sai-bottom))}
-.tb{border:0;background:none;-webkit-appearance:none;appearance:none;display:grid;justify-items:center;align-items:center;align-content:center;gap:3px;font-weight:700;font-size:10.5px;line-height:1.1;opacity:.5;cursor:pointer;transition:opacity .4s;min-height:48px;min-width:0;padding:0 2px;text-shadow:0 0 14px rgba(var(--bg),.55)}
+.tb{border:0;background:none;-webkit-appearance:none;appearance:none;display:grid;justify-items:center;align-items:center;align-content:center;gap:3px;font-weight:700;font-size:10.5px;line-height:1.1;opacity:.5;cursor:pointer;transition:opacity .54s;min-height:48px;min-width:0;padding:0 2px;text-shadow:0 0 14px rgba(var(--bg),.55)}
 .tb>span:not(.nb){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tb[aria-current]{opacity:1}
 .tb svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.pill{position:absolute!important;top:6px;bottom:6px;left:6px;width:calc((100% - 12px)/5);transform:translateX(calc(var(--i,0)*100%));transition:transform .75s var(--e)}
+.pill{position:absolute!important;top:6px;bottom:6px;left:6px;width:calc((100% - 12px)/5);transform:translateX(calc(var(--i,0)*100%));transition:transform 1.05s var(--e)}
 .pill::before{content:"";position:absolute;inset:0;border-radius:28px;background:rgba(var(--ink),.14);box-shadow:inset 0 1px 1px rgba(var(--hl),.6),0 0 0 .5px rgba(var(--ink),.3)}
-.pill.mv::before{animation:sq .75s var(--e)} /* squash lives on the inner layer: scaling the pill itself would multiply its translateX and fling it past the dock on far tabs */
+.pill.mv::before{animation:sq 1.05s var(--e)} /* squash lives on the inner layer: scaling the pill itself would multiply its translateX and fling it past the dock on far tabs */
 @keyframes sq{40%{scale:1.15 .9}}
-.tb{position:relative}.nb{position:absolute;top:9px;left:calc(50% + 8px);width:6px;height:6px;border-radius:50%;background:rgb(var(--ink));box-shadow:0 0 9px rgba(var(--ink),.95);transform:scale(0);transition:transform .7s cubic-bezier(.34,1.56,.64,1)}.tb[data-new] .nb{transform:scale(1);animation:nbp 2.4s infinite}@keyframes nbp{50%{box-shadow:0 0 16px rgba(var(--ink),.5)}}
+.tb{position:relative}.nb{position:absolute;top:9px;left:calc(50% + 8px);width:6px;height:6px;border-radius:50%;background:rgb(var(--ink));box-shadow:0 0 9px rgba(var(--ink),.95);transform:scale(0);transition:transform .95s cubic-bezier(.34,1.56,.64,1)}.tb[data-new] .nb{transform:scale(1);animation:nbp 2.4s infinite}@keyframes nbp{50%{box-shadow:0 0 16px rgba(var(--ink),.5)}}
 /* body.piq-shell injects #app-titlebar via desktop.js and binds window.* RPC; hidden otherwise. */
 #app-titlebar{display:none}
 #app{position:relative}.page{position:relative;min-height:100dvh;display:none}.page.cur{display:block}.page.leaving,.page.entering{display:block;position:fixed;left:0;top:0;right:0;bottom:0;min-height:0;overflow:hidden}.page.leaving{z-index:1}.page.entering{z-index:2}
@@ -95,7 +95,7 @@ html.lens body.piq-shell :is(.piq-callout,.ppg-info-pop)::before,body:not(.piq-s
 .piq-disc-grid[hidden]{display:none!important}
 /* ---- Strict Monochrome PPG Capture Sheet (var(--ink), var(--bg), var(--hl), var(--sh) only) ---- */
 body.ppg-open{overflow:hidden}
-#pg-today .pgi,#dock{transition:opacity 520ms cubic-bezier(.22,1,.36,1)}
+#pg-today .pgi,#dock{transition:opacity 720ms cubic-bezier(.22,1,.36,1)}
 body.ppg-open #pg-today .pgi,body.ppg-open #dock{opacity:.04;pointer-events:none}
 #ppg-sheet{position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:max(20px,var(--sai-top)) 18px max(24px,var(--sai-bottom));background:radial-gradient(circle at 50% 48%,rgba(var(--bg),.56) 0%,rgba(var(--bg),.34) 54%,rgba(var(--bg),.18) 100%);opacity:0;transition:opacity 840ms cubic-bezier(.22,1,.36,1)}
 #ppg-sheet[data-open="true"]{opacity:1}

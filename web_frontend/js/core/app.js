@@ -136,6 +136,10 @@ const scrubOnLock = function scrubOnLock(reason) {
     if (ppgOptPop) ppgOptPop.hidden = true;
     const ppgOptBtn = document.getElementById('ppg-optin-info-btn');
     if (ppgOptBtn) ppgOptBtn.setAttribute('aria-expanded', 'false');
+    const tiltPop = document.getElementById('tilt-info-pop');
+    if (tiltPop) tiltPop.hidden = true;
+    const tiltBtn = document.getElementById('tilt-info-btn');
+    if (tiltBtn) tiltBtn.setAttribute('aria-expanded', 'false');
     const trBtn = document.getElementById('x-trace-btn');
     if (trBtn) trBtn.setAttribute('aria-expanded', 'false');
     const trBody = document.getElementById('x-trace-body');
@@ -337,7 +341,7 @@ const canPrewarm = () => {
   if (document.hidden || trans || document.documentElement.classList.contains('piq-boot')) {
     return false;
   }
-  if (performance.now() - lastNavAt < 850) return false;
+  if (performance.now() - lastNavAt < 1050) return false;
   const g = document.getElementById('pg-auth');
   return !(g && g.classList.contains('x-on'));
 };
@@ -639,8 +643,8 @@ const nav = function nav(to, opt = {}) {
           })()
         : null);
     if (p) {
-      fxAdd({ type: 'ring', x: p.x, y: p.y, dur: 680 });
-      fxAdd({ type: 'bloom', x: p.x, y: p.y, dur: 520 });
+      fxAdd({ type: 'ring', x: p.x, y: p.y, dur: 960 });
+      fxAdd({ type: 'bloom', x: p.x, y: p.y, dur: 760 });
       wave(p.x, p.y);
     }
     buzz(5);
@@ -720,7 +724,7 @@ const nav = function nav(to, opt = {}) {
   setDock(to);
   badge(to, false);
   document.body.classList.add('busy');
-  const D = reduce ? 1 : mob ? 440 : 560,
+  const D = reduce ? 1 : mob ? 660 : 820,
     S1 = -inn.scroll,
     S0 = -out.scroll;
   let done = false,
@@ -761,13 +765,13 @@ const nav = function nav(to, opt = {}) {
     if (pages.some(p => !p.booted)) schedulePrewarm(900);
   };
   trans = { finish };
-  tm = setTimeout(finish, D + 80);
+  tm = setTimeout(finish, D + 100);
   if (inn.api && inn.api.prepareEnter) inn.api.prepareEnter();
   const startAnims = () => {
     if (done) return;
     if (mob) {
-      const E_IN = 'cubic-bezier(.22,1,.36,1)',
-        E_OUT = 'cubic-bezier(.4,0,.2,1)';
+      const E_IN = 'cubic-bezier(.18,.92,.26,1)',
+        E_OUT = 'cubic-bezier(.22,.72,.24,1)';
       anims = [
         inn.el.animate([{ opacity: 0 }, { opacity: 1 }], {
           duration: D,
@@ -786,31 +790,31 @@ const nav = function nav(to, opt = {}) {
             { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
             { transform: `translate3d(-6%,${S0}px,0) scale(.97)`, opacity: 0 }
           ],
-          { duration: reduce ? 1 : 360, easing: E_OUT, fill: 'both' }
+          { duration: reduce ? 1 : 540, easing: E_OUT, fill: 'both' }
         )
       ];
       anims[0].onfinish = finish;
       inn.el.style.opacity = '';
-      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 680 });
-      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 760 });
-      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 620 });
+      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 960 });
+      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 1080 });
+      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 880 });
       if (opt.date != null) {
         if (tg && !reduce)
           fxAdd({
             type: 'orb',
             from: o,
             to: tg,
-            dur: 680,
+            dur: 920,
             done: () => {
               inn.api.selectDay && inn.api.selectDay(opt.date);
-              fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 620 });
+              fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 880 });
               wave(tg.x, tg.y);
             }
           });
         else inn.api.selectDay && inn.api.selectDay(opt.date);
       }
     } else {
-      const EASE = 'cubic-bezier(.2,.8,.15,1)';
+      const EASE = 'cubic-bezier(.18,.92,.26,1)';
       anims = [
         inn.el.animate([{ opacity: 0 }, { opacity: 1 }], {
           duration: D * 0.72,
@@ -829,23 +833,23 @@ const nav = function nav(to, opt = {}) {
             { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
             { transform: `translate3d(-6%,${S0}px,0) scale(.96)`, opacity: 0 }
           ],
-          { duration: D * 0.72, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' }
+          { duration: D * 0.72, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
         )
       ];
       anims[1].onfinish = finish;
-      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 680 });
-      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 820 });
-      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 600 });
+      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 960 });
+      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 1080 });
+      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 880 });
       if (opt.date != null) {
         if (tg && !reduce)
           fxAdd({
             type: 'orb',
             from: o,
             to: tg,
-            dur: 650,
+            dur: 920,
             done: () => {
               inn.api.selectDay && inn.api.selectDay(opt.date);
-              fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 600 });
+              fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 860 });
               wave(tg.x, tg.y);
             }
           });

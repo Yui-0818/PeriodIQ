@@ -584,5 +584,79 @@ void main() {
       expect(ringJs, contains('PInto'));
       expect(ringJs, contains('ringPts'));
     });
+
+    test('v4.1.0 Motion, Reflow & Editorial Copy Refinement (Pillars 1-5)', () {
+      final String html = readRepoFile('web_frontend/index.html');
+      final int cwIdx = html.indexOf('id="cw"');
+      final int beamIdx = html.indexOf('id="obs-beam"', cwIdx);
+      final int capFoldIdx = html.indexOf('id="cap-fold"', cwIdx);
+      final int capIdx = html.indexOf('id="cap"', capFoldIdx);
+      expect(cwIdx, greaterThan(0));
+      expect(beamIdx, greaterThan(cwIdx));
+      expect(capFoldIdx, greaterThan(beamIdx));
+      expect(capIdx, greaterThan(capFoldIdx));
+      expect(html, contains('id="tilt-info-btn"'));
+      expect(html, contains('id="tilt-info-pop"'));
+      expect(html, isNot(contains('data-i18n="cal.pickMood"')));
+      for (final String pruned in const <String>[
+        'data-i18n="you.advS"',
+        'data-i18n="you.onDayS"',
+        'data-i18n="you.overS"',
+        'data-i18n="you.fillS"',
+      ]) {
+        expect(html, isNot(contains(pruned)));
+      }
+      expect(html, contains('data-i18n="you.remindNote"'));
+
+      // Pillar 1: focal-plane lens + continuous grid reflow without display:none snap.
+      final File insCssFile = File(
+        '${repoRoot.path}${Platform.pathSeparator}web_frontend${Platform.pathSeparator}css${Platform.pathSeparator}insights.css',
+      );
+      expect(insCssFile.lengthSync(), lessThanOrEqualTo(38000));
+      final String insCss = insCssFile.readAsStringSync();
+      expect(insCss, contains('.obs-beam'));
+      expect(insCss, contains('.obs-fold'));
+      expect(insCss, contains('grid-template-rows:0fr'));
+      expect(insCss, contains('#obs-lede:empty,#h1k:empty,#srct:empty,#x-forecast .lede{display:none}'));
+      expect(RegExp(r'#cap\.is-rhr-hide\{[^}]*display:\s*none').hasMatch(insCss), isFalse);
+      expect(RegExp(r'\.rhr-pulse-btn\{[^}]*display:\s*none').hasMatch(insCss), isFalse);
+      final String insJs = readRepoFile('web_frontend/js/pages/insights.js');
+      expect(insJs, contains('cw\$.dataset.lensDir'));
+      expect(insJs, contains("capFold.classList.toggle('is-rhr-hide'"));
+      expect(insJs, contains('swapHead('));
+
+      // Pillar 2: Memory & Insights microcopy pruning.
+      final String histCss = readRepoFile('web_frontend/css/history.css');
+      expect(histCss, contains('#pg-hist .cyc .mut:empty{display:none}'));
+      expect(insJs, contains("\$('#h1k').textContent = '';"));
+      expect(insJs, contains("\$('#srct').textContent = '';"));
+
+      // Pillar 3: tiered motion pacing above preserved floors.
+      final String motionJs = readRepoFile('web_frontend/js/core/motion.js');
+      expect(motionJs, contains('const MIN_OPEN_MS = 440;'));
+      expect(motionJs, contains('const MIN_CLOSE_MS = 380;'));
+      expect(motionJs, contains('const DEF_OPEN_POP_SHELL = 680;'));
+      expect(motionJs, contains('const DEF_OPEN_CARD_MOB = 800;'));
+      final String appJs = readRepoFile('web_frontend/js/core/app.js');
+      expect(appJs, contains('mob ? 660 : 820'));
+      expect(appJs, contains("getElementById('tilt-info-pop')"));
+      expect(appJs, contains("getElementById('tilt-info-btn')"));
+
+      // Pillar 4: continuous variable-font damping without expanding freeze.
+      final String histJs = readRepoFile('web_frontend/js/pages/history.js');
+      expect(histJs, contains('0.5 - 0.3 * oa[i]'));
+      expect(histJs, contains('en._fCur'));
+      expect(histJs, contains('1 - Math.exp(-dt * 3.2)'));
+      expect(histJs, contains('1 - Math.exp(-dt * 5.2)'));
+      expect(histJs, isNot(contains('if (!expanding && !entering)')));
+
+      // Pillar 5: trilingual 体感星空视差 rename + disclosure wiring.
+      final String zh = readRepoFile('web_frontend/js/i18n/zh-CN.js');
+      final String en = readRepoFile('web_frontend/js/i18n/en.js');
+      final String es = readRepoFile('web_frontend/js/i18n/es.js');
+      expect(zh, contains("'you.tiltB': '体感星空视差'"));
+      expect(en, contains("'you.tiltB': 'Motion sky parallax'"));
+      expect(es, contains("'you.tiltB': 'Paralaje del cielo'"));
+    });
   });
 }

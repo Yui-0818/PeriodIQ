@@ -444,7 +444,7 @@ function boot_hist(core, PG) {
     enDy: [],
     startTs: 0,
     startSY: 0,
-    dur: 480,
+    dur: 760,
     closing: false,
     anims: [],
     token: 0,
@@ -500,7 +500,7 @@ function boot_hist(core, PG) {
       const open = openI != i;
       openI = open ? i : -1;
       rectDirty = true;
-      rectUntil = now + (reduce ? 0.05 : 0.85);
+      rectUntil = now + (reduce ? 0.05 : 1.35);
       ens.forEach((e, k) => {
         const on = open && k == i;
         e.classList.toggle('open', on);
@@ -515,7 +515,7 @@ function boot_hist(core, PG) {
         setTimeout(() => {
           const b = ens[i].getBoundingClientRect().bottom;
           if (b > innerHeight - 120) scr(b - innerHeight + 140);
-        }, reduce ? 0 : 650);
+        }, reduce ? 0 : 960);
       }
       return;
     }
@@ -559,7 +559,7 @@ function boot_hist(core, PG) {
       const oldCycTop = oldCycR && oldCycR.bottom > -200 && oldCycR.top < SH + 600 ? oldCycR.top : null;
 
       if (core.glassLightPrime && enGps[i]) core.glassLightPrime(enGps[i]);
-      if (perf && perf.beginExpand) perf.beginExpand('hist-en', 560);
+      if (perf && perf.beginExpand) perf.beginExpand('hist-en', 820);
 
       openI = i;
       ens.forEach((e, k) => {
@@ -575,7 +575,7 @@ function boot_hist(core, PG) {
       rectUntil = 0;
 
       const EASE_OUT = 'cubic-bezier(.18,.92,.26,1)';
-      const dur = 500;
+      const dur = 760;
       const segDy = new Array(segs.length).fill(0);
       const enDy = new Array(ens.length).fill(0);
       const anims = [];
@@ -668,7 +668,7 @@ function boot_hist(core, PG) {
         if (tok !== histFlip.token || openI !== i) return;
         const b = ens[i].getBoundingClientRect().bottom;
         if (b > innerHeight - 120) scr(b - innerHeight + 140);
-      }, 160);
+      }, 240);
 
       const finishOpen = () => {
         if (tok !== histFlip.token) return;
@@ -703,12 +703,12 @@ function boot_hist(core, PG) {
       return;
     }
 
-    if (perf && perf.beginExpand) perf.beginExpand('hist-en', 480);
+    if (perf && perf.beginExpand) perf.beginExpand('hist-en', 700);
     rectDirty = false;
     rectUntil = 0;
 
     const EASE_IN = 'cubic-bezier(.22,.72,.24,1)';
-    const dur = 420;
+    const dur = 640;
     const anims = [];
 
     let mainAnim = null;
@@ -1176,11 +1176,7 @@ function boot_hist(core, PG) {
 
   function cycUI() {
     dataRev++;
-    $('.cyc .mut').textContent = NC
-      ? NC == 1
-        ? t('hist.rhythmDrag1')
-        : t('hist.rhythmDragN', { n: NC })
-      : t('hist.rhythmNone');
+    $('.cyc .mut').textContent = NC ? '' : t('hist.rhythmNone');
     curD = -1;
     sdT = home();
     sizeC();
@@ -1205,7 +1201,7 @@ function boot_hist(core, PG) {
     if (document.body.classList.contains('piq-shell')) {
       cOpen = on ? 1 : 0;
       rectDirty = true;
-      rectUntil = now + (reduce ? 0.05 : 0.85);
+      rectUntil = now + (reduce ? 0.05 : 1.35);
       cyc.classList.toggle('open', on);
       ch.setAttribute('aria-expanded', on);
       if (on) {
@@ -1222,7 +1218,7 @@ function boot_hist(core, PG) {
           sizeC();
           const b = cyc.getBoundingClientRect().bottom;
           if (b > SH - 120) scr(b - SH + 140);
-        }, reduce ? 0 : 650);
+        }, reduce ? 0 : 960);
       }
       return;
     }
@@ -1239,7 +1235,7 @@ function boot_hist(core, PG) {
 
     if (wantOpen) {
       if (core.glassLightPrime && cycGp) core.glassLightPrime(cycGp);
-      if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 560);
+      if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 820);
       cyc.classList.add('open');
       sd = 0;
       sdT = home();
@@ -1256,7 +1252,7 @@ function boot_hist(core, PG) {
         if (tok !== cycTok || !cOpen) return;
         const b = cyc.getBoundingClientRect().bottom;
         if (b > SH - 120) scr(b - SH + 140);
-      }, reduce ? 0 : 160);
+      }, reduce ? 0 : 240);
       if (!reduce && cycGp && typeof cycGp.animate === 'function') {
         const cycBr = getComputedStyle(cycGp).borderRadius || '28px';
         cycAnim = cycGp.animate(
@@ -1276,7 +1272,7 @@ function boot_hist(core, PG) {
               transform: 'translate3d(0,0,0) scale(1)'
             }
           ],
-          { duration: 500, easing: 'cubic-bezier(.18,.92,.26,1)', fill: 'both' }
+          { duration: 760, easing: 'cubic-bezier(.18,.92,.26,1)', fill: 'both' }
         );
         cycAnim.onfinish = () => {
           if (tok !== cycTok) return;
@@ -1290,7 +1286,7 @@ function boot_hist(core, PG) {
     } else {
       if (perf && perf.clearOcclusion) perf.clearOcclusion('hist');
       if (cyc.classList.contains('open') && !reduce && cycGp && typeof cycGp.animate === 'function' && core.isCur(PGID)) {
-        if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 480);
+        if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 700);
         const cycBr = getComputedStyle(cycGp).borderRadius || '28px';
         cycAnim = cycGp.animate(
           [
@@ -1298,7 +1294,7 @@ function boot_hist(core, PG) {
             { offset: 0.62, opacity: 0.14 },
             { offset: 1, clipPath: 'inset(0 0 100% 0 round ' + cycBr + ')', opacity: 0, transform: 'translate3d(0,-8px,0) scale(.98)' }
           ],
-          { duration: 420, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
+          { duration: 640, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
         );
         cycAnim.onfinish = () => {
           if (tok !== cycTok) return;
@@ -1342,7 +1338,7 @@ function boot_hist(core, PG) {
     pulse = { s: i, t: now + 0.6 };
     setTimeout(() => {
       if (openI != i) toggle(i);
-    }, reduce ? 0 : 700);
+    }, reduce ? 0 : 880);
   }
 
   const cday = e => {
@@ -1745,7 +1741,7 @@ function boot_hist(core, PG) {
   }
 
   function drawCyc(t, dt) {
-    coa += (cOpen - coa) * (1 - Math.exp(-dt * 5));
+    coa += (cOpen - coa) * (1 - Math.exp(-dt * 3.4));
     iin += ((cyc.classList.contains('in') ? 1 : 0) - iin) * (1 - Math.exp(-dt * 1.1));
     con += ((hold ? 1 : 0) - con) * (1 - Math.exp(-dt * 10));
     sd = reduce ? sdT : sd + (sdT - sd) * (1 - Math.exp(-dt * (hold ? 18 : 3.2)));
@@ -1824,18 +1820,17 @@ function boot_hist(core, PG) {
       topEl.style.filter = tFl;
     }
     const fy = SH * 0.42,
-      perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null,
-      expanding = !!(perf && perf.isExpanding && perf.isExpanding()),
-      isMobView = !document.body.classList.contains('piq-shell'),
-      fm = flipMetrics();
+      fm = flipMetrics(),
+      oaK = 1 - Math.exp(-dt * 3.2),
+      fK = reduce ? 1 : 1 - Math.exp(-dt * 5.2);
     ens.forEach((en, i) => {
-      oa[i] += ((openI == i ? 1 : 0) - oa[i]) * (1 - Math.exp(-dt * 5));
+      oa[i] += ((openI == i ? 1 : 0) - oa[i]) * oaK;
       const r = enRects[i];
       if (!r) return;
       const rTop = r.top + enFlipY(fm, i),
         rBottom = r.bottom + enFlipY(fm, i);
       if (rBottom < -200 || rTop > SH + 300) return;
-      const u = (rTop + r.height * (openI == i ? 0.2 : 0.5) - fy) / (SH * 0.55),
+      const u = (rTop + r.height * (0.5 - 0.3 * oa[i]) - fy) / (SH * 0.55),
         a = Math.abs(u),
         m = Math.min(a, 1.3);
       let s, o, bl, ty;
@@ -1852,29 +1847,18 @@ function boot_hist(core, PG) {
       }
       if (reduce || isMob) bl = 0;
       if (reduce) ty = 0;
-      if (openI == i) {
-        o = Math.max(o, 0.9);
-        bl = 0;
-      }
+      if (oa[i] > 0.01) o = Math.max(o, 0.9 * oa[i]);
+      if (openI == i) bl = 0;
       const rawF = Math.max(gauss(u, 0.5), oa[i]),
         hd = hds[i],
         hTr = `translate3d(0,${ty.toFixed(1)}px,0) scale(${s.toFixed(3)})`,
         hOp = clamp(o).toFixed(3),
         hFl = bl > 0.3 ? `blur(${bl.toFixed(1)}px)` : '';
-      if (isMobView) {
-        if (!expanding && !entering) {
-          const fq = (Math.round(rawF * 20) / 20).toFixed(2);
-          if (en._f !== fq) {
-            en._f = fq;
-            en.style.setProperty('--f', fq);
-          }
-        }
-      } else if (!entering) {
-        const f = rawF.toFixed(3);
-        if (en._f !== f) {
-          en._f = f;
-          en.style.setProperty('--f', f);
-        }
+      if (en._fCur == null) en._fCur = rawF;
+      else en._fCur += (rawF - en._fCur) * fK;
+      if (!entering && (en._fNum == null || Math.abs(en._fCur - en._fNum) >= 0.006)) {
+        en._fNum = en._fCur;
+        en.style.setProperty('--f', en._fCur.toFixed(3));
       }
       if (hd._tr !== hTr) {
         hd._tr = hTr;
@@ -1939,6 +1923,8 @@ function boot_hist(core, PG) {
       oa.fill(0);
       ens.forEach((e, k) => {
         e.classList.remove('open');
+        e._fCur = undefined;
+        e._fNum = undefined;
         hds[k] && hds[k].setAttribute('aria-expanded', 'false');
         segs[k] && segs[k].classList.remove('flow');
       });

@@ -130,7 +130,7 @@ function boot_today(core, PG) {
             o.remove();
           }
         },
-        du = young ? 140 : 520;
+        du = young ? 180 : 680;
       o.animate(
         [
           { transform: 'none', opacity: 1, filter: 'blur(0)' },
@@ -147,7 +147,7 @@ function boot_today(core, PG) {
           { transform: `translateY(${dir * 38}%) scale(1.1)`, opacity: 0, filter: 'blur(12px)' },
           { transform: 'none', opacity: 1, filter: 'blur(0)' }
         ],
-        { duration: 760, easing: 'cubic-bezier(.2,.9,.1,1)' }
+        { duration: 1000, easing: 'cubic-bezier(.2,.9,.1,1)' }
       );
     }
   }
@@ -308,7 +308,7 @@ function boot_today(core, PG) {
     return [];
   };
 
-  function closeInfoPops(exceptCard, durClose = 400) {
+  function closeInfoPops(exceptCard, durClose = 580) {
     const isShell = document.body.classList.contains('piq-shell');
     $$('.card').forEach(card => {
       if (card === exceptCard) return;
@@ -352,8 +352,8 @@ function boot_today(core, PG) {
         PIQMotion.disclosure(pop, nextOpen, {
           trigger: btn,
           tier: 'popover',
-          durOpen: 460,
-          durClose: 400,
+          durOpen: 680,
+          durClose: 580,
           siblings: cardSiblings(card),
           clipParent: !isShell && card && card.classList.contains('glass') ? card : null,
           onOpen: () => {
@@ -371,7 +371,7 @@ function boot_today(core, PG) {
     });
   });
 
-  function closeOvDet(durClose = 420) {
+  function closeOvDet(durClose = 640) {
     const k2 = PG.querySelector('#k2'),
       k3 = PG.querySelector('#k3'),
       ovDet = PG.querySelector('#k2-ov'),
@@ -511,8 +511,8 @@ function boot_today(core, PG) {
           trigger: k2Card,
           tier: 'card',
           revealChildren: true,
-          durOpen: 500,
-          durClose: 420,
+          durOpen: 780,
+          durClose: 640,
           autoFloat: true,
           floatOpts: { align: 'nearest' },
           siblings: k3 ? [k3] : [],
@@ -549,7 +549,7 @@ function boot_today(core, PG) {
     const want = KEYS.filter(k => SG[k].on),
       have = [...cw.querySelectorAll('.arc-node:not(.gone)')],
       was = new Map(have.map(b => [b.dataset.k, b.getBoundingClientRect().left])),
-      Tm = reduce ? 1 : 640,
+      Tm = reduce ? 1 : 840,
       EZ = 'cubic-bezier(.16,1,.3,1)';
     if (focus != null && !want.includes(focus)) focus = null;
     have.forEach(b => {
@@ -564,9 +564,9 @@ function boot_today(core, PG) {
           { opacity: 1, transform: 'none', filter: 'blur(0)' },
           { opacity: 0, transform: 'scale(.6)', filter: 'blur(7px)' }
         ],
-        { duration: reduce ? 1 : 440, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
+        { duration: reduce ? 1 : 600, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
       ).onfinish = () => b.remove();
-      setTimeout(() => b.remove(), 620);
+      setTimeout(() => b.remove(), 780);
     });
     const fresh = [];
     want.forEach((k, idx) => {
@@ -1005,7 +1005,7 @@ function boot_today(core, PG) {
     if (changed) rectDirty = true;
   }
 
-  function closeDriftBar(durClose = 400) {
+  function closeDriftBar(durClose = 580) {
     const driftBtn = PG.querySelector('#drift-trigger');
     const tzBanner = PG.querySelector('#tz-banner');
     if (!tzBanner) return;
@@ -1088,8 +1088,8 @@ function boot_today(core, PG) {
           PIQMotion.disclosure(tzBanner, nextOpen, {
             trigger: driftBtn,
             tier: 'popover',
-            durOpen: 460,
-            durClose: 400,
+            durOpen: 680,
+            durClose: 580,
             siblings: [PG.querySelector('.grid')].filter(Boolean),
             onOpen: () => {
               rectDirty = true;
@@ -1119,7 +1119,7 @@ function boot_today(core, PG) {
         if (prompt && prompt.cycleStartToken && core.api.signals && core.api.signals.dismissTzPrompt) {
           await core.api.signals.dismissTzPrompt(prompt.cycleStartToken);
         }
-        closeDriftBar(400);
+        closeDriftBar(580);
         core.buzz(8);
       };
     }
@@ -1133,7 +1133,7 @@ function boot_today(core, PG) {
         if (prompt && prompt.cycleStartToken && core.api.signals && core.api.signals.dismissTzPrompt) {
           await core.api.signals.dismissTzPrompt(prompt.cycleStartToken);
         }
-        closeDriftBar(400);
+        closeDriftBar(580);
         core.buzz(5);
       };
     }
@@ -1348,9 +1348,9 @@ function boot_today(core, PG) {
     state.m = 0;
     v = 0;
     focus = null;
-    closeInfoPops(null, core.isCur(PGID) ? 400 : 1);
-    closeOvDet(core.isCur(PGID) ? 420 : 1);
-    closeDriftBar(core.isCur(PGID) ? 400 : 1);
+    closeInfoPops(null, core.isCur(PGID) ? 580 : 1);
+    closeOvDet(core.isCur(PGID) ? 640 : 1);
+    closeDriftBar(core.isCur(PGID) ? 580 : 1);
     syncArcFocusVisuals();
     state.sel = state.cur = state.TODAY;
     if (need && $('#ttl')._h != null) {

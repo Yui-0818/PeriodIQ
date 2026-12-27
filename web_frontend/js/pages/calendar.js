@@ -117,7 +117,7 @@ function boot_cal(core, PG) {
             o.remove();
           }
         },
-        du = young ? 140 : 480;
+        du = young ? 180 : 680;
       o.animate(
         [
           { transform: 'none', opacity: 1, filter: 'blur(0)' },
@@ -134,7 +134,7 @@ function boot_cal(core, PG) {
           { transform: `translateY(${dir * 34}%) scale(1.06)`, opacity: 0, filter: 'blur(12px)' },
           { transform: 'none', opacity: 1, filter: 'blur(0)' }
         ],
-        { duration: 700, easing: 'cubic-bezier(.2,.9,.1,1)' }
+        { duration: 960, easing: 'cubic-bezier(.2,.9,.1,1)' }
       );
     }
   }
@@ -566,7 +566,7 @@ function boot_cal(core, PG) {
       PIQMotion.disclosure(ppgInfoPop, false, {
         trigger: ppgInfoBtn,
         tier: 'popover',
-        durClose: 400,
+        durClose: 580,
         siblings: orbSiblings(),
         clipParent: !isShell && orbPanel ? orbPanel : null,
         onClose: () => {
@@ -628,7 +628,7 @@ function boot_cal(core, PG) {
       PIQMotion.disclosure(orbPanel, false, {
         trigger: orbBtn,
         tier: 'card',
-        durClose: 420,
+        durClose: 640,
         siblings: orbSiblings(),
         onClose: () => {
           rectDirty = true;
@@ -654,8 +654,8 @@ function boot_cal(core, PG) {
         PIQMotion.disclosure(orbPanel, next, {
           trigger: orbBtn,
           tier: 'card',
-          durOpen: 480,
-          durClose: 420,
+          durOpen: 780,
+          durClose: 640,
           siblings: orbSiblings(),
           onOpen: () => {
             rectDirty = true;
@@ -791,8 +791,8 @@ function boot_cal(core, PG) {
         PIQMotion.disclosure(ppgInfoPop, next, {
           trigger: ppgInfoBtn,
           tier: 'popover',
-          durOpen: 460,
-          durClose: 400,
+          durOpen: 680,
+          durClose: 580,
           siblings: orbSiblings(),
           clipParent: !isShell && orbPanel ? orbPanel : null,
           onOpen: () => {
@@ -1108,7 +1108,7 @@ function boot_cal(core, PG) {
       lastPOpen = state.pOpen;
       lastCfOpen = cfOpen;
       rectDirty = true;
-      rectUntil = t + 0.85;
+      rectUntil = t + 1.05;
       nextRectAt = 0;
     }
     const moving = state.dragging || Math.abs(state.offV) > 1;
