@@ -222,6 +222,8 @@ const I18N_ES = {
   'today.ovConfPct': '{n}%',
   'today.ovStatNote': 'Estimado estadísticamente con tu historial local; la fecha puede variar.',
   'today.ovExpandAria': 'Mostrar u ocultar detalles de estimación de ovulación',
+  'today.driftAria': 'Nota de desvío orbital',
+  'today.driftOverdue': 'Este ciclo superó la ventana estimada. Anota cualquier factor inusual.',
 
   // ---- cal (cal.dow0..6 bloqueados en inglés)
   'cal.prevAria': 'Mes anterior',
@@ -668,6 +670,15 @@ const I18N_ES = {
   'ins.rhrCapSqi': '{d} · pulso en reposo {v} bpm · {delta} · calidad de señal {q}%',
   'ins.rhrAria': 'Tendencia de frecuencia cardíaca en reposo de 30 días, interactiva con puntero o flechas',
   'ins.rhrSrc': 'Tendencia personal en reposo · línea discontinua = base · marcas = ciclo',
+  'ins.constEb': 'Lecturas estelares',
+  'ins.sSpanK': 'Rango del ciclo',
+  'ins.sAccK': 'Precisión',
+  'ins.sOutK': 'Ciclos atípicos',
+  'ins.obsCyc': 'Trayectoria',
+  'ins.obsRhr': 'Pulso en reposo',
+  'ins.obsSwAria': 'Cambiar vista del observatorio',
+  'ins.rhrPulseAria': 'Alternar curva completa de pulso',
+  'ins.rhrDrag': 'Arrastra para ver 30 días de pulso',
 
   // ---- journal
   'journal.title': 'Diario',
@@ -933,6 +944,8 @@ const I18N_ES = {
   'orb.calReadout': 'Base orbital {d} d · {reg}',
   'orb.calReadoutDays': 'Base orbital {d} d',
   'orb.calReadoutReg': 'Base orbital · {reg}',
+  'orb.calCompact': 'Órbita · {d} d',
+  'orb.calCompactReg': 'Órbita · {reg}',
   'orb.calReset': 'Limpiar',
   'orb.calDecAria': 'Reducir días típicos del ciclo',
   'orb.calIncAria': 'Aumentar días típicos del ciclo',

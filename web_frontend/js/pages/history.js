@@ -480,7 +480,7 @@ function boot_hist(core, PG) {
   function flipMetrics() {
     if (!histFlip.active) return null;
     const u = clamp((performance.now() - histFlip.startTs) / histFlip.dur, 0, 1);
-    const e = histFlip.closing ? sampleBezier(0.34, 0.08, 0.24, 1, u) : sampleBezier(0.28, 0.84, 0.36, 1, u);
+    const e = histFlip.closing ? sampleBezier(0.22, 0.72, 0.24, 1, u) : sampleBezier(0.18, 0.92, 0.26, 1, u);
     const syOff = -(scrollY - histFlip.startSY);
     return { e, syOff };
   }
@@ -559,7 +559,7 @@ function boot_hist(core, PG) {
       const oldCycTop = oldCycR && oldCycR.bottom > -200 && oldCycR.top < SH + 600 ? oldCycR.top : null;
 
       if (core.glassLightPrime && enGps[i]) core.glassLightPrime(enGps[i]);
-      if (perf && perf.beginExpand) perf.beginExpand('hist-en', 520);
+      if (perf && perf.beginExpand) perf.beginExpand('hist-en', 560);
 
       openI = i;
       ens.forEach((e, k) => {
@@ -574,8 +574,8 @@ function boot_hist(core, PG) {
       rectDirty = false;
       rectUntil = 0;
 
-      const EASE_OUT = 'cubic-bezier(.28,.84,.36,1)';
-      const dur = 480;
+      const EASE_OUT = 'cubic-bezier(.18,.92,.26,1)';
+      const dur = 500;
       const segDy = new Array(segs.length).fill(0);
       const enDy = new Array(ens.length).fill(0);
       const anims = [];
@@ -622,19 +622,20 @@ function boot_hist(core, PG) {
 
       let mainAnim = null;
       if (enGps[i]) {
+        const gpBr = getComputedStyle(enGps[i]).borderRadius || '28px';
         mainAnim = enGps[i].animate(
           [
             {
               offset: 0,
-              clipPath: 'inset(0 0 100% 0 round 28px)',
+              clipPath: 'inset(0 0 100% 0 round ' + gpBr + ')',
               opacity: 0,
-              transform: 'translate3d(0,-12px,0) scale(.972)'
+              transform: 'translate3d(0,-10px,0) scale(.978)'
             },
-            { offset: 0.22, opacity: 0.45 },
+            { offset: 0.24, opacity: 0.48 },
             { offset: 0.72, opacity: 1 },
             {
               offset: 1,
-              clipPath: 'inset(0 0 0% 0 round 28px)',
+              clipPath: 'inset(0 0 0% 0 round ' + gpBr + ')',
               opacity: 1,
               transform: 'translate3d(0,0,0) scale(1)'
             }
@@ -684,8 +685,10 @@ function boot_hist(core, PG) {
     const dtEl = ens[i].querySelector('.dt');
     const dtH = dtEl ? dtEl.getBoundingClientRect().height : 0;
     const gpH = enGps[i] ? enGps[i].getBoundingClientRect().height : 0;
-    const dtMt = dtEl ? parseFloat(getComputedStyle(dtEl).marginTop) || 0 : 0;
-    const closeDy = (dtH > 0 ? dtH : gpH) + dtMt;
+    const dtCs = dtEl ? getComputedStyle(dtEl) : null;
+    const dtMt = dtCs ? parseFloat(dtCs.marginTop) || 0 : 0;
+    const dtMb = dtCs ? parseFloat(dtCs.marginBottom) || 0 : 0;
+    const closeDy = (dtH > 0 ? dtH : gpH) + dtMt + dtMb;
 
     openI = -1;
     hds[i].setAttribute('aria-expanded', 'false');
@@ -700,20 +703,22 @@ function boot_hist(core, PG) {
       return;
     }
 
-    if (perf && perf.beginExpand) perf.beginExpand('hist-en', 380);
+    if (perf && perf.beginExpand) perf.beginExpand('hist-en', 480);
     rectDirty = false;
     rectUntil = 0;
 
-    const EASE_IN = 'cubic-bezier(.34,.08,.24,1)';
-    const dur = 340;
+    const EASE_IN = 'cubic-bezier(.22,.72,.24,1)';
+    const dur = 420;
     const anims = [];
 
     let mainAnim = null;
     if (enGps[i]) {
+      const gpBr = getComputedStyle(enGps[i]).borderRadius || '28px';
       mainAnim = enGps[i].animate(
         [
-          { clipPath: 'inset(0 0 0% 0 round 28px)', opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
-          { clipPath: 'inset(0 0 100% 0 round 28px)', opacity: 0, transform: 'translate3d(0,-10px,0) scale(.975)' }
+          { offset: 0, clipPath: 'inset(0 0 0% 0 round ' + gpBr + ')', opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
+          { offset: 0.62, opacity: 0.14 },
+          { offset: 1, clipPath: 'inset(0 0 100% 0 round ' + gpBr + ')', opacity: 0, transform: 'translate3d(0,-8px,0) scale(.98)' }
         ],
         { duration: dur, easing: EASE_IN, fill: 'both' }
       );
@@ -1224,7 +1229,7 @@ function boot_hist(core, PG) {
 
     if (wantOpen) {
       if (core.glassLightPrime && cycGp) core.glassLightPrime(cycGp);
-      if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 520);
+      if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 560);
       cyc.classList.add('open');
       sd = 0;
       sdT = home();
@@ -1243,24 +1248,25 @@ function boot_hist(core, PG) {
         if (b > SH - 120) scr(b - SH + 140);
       }, reduce ? 0 : 160);
       if (!reduce && cycGp && typeof cycGp.animate === 'function') {
+        const cycBr = getComputedStyle(cycGp).borderRadius || '28px';
         cycAnim = cycGp.animate(
           [
             {
               offset: 0,
-              clipPath: 'inset(0 0 100% 0 round 28px)',
+              clipPath: 'inset(0 0 100% 0 round ' + cycBr + ')',
               opacity: 0,
-              transform: 'translate3d(0,-12px,0) scale(.972)'
+              transform: 'translate3d(0,-10px,0) scale(.978)'
             },
-            { offset: 0.22, opacity: 0.45 },
+            { offset: 0.24, opacity: 0.48 },
             { offset: 0.72, opacity: 1 },
             {
               offset: 1,
-              clipPath: 'inset(0 0 0% 0 round 28px)',
+              clipPath: 'inset(0 0 0% 0 round ' + cycBr + ')',
               opacity: 1,
               transform: 'translate3d(0,0,0) scale(1)'
             }
           ],
-          { duration: 480, easing: 'cubic-bezier(.28,.84,.36,1)', fill: 'both' }
+          { duration: 500, easing: 'cubic-bezier(.18,.92,.26,1)', fill: 'both' }
         );
         cycAnim.onfinish = () => {
           if (tok !== cycTok) return;
@@ -1274,13 +1280,15 @@ function boot_hist(core, PG) {
     } else {
       if (perf && perf.clearOcclusion) perf.clearOcclusion('hist');
       if (cyc.classList.contains('open') && !reduce && cycGp && typeof cycGp.animate === 'function' && core.isCur(PGID)) {
-        if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 380);
+        if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 480);
+        const cycBr = getComputedStyle(cycGp).borderRadius || '28px';
         cycAnim = cycGp.animate(
           [
-            { clipPath: 'inset(0 0 0% 0 round 28px)', opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
-            { clipPath: 'inset(0 0 100% 0 round 28px)', opacity: 0, transform: 'translate3d(0,-10px,0) scale(.975)' }
+            { offset: 0, clipPath: 'inset(0 0 0% 0 round ' + cycBr + ')', opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
+            { offset: 0.62, opacity: 0.14 },
+            { offset: 1, clipPath: 'inset(0 0 100% 0 round ' + cycBr + ')', opacity: 0, transform: 'translate3d(0,-8px,0) scale(.98)' }
           ],
-          { duration: 340, easing: 'cubic-bezier(.34,.08,.24,1)', fill: 'both' }
+          { duration: 420, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
         );
         cycAnim.onfinish = () => {
           if (tok !== cycTok) return;

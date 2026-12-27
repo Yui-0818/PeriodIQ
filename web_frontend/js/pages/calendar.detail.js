@@ -141,6 +141,7 @@ const CalendarDetail = (core, PG, state) => {
     dpTok = 0,
     dpSnapRaf = 0,
     dpScrollT = 0,
+    dpCloseT = 0,
     qlTimer = null;
 
   function cancelQlTimer() {
@@ -151,6 +152,11 @@ const CalendarDetail = (core, PG, state) => {
   }
 
   function cancelDpAnim() {
+    if (dpCloseT) {
+      clearTimeout(dpCloseT);
+      dpCloseT = 0;
+    }
+    dpw.classList.remove('dp-closing');
     if (dpAnim) {
       try {
         dpAnim.onfinish = null;
@@ -181,9 +187,10 @@ const CalendarDetail = (core, PG, state) => {
       isMobView = !document.body.classList.contains('piq-shell');
     if (n !== state.sel) {
       if (nt === document.activeElement) nt.blur();
-      closeNtTip(wasOpen ? 180 : 1);
-      closeCalOvPop(wasOpen ? 180 : 1);
-      closeMucusInfo(wasOpen ? 180 : 1);
+      closeNtTip(wasOpen ? 380 : 1);
+      closeCalOvPop(wasOpen ? 380 : 1);
+      closeMucusInfo(wasOpen ? 380 : 1);
+      closeDisruptPanel(wasOpen ? 380 : 1);
     }
     state.sel = n;
     state.pOpen = true;
@@ -202,7 +209,7 @@ const CalendarDetail = (core, PG, state) => {
           dpSnapRaf = 0;
         }
         cancelDpAnim();
-        if (perf && perf.beginExpand) perf.beginExpand('cal-dp', 500);
+        if (perf && perf.beginExpand) perf.beginExpand('cal-dp', 560);
         if (core.glassLightPrime) core.glassLightPrime(dp);
         dp.classList.add('dp-snap');
         dpw.classList.add('open');
@@ -218,7 +225,7 @@ const CalendarDetail = (core, PG, state) => {
           state.buzz(8);
         }
         if (!state.reduce && typeof dp.animate === 'function') {
-          const SILK_CALM = 'cubic-bezier(.28,.84,.36,1)';
+          const SILK_CALM = 'cubic-bezier(.16,1,.3,1)';
           dpAnim = dp.animate(
             [
               {
@@ -227,8 +234,8 @@ const CalendarDetail = (core, PG, state) => {
                 opacity: 0,
                 transform: 'translate3d(0,22px,0) scale(.955)'
               },
-              { offset: 0.22, opacity: 0.48 },
-              { offset: 0.7, opacity: 1 },
+              { offset: 0.24, opacity: 0.48 },
+              { offset: 0.72, opacity: 1 },
               {
                 offset: 1,
                 clipPath: 'inset(0 0 0% 0 round 44px 44px 44px 16px)',
@@ -236,7 +243,7 @@ const CalendarDetail = (core, PG, state) => {
                 transform: 'translate3d(0,0,0) scale(1)'
               }
             ],
-            { duration: 460, easing: SILK_CALM, fill: 'both' }
+            { duration: 500, easing: SILK_CALM, fill: 'both' }
           );
           const dpSections = ['.dh', '#druler', '.sts', '#bxw', '#dtl']
             .map(s => dp.querySelector(s))
@@ -249,7 +256,7 @@ const CalendarDetail = (core, PG, state) => {
                   { opacity: 0, transform: 'translate3d(0,12px,0)' },
                   { opacity: 1, transform: 'translate3d(0,0,0)' }
                 ],
-                { duration: 340, delay: 70 + idx * 42, easing: SILK_CALM, fill: 'backwards' }
+                { duration: 400, delay: 75 + idx * 45, easing: SILK_CALM, fill: 'backwards' }
               );
               dpChildAnims.push(ca);
               ca.onfinish = () => {
@@ -320,9 +327,10 @@ const CalendarDetail = (core, PG, state) => {
     const isMobView = !document.body.classList.contains('piq-shell');
     state.pOpen = false;
     hideCF(false);
-    closeNtTip(200);
-    closeCalOvPop(200);
-    closeMucusInfo(200);
+    closeNtTip(380);
+    closeCalOvPop(380);
+    closeMucusInfo(380);
+    closeDisruptPanel(380);
 
     if (isMobView) {
       const dp = state.$('#dp');
@@ -335,13 +343,11 @@ const CalendarDetail = (core, PG, state) => {
         dpSnapRaf = 0;
         dp.classList.remove('dp-snap');
       }
-      let fromClip = 'inset(0 0 0% 0 round 44px 44px 44px 16px)';
       let fromOp = 1;
       let fromTr = 'translate3d(0,0,0) scale(1)';
       if (dpAnim) {
         try {
           const cs = getComputedStyle(dp);
-          if (cs.clipPath && cs.clipPath.startsWith('inset(')) fromClip = cs.clipPath;
           const op = parseFloat(cs.opacity);
           if (Number.isFinite(op)) fromOp = op;
           if (cs.transform && cs.transform !== 'none') fromTr = cs.transform;
@@ -349,24 +355,23 @@ const CalendarDetail = (core, PG, state) => {
       }
       cancelDpAnim();
       if (dpw.classList.contains('open') && !state.reduce && typeof dp.animate === 'function' && core.isCur('cal')) {
-        if (perf && perf.beginExpand) perf.beginExpand('cal-dp', 360);
+        if (perf && perf.beginExpand) perf.beginExpand('cal-dp', 480);
+        dpw.classList.add('dp-closing');
+        void dpw.offsetHeight;
+        dpw.classList.remove('open');
         dpAnim = dp.animate(
           [
-            { clipPath: fromClip, opacity: fromOp, transform: fromTr },
-            {
-              clipPath: 'inset(0 0 100% 0 round 44px 44px 44px 16px)',
-              opacity: 0,
-              transform: 'translate3d(0,14px,0) scale(.96)'
-            }
+            { opacity: fromOp, transform: fromTr },
+            { opacity: 0, transform: 'translate3d(0,12px,0) scale(.975)' }
           ],
-          { duration: 320, easing: 'cubic-bezier(.34,.08,.24,1)', fill: 'both' }
+          { duration: 380, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
         );
-        dpAnim.onfinish = () => {
+        dpCloseT = setTimeout(() => {
+          dpCloseT = 0;
           if (tok !== dpTok) return;
-          dpw.classList.remove('open');
           cancelDpAnim();
           if (perf && perf.endExpand) perf.endExpand('cal-dp');
-        };
+        }, 455);
       } else {
         dpw.classList.remove('open');
         if (perf && perf.endExpand) perf.endExpand('cal-dp');
@@ -443,15 +448,51 @@ const CalendarDetail = (core, PG, state) => {
     mucusInfoPop = PG.querySelector('#mucus-info-pop');
   let mucusOpen = false;
 
+  function closeDisruptPanel(durClose = 400) {
+    if (!disruptPanel) return;
+    const isOpen =
+      !disruptPanel.hidden ||
+      (disruptToggle && disruptToggle.getAttribute('aria-expanded') === 'true');
+    if (!isOpen) {
+      if (disruptToggle) disruptToggle.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(disruptPanel, false, {
+        trigger: disruptToggle,
+        tier: 'popover',
+        durClose,
+        siblings: [PG.querySelector('#dtl')].filter(Boolean),
+        clipParent: null
+      });
+    } else {
+      disruptPanel.hidden = true;
+      if (disruptToggle) disruptToggle.setAttribute('aria-expanded', 'false');
+    }
+  }
+
   if (disruptToggle && disruptPanel) {
-    disruptToggle.addEventListener('click', () => {
+    disruptToggle.addEventListener('click', e => {
       const next = disruptPanel.hidden || disruptToggle.getAttribute('aria-expanded') !== 'true';
-      disruptPanel.hidden = !next;
-      disruptToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+      const r = e.currentTarget.getBoundingClientRect();
+      state.wave(r.left + r.width / 2, r.top + r.height / 2);
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        PIQMotion.disclosure(disruptPanel, next, {
+          trigger: disruptToggle,
+          tier: 'popover',
+          durOpen: 460,
+          durClose: 400,
+          siblings: [PG.querySelector('#dtl')].filter(Boolean),
+          clipParent: null
+        });
+      } else {
+        disruptPanel.hidden = !next;
+        disruptToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+      }
       state.buzz(5);
     });
     disruptPanel.querySelectorAll('.d-pill').forEach(btn => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', async e => {
         const c = cycAt(state.sel);
         if (!c || !core.api.cycles || typeof core.api.cycles.setDisruptors !== 'function') return;
         const bit = Number(btn.dataset.flag) | 0;
@@ -459,9 +500,11 @@ const CalendarDetail = (core, PG, state) => {
         const nextFlags = curFlags ^ bit;
         c.disruptorFlags = nextFlags;
         syncDisruptors(c);
+        const r = e.currentTarget.getBoundingClientRect();
+        state.wave(r.left + r.width / 2, r.top + r.height / 2);
         state.buzz(6);
-        const r = await core.api.cycles.setDisruptors(c.id, nextFlags);
-        if (!r || !r.ok) {
+        const r_ = await core.api.cycles.setDisruptors(c.id, nextFlags);
+        if (!r_ || !r_.ok) {
           c.disruptorFlags = curFlags;
           syncDisruptors(c);
         }
@@ -473,8 +516,7 @@ const CalendarDetail = (core, PG, state) => {
     if (!disruptBox || !disruptPanel) return;
     if (!c) {
       disruptBox.hidden = true;
-      disruptPanel.hidden = true;
-      if (disruptToggle) disruptToggle.setAttribute('aria-expanded', 'false');
+      closeDisruptPanel(1);
       return;
     }
     const flags = c.disruptorFlags | 0;
@@ -487,7 +529,7 @@ const CalendarDetail = (core, PG, state) => {
 
   const MUCUS_KEYS = { dry: 'mucus.dry', sticky: 'mucus.sticky', eggwhite: 'mucus.eggwhite' };
 
-  function closeMucusInfo(durClose = 200) {
+  function closeMucusInfo(durClose = 400) {
     if (!mucusInfoPop) return;
     const isOpen = !mucusInfoPop.hidden || (mucusInfoBtn && mucusInfoBtn.getAttribute('aria-expanded') === 'true');
     if (!isOpen) {
@@ -495,12 +537,11 @@ const CalendarDetail = (core, PG, state) => {
       return;
     }
     if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
-      const isMobView = !document.body.classList.contains('piq-shell');
       PIQMotion.disclosure(mucusInfoPop, false, {
         trigger: mucusInfoBtn,
-        ...(isMobView ? { tier: 'popover' } : {}),
+        tier: 'popover',
         durClose,
-        siblings: [mucusGx, PG.querySelector('#nt-rd')].filter(Boolean),
+        siblings: [mucusGx, PG.querySelector('#nt-rd'), PG.querySelector('#sv')].filter(Boolean),
         clipParent: null
       });
     } else {
@@ -510,16 +551,17 @@ const CalendarDetail = (core, PG, state) => {
   }
 
   if (mucusInfoBtn && mucusInfoPop) {
-    mucusInfoBtn.addEventListener('click', () => {
+    mucusInfoBtn.addEventListener('click', e => {
       const next = mucusInfoPop.hidden || mucusInfoBtn.getAttribute('aria-expanded') !== 'true';
+      const r = e.currentTarget.getBoundingClientRect();
+      state.wave(r.left + r.width / 2, r.top + r.height / 2);
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
-        const isMobView = !document.body.classList.contains('piq-shell');
         PIQMotion.disclosure(mucusInfoPop, next, {
           trigger: mucusInfoBtn,
-          ...(isMobView ? { tier: 'popover' } : {}),
-          durOpen: 280,
-          durClose: 200,
-          siblings: [mucusGx, PG.querySelector('#nt-rd')].filter(Boolean),
+          tier: 'popover',
+          durOpen: 460,
+          durClose: 400,
+          siblings: [mucusGx, PG.querySelector('#nt-rd'), PG.querySelector('#sv')].filter(Boolean),
           clipParent: null
         });
       } else {
@@ -631,7 +673,7 @@ const CalendarDetail = (core, PG, state) => {
     }
   }
 
-  function closeCalOvPop(durClose = 200) {
+  function closeCalOvPop(durClose = 400) {
     if (!calOvPop) return;
     const isOpen = !calOvPop.hidden || (calOvBtn && calOvBtn.getAttribute('aria-expanded') === 'true');
     if (!isOpen) {
@@ -639,10 +681,9 @@ const CalendarDetail = (core, PG, state) => {
       return;
     }
     if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
-      const isMobView = !document.body.classList.contains('piq-shell');
       PIQMotion.disclosure(calOvPop, false, {
         trigger: calOvBtn,
-        ...(isMobView ? { tier: 'popover' } : {}),
+        tier: 'popover',
         durClose,
         siblings: [PG.querySelector('#bxw'), PG.querySelector('#dtl')].filter(Boolean),
         clipParent: null
@@ -654,15 +695,16 @@ const CalendarDetail = (core, PG, state) => {
   }
 
   if (calOvBtn && calOvPop) {
-    calOvBtn.addEventListener('click', () => {
+    calOvBtn.addEventListener('click', e => {
       const next = calOvPop.hidden || calOvBtn.getAttribute('aria-expanded') !== 'true';
+      const r = e.currentTarget.getBoundingClientRect();
+      state.wave(r.left + r.width / 2, r.top + r.height / 2);
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
-        const isMobView = !document.body.classList.contains('piq-shell');
         PIQMotion.disclosure(calOvPop, next, {
           trigger: calOvBtn,
-          ...(isMobView ? { tier: 'popover' } : {}),
-          durOpen: 280,
-          durClose: 200,
+          tier: 'popover',
+          durOpen: 460,
+          durClose: 400,
           siblings: [PG.querySelector('#bxw'), PG.querySelector('#dtl')].filter(Boolean),
           clipParent: null
         });
@@ -767,7 +809,7 @@ const CalendarDetail = (core, PG, state) => {
     }
   }
 
-  function closeNtTip(durClose = 200) {
+  function closeNtTip(durClose = 400) {
     if (!ntTip) return;
     const isOpen = !ntTip.hidden || (ntLock && ntLock.getAttribute('aria-expanded') === 'true');
     if (!isOpen) {
@@ -775,12 +817,11 @@ const CalendarDetail = (core, PG, state) => {
       return;
     }
     if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
-      const isMobView = !document.body.classList.contains('piq-shell');
       PIQMotion.disclosure(ntTip, false, {
         trigger: ntLock,
-        ...(isMobView ? { tier: 'popover' } : {}),
+        tier: 'popover',
         durClose,
-        siblings: [PG.querySelector('#ntw')].filter(Boolean)
+        siblings: [PG.querySelector('#ntw'), PG.querySelector('#sv')].filter(Boolean)
       });
     } else {
       ntTip.hidden = true;
@@ -789,16 +830,17 @@ const CalendarDetail = (core, PG, state) => {
   }
 
   if (ntLock && ntTip) {
-    ntLock.addEventListener('click', () => {
+    ntLock.addEventListener('click', e => {
       const next = ntTip.hidden || ntLock.getAttribute('aria-expanded') !== 'true';
+      const r = e.currentTarget.getBoundingClientRect();
+      state.wave(r.left + r.width / 2, r.top + r.height / 2);
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
-        const isMobView = !document.body.classList.contains('piq-shell');
         PIQMotion.disclosure(ntTip, next, {
           trigger: ntLock,
-          ...(isMobView ? { tier: 'popover' } : {}),
-          durOpen: 280,
-          durClose: 200,
-          siblings: [PG.querySelector('#ntw')].filter(Boolean)
+          tier: 'popover',
+          durOpen: 460,
+          durClose: 400,
+          siblings: [PG.querySelector('#ntw'), PG.querySelector('#sv')].filter(Boolean)
         });
       } else {
         ntTip.hidden = !next;
@@ -1315,6 +1357,8 @@ const CalendarDetail = (core, PG, state) => {
     closeMucusInfo(1);
     closeCalOvPop(1);
     closeNtTip(1);
+    closeDisruptPanel(1);
+    cancelDpAnim();
     if (mucusTog) mucusTog.setAttribute('aria-pressed', 'false');
     if (mucusGx) mucusGx.classList.remove('on');
     if (mucusBox) {

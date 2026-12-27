@@ -418,6 +418,7 @@ function boot_cal(core, PG) {
 
   if (orbArcTicks && !orbArcTicks.childNodes.length) {
     const ns = 'http://www.w3.org/2000/svg';
+    const vernierTargets = { 26: 30, 28: 90, 30: 150, 32: 210 };
     for (let d = ORB_MIN; d <= ORB_MAX; d += 2) {
       const f = (d - ORB_MIN) / (ORB_MAX - ORB_MIN),
         [x, y] = orbArcPt(f),
@@ -429,7 +430,30 @@ function boot_cal(core, PG) {
       ln.setAttribute('y2', (y + (maj ? 9.5 : 6)).toFixed(1));
       ln.setAttribute('class', maj ? 'maj' : 'min');
       orbArcTicks.append(ln);
+      if (vernierTargets[d] != null) {
+        const vl = document.createElementNS(ns, 'line');
+        vl.setAttribute('x1', x.toFixed(1));
+        vl.setAttribute('y1', (y + 10.5).toFixed(1));
+        vl.setAttribute('x2', String(vernierTargets[d]));
+        vl.setAttribute('y2', '56');
+        vl.setAttribute('class', 'ver');
+        orbArcTicks.append(vl);
+      }
     }
+  }
+
+  function orbSiblings() {
+    const isDesktopWide =
+      document.body.classList.contains('piq-shell') && window.innerWidth >= 880;
+    const dpwEl = PG.querySelector('#dpw');
+    const lgdEl = PG.querySelector('#lgd');
+    const base = [PG.querySelector('#mt'), PG.querySelector('#wk'), PG.querySelector('#cal')];
+    if (isDesktopWide) {
+      if (dpwEl && dpwEl.classList.contains('open') && lgdEl) base.push(lgdEl);
+      base.push(PG.querySelector('#unm'));
+      return base.filter(Boolean);
+    }
+    return base.concat([lgdEl, PG.querySelector('#unm'), dpwEl]).filter(Boolean);
   }
 
   function orbRegText(r) {
@@ -445,14 +469,16 @@ function boot_cal(core, PG) {
     const reg = orbReg != null ? orbReg : prof.selfRegularity || null;
     const hasAny = days != null || reg != null;
     if (orbLbl) {
-      if (days != null && reg) {
-        orbLbl.textContent = core.i18n.t('orb.calReadout', { d: days, reg: orbRegText(reg) });
-      } else if (days != null) {
-        orbLbl.textContent = core.i18n.t('orb.calReadoutDays', { d: days });
+      if (days != null) {
+        orbLbl.textContent = core.i18n.has('orb.calCompact')
+          ? core.i18n.t('orb.calCompact', { d: days })
+          : core.i18n.t('orb.calReadoutDays', { d: days });
       } else if (reg) {
-        orbLbl.textContent = core.i18n.t('orb.calReadoutReg', { reg: orbRegText(reg) });
+        orbLbl.textContent = core.i18n.has('orb.calCompactReg')
+          ? core.i18n.t('orb.calCompactReg', { reg: orbRegText(reg) })
+          : core.i18n.t('orb.calReadoutReg', { reg: orbRegText(reg) });
       } else {
-        orbLbl.textContent = core.i18n.t('orb.calEmpty');
+        orbLbl.textContent = core.i18n.t('orb.calTitle');
       }
     }
     if (orbBtn) orbBtn.classList.toggle('is-set', hasAny);
@@ -476,7 +502,7 @@ function boot_cal(core, PG) {
     }
     if (orbTrack) {
       orbTrack.setAttribute('aria-valuenow', String(shown));
-      orbTrack.setAttribute('aria-valuetext', days != null ? core.i18n.t(core.i18n.plural(days, 'ui.day'), { n: days }) : core.i18n.t('orb.calEmpty'));
+      orbTrack.setAttribute('aria-valuetext', days != null ? core.i18n.t(core.i18n.plural(days, 'ui.day'), { n: days }) : core.i18n.t('orb.calTitle'));
     }
     if (orbDec) orbDec.disabled = days != null && days <= ORB_MIN;
     if (orbInc) orbInc.disabled = days != null && days >= ORB_MAX;
@@ -503,11 +529,14 @@ function boot_cal(core, PG) {
       ppgInfoPop.style.transform = '';
       return;
     }
+    const isShell = document.body.classList.contains('piq-shell');
     if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
       PIQMotion.disclosure(ppgInfoPop, false, {
         trigger: ppgInfoBtn,
         tier: 'popover',
-        durClose: 200,
+        durClose: 400,
+        siblings: orbSiblings(),
+        clipParent: !isShell && orbPanel ? orbPanel : null,
         onClose: () => {
           rectDirty = true;
         }
@@ -567,7 +596,8 @@ function boot_cal(core, PG) {
       PIQMotion.disclosure(orbPanel, false, {
         trigger: orbBtn,
         tier: 'card',
-        durClose: 220,
+        durClose: 420,
+        siblings: orbSiblings(),
         onClose: () => {
           rectDirty = true;
         }
@@ -585,15 +615,16 @@ function boot_cal(core, PG) {
       orbOpen = next;
       if (next) syncOrbitalFromProfile();
       else closePpgInfo(true);
-      if (next && core.glassLightPrime) core.glassLightPrime(orbPanel);
+      if (next && core.glassLightPrime && !document.body.classList.contains('piq-shell')) {
+        core.glassLightPrime(orbPanel);
+      }
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(orbPanel, next, {
           trigger: orbBtn,
           tier: 'card',
-          durOpen: 320,
-          durClose: 220,
-          autoFloat: true,
-          floatOpts: { align: 'nearest', pad: 24 },
+          durOpen: 480,
+          durClose: 420,
+          siblings: orbSiblings(),
           onOpen: () => {
             rectDirty = true;
           },
@@ -613,17 +644,21 @@ function boot_cal(core, PG) {
   }
 
   if (orbDec) {
-    orbDec.addEventListener('click', () => {
+    orbDec.addEventListener('click', e => {
       orbDays = clamp((orbDays != null ? orbDays : 28) - 1, ORB_MIN, ORB_MAX);
       paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
       buzz(4);
       commitOrbital(false);
     });
   }
   if (orbInc) {
-    orbInc.addEventListener('click', () => {
+    orbInc.addEventListener('click', e => {
       orbDays = clamp((orbDays != null ? orbDays : 28) + 1, ORB_MIN, ORB_MAX);
       paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
       buzz(4);
       commitOrbital(false);
     });
@@ -654,6 +689,8 @@ function boot_cal(core, PG) {
     const endArc = () => {
       if (!arcDrag) return;
       arcDrag = false;
+      const r = orbTrack.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
       commitOrbital(true);
     };
     orbTrack.addEventListener('pointerup', endArc);
@@ -713,14 +750,18 @@ function boot_cal(core, PG) {
   if (ppgInfoBtn && ppgInfoPop) {
     ppgInfoBtn.addEventListener('click', e => {
       e.stopPropagation();
+      const isShell = document.body.classList.contains('piq-shell');
       const next = ppgInfoPop.hidden || ppgInfoBtn.getAttribute('aria-expanded') !== 'true';
-      if (next && core.glassLightPrime) core.glassLightPrime(ppgInfoPop);
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(ppgInfoPop, next, {
           trigger: ppgInfoBtn,
           tier: 'popover',
-          durOpen: 300,
-          durClose: 200,
+          durOpen: 460,
+          durClose: 400,
+          siblings: orbSiblings(),
+          clipParent: !isShell && orbPanel ? orbPanel : null,
           onOpen: () => {
             rectDirty = true;
           },
@@ -752,11 +793,12 @@ function boot_cal(core, PG) {
         return;
       }
       paintCalPpg();
+      const canPpg = !!(core.platform && core.platform.has('supportsPpg'));
+      const showPpg = canPpg && next;
+      const wrap = document.getElementById('ppg-entry-wrap');
+      if (wrap) wrap.hidden = !showPpg;
       const trig = document.getElementById('ppg-trigger');
-      if (trig) {
-        const canPpg = !!(core.platform && core.platform.has('supportsPpg'));
-        trig.hidden = !(canPpg && next);
-      }
+      if (trig) trig.hidden = !showPpg;
     });
   }
 

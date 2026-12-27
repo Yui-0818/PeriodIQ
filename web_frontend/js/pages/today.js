@@ -285,6 +285,8 @@ function boot_today(core, PG) {
       state.wdir = mode ? 1 : -1;
     }
     state.pulse = 1;
+    const kickKey = mode ? 'pred' : 'period';
+    if (SG[kickKey] && SG[kickKey].on) SG[kickKey].kick = Math.max(SG[kickKey].kick, 0.75);
     const b = $('#tap').getBoundingClientRect();
     ripple(b.left + b.width / 2, b.top + b.height / 2);
     render(mode ? 1 : -1);
@@ -306,7 +308,7 @@ function boot_today(core, PG) {
     return [];
   };
 
-  function closeInfoPops(exceptCard, durClose = 210) {
+  function closeInfoPops(exceptCard, durClose = 400) {
     const isShell = document.body.classList.contains('piq-shell');
     $$('.card').forEach(card => {
       if (card === exceptCard) return;
@@ -350,8 +352,8 @@ function boot_today(core, PG) {
         PIQMotion.disclosure(pop, nextOpen, {
           trigger: btn,
           tier: 'popover',
-          durOpen: 300,
-          durClose: 210,
+          durOpen: 460,
+          durClose: 400,
           siblings: cardSiblings(card),
           clipParent: !isShell && card && card.classList.contains('glass') ? card : null,
           onOpen: () => {
@@ -369,7 +371,7 @@ function boot_today(core, PG) {
     });
   });
 
-  function closeOvDet(durClose = 220) {
+  function closeOvDet(durClose = 420) {
     const k2 = PG.querySelector('#k2'),
       k3 = PG.querySelector('#k3'),
       ovDet = PG.querySelector('#k2-ov'),
@@ -399,7 +401,11 @@ function boot_today(core, PG) {
     rectDirty = true;
   }
 
-  const k2Card = PG.querySelector('#k2'),
+  const compArcEl = PG.querySelector('#comp-arc'),
+    arcCursorEl = PG.querySelector('#arc-cursor'),
+    k1Card = PG.querySelector('#k1'),
+    k2Card = PG.querySelector('#k2'),
+    k3Card = PG.querySelector('#k3'),
     k2OvDet = PG.querySelector('#k2-ov'),
     gridBox = PG.querySelector('.grid');
   if (gridBox) {
@@ -407,19 +413,106 @@ function boot_today(core, PG) {
       rectDirty = true;
     }, { passive: true });
   }
+
+  function cardForPhase(k) {
+    if (k === 'pred') return k1Card;
+    if (k === 'ovWin' || k === 'ov') return k2Card;
+    if (k === 'period' || k === 'lc') return k3Card;
+    return null;
+  }
+
+  function syncArcFocusVisuals() {
+    const nodes = [...cw.querySelectorAll('.arc-node:not(.gone)')];
+    nodes.forEach(n => n.setAttribute('aria-pressed', focus === n.dataset.k ? 'true' : 'false'));
+    cw.classList.toggle('has-focus', focus != null);
+    if (compArcEl) compArcEl.classList.toggle('is-active', focus != null);
+    const linked = cardForPhase(focus);
+    [k1Card, k2Card, k3Card].forEach(c => {
+      if (c) c.classList.toggle('is-linked', !!linked && c === linked);
+    });
+    if (!arcCursorEl) return;
+    const active = focus != null ? nodes.find(n => n.dataset.k === focus) : null;
+    if (!active) {
+      arcCursorEl.classList.remove('on');
+      return;
+    }
+    const dot = active.querySelector('.arc-dot') || active;
+    const cwRect = cw.getBoundingClientRect();
+    const dotRect = dot.getBoundingClientRect();
+    if (cwRect.width <= 0 || dotRect.width <= 0) {
+      arcCursorEl.classList.remove('on');
+      return;
+    }
+    const cx = dotRect.left - cwRect.left + dotRect.width / 2;
+    const cy = dotRect.bottom - cwRect.top + 3;
+    arcCursorEl.style.setProperty('--cx', cx.toFixed(1) + 'px');
+    arcCursorEl.style.setProperty('--cy', cy.toFixed(1) + 'px');
+    arcCursorEl.classList.add('on');
+  }
+
+  function setPhaseFocus(k, originEl, forceState) {
+    const valid = k != null && SG[k] && SG[k].on;
+    const next = !valid ? null : forceState === true ? k : forceState === false ? (focus === k ? null : focus) : (focus === k ? null : k);
+    focus = next;
+    state.pulse = 1;
+    if (valid) SG[k].kick = Math.max(SG[k].kick, 0.85);
+    if (originEl && typeof originEl.getBoundingClientRect === 'function') {
+      const r = originEl.getBoundingClientRect();
+      ripple(r.left + r.width / 2, r.top + r.height / 2);
+    }
+    syncArcFocusVisuals();
+    core.buzz(6);
+  }
+
+  if (k1Card) {
+    k1Card.addEventListener('click', e => {
+      if (e.target && e.target.closest && e.target.closest('.info-btn, .src-pop, button, a')) return;
+      const targetKey = SG.pred && SG.pred.on ? 'pred' : (SG.period && SG.period.on ? 'period' : null);
+      if (targetKey) setPhaseFocus(targetKey, k1Card);
+      else {
+        state.pulse = 1;
+        const r = k1Card.getBoundingClientRect();
+        ripple(r.left + r.width / 2, r.top + r.height / 2);
+        core.buzz(5);
+      }
+    });
+  }
+  if (k3Card) {
+    k3Card.addEventListener('click', e => {
+      if (e.target && e.target.closest && e.target.closest('.info-btn, .src-pop, button, a')) return;
+      const targetKey = SG.period && SG.period.on ? 'period' : (SG.lc && SG.lc.on ? 'lc' : null);
+      if (targetKey) setPhaseFocus(targetKey, k3Card);
+      else {
+        state.pulse = 1;
+        const r = k3Card.getBoundingClientRect();
+        ripple(r.left + r.width / 2, r.top + r.height / 2);
+        core.buzz(5);
+      }
+    });
+  }
+
   if (k2Card && k2OvDet) {
     const toggleOvDet = () => {
       if (!k2Card.classList.contains('ov-expandable')) return;
       const isShell = document.body.classList.contains('piq-shell');
       const k3 = PG.querySelector('#k3');
       const nextOpen = k2OvDet.hidden || k2Card.getAttribute('aria-expanded') !== 'true';
+      const ovKey = SG.ovWin && SG.ovWin.on ? 'ovWin' : (SG.ov && SG.ov.on ? 'ov' : null);
+      if (ovKey) {
+        if (SG.ov && SG.ov.on) SG.ov.kick = Math.max(SG.ov.kick, 0.85);
+        setPhaseFocus(ovKey, k2Card, nextOpen);
+      } else {
+        state.pulse = 1;
+        const r = k2Card.getBoundingClientRect();
+        ripple(r.left + r.width / 2, r.top + r.height / 2);
+      }
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(k2OvDet, nextOpen, {
           trigger: k2Card,
           tier: 'card',
           revealChildren: true,
-          durOpen: 340,
-          durClose: 220,
+          durOpen: 500,
+          durClose: 420,
           autoFloat: true,
           floatOpts: { align: 'nearest' },
           siblings: k3 ? [k3] : [],
@@ -454,10 +547,10 @@ function boot_today(core, PG) {
   function chipSync() {
     rectDirty = true;
     const want = KEYS.filter(k => SG[k].on),
-      have = [...cw.querySelectorAll('.chip:not(.gone)')],
+      have = [...cw.querySelectorAll('.arc-node:not(.gone)')],
       was = new Map(have.map(b => [b.dataset.k, b.getBoundingClientRect().left])),
-      Tm = reduce ? 1 : 760,
-      EZ = 'cubic-bezier(.2,.9,.1,1)';
+      Tm = reduce ? 1 : 640,
+      EZ = 'cubic-bezier(.16,1,.3,1)';
     if (focus != null && !want.includes(focus)) focus = null;
     have.forEach(b => {
       if (want.includes(b.dataset.k)) return;
@@ -469,46 +562,46 @@ function boot_today(core, PG) {
       b.animate(
         [
           { opacity: 1, transform: 'none', filter: 'blur(0)' },
-          { opacity: 0, transform: 'scale(.55)', filter: 'blur(9px)' }
+          { opacity: 0, transform: 'scale(.6)', filter: 'blur(7px)' }
         ],
-        { duration: reduce ? 1 : 520, easing: EZ, fill: 'forwards' }
+        { duration: reduce ? 1 : 440, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
       ).onfinish = () => b.remove();
-      setTimeout(() => b.remove(), 800);
+      setTimeout(() => b.remove(), 620);
     });
     const fresh = [];
-    want.forEach(k => {
-      let b = cw.querySelector(`.chip[data-k="${k}"]:not(.gone)`);
+    want.forEach((k, idx) => {
+      let b = cw.querySelector(`.arc-node[data-k="${k}"]:not(.gone)`);
       if (!b) {
         b = document.createElement('button');
-        b.className = 'chip glass';
+        b.type = 'button';
+        b.className = 'chip arc-node';
         b.dataset.k = k;
-        b.innerHTML = `<i class="mk ${CD[k][1]}"></i>${t(CD[k][0])}`;
+        b.innerHTML = `<span class="arc-dot" aria-hidden="true"><i class="mk ${CD[k][1]}"></i></span><span class="arc-lbl">${t(CD[k][0])}</span>`;
         b.onclick = () => {
-          focus = focus == k ? null : k;
-          state.pulse = 1;
-          const r = b.getBoundingClientRect();
-          ripple(r.left + r.width / 2, r.top + r.height / 2);
-          $$('.chip:not(.gone)').forEach(x => x.setAttribute('aria-pressed', focus == x.dataset.k));
+          setPhaseFocus(k, b);
         };
         fresh.push(b);
       } else {
-        const l = b.lastChild;
-        if (l && l.nodeType === 3 && l.data !== t(CD[k][0])) l.data = t(CD[k][0]);
+        const lbl = b.querySelector('.arc-lbl');
+        if (lbl && lbl.textContent !== t(CD[k][0])) lbl.textContent = t(CD[k][0]);
       }
+      const u = want.length <= 1 ? 0 : (idx / (want.length - 1)) * 2 - 1;
+      const arcY = Math.round((1 - u * u) * 10);
+      b.style.setProperty('--arc-y', arcY + 'px');
       cw.append(b);
     });
-    $$('.chip:not(.gone)').forEach(b => b.setAttribute('aria-pressed', focus == b.dataset.k));
+    syncArcFocusVisuals();
     if (reduce) return;
     have.forEach(b => {
       if (b.classList.contains('gone')) return;
       const dx = was.get(b.dataset.k) - b.getBoundingClientRect().left;
-      if (Math.abs(dx) > 0.5) b.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: Tm, easing: EZ });
+      if (Math.abs(dx) > 0.5) b.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], { duration: Tm, easing: EZ });
     });
     fresh.forEach(b =>
       b.animate(
         [
-          { opacity: 0, transform: 'scale(.5)', filter: 'blur(10px)' },
-          { opacity: 1, transform: 'none', filter: 'blur(0)' }
+          { opacity: 0, translate: '0 8px', scale: '0.82', filter: 'blur(5px)' },
+          { opacity: 1, translate: '0 0', scale: '1', filter: 'blur(0)' }
         ],
         { duration: Tm, easing: EZ }
       )
@@ -656,6 +749,7 @@ function boot_today(core, PG) {
       }
     }
     rectDirty = true;
+    syncArcFocusVisuals();
   }
 
   function loop(ts) {
@@ -838,9 +932,42 @@ function boot_today(core, PG) {
     chipSync();
   }
 
-  function syncPpgEntry() {
+  function isTodayLogged() {
+    const tn = core.m.TODAY;
+    if (core.m.P && core.m.P.has(tn)) return true;
+    if (core.m.DAILY && core.m.DAILY[tn]) return true;
+    if (core.m.mucusAt && core.m.mucusAt(tn)) return true;
+    if (core.api && core.api.journal && typeof core.api.journal.get === 'function') {
+      const jr = core.api.journal.get(tn);
+      if (jr && jr.note && jr.note.trim().length > 0) return true;
+    }
+    return false;
+  }
+
+  function todayRhrReading() {
+    const map = core.m.SIGNALS && core.m.SIGNALS.ppg_rhr;
+    if (!map) return null;
+    const rec = map[core.m.TODAY];
+    if (rec && rec.accepted !== false && typeof rec.valueNum === 'number' && isFinite(rec.valueNum)) {
+      return Math.round(rec.valueNum);
+    }
+    return null;
+  }
+
+  function syncSatelliteNodes() {
+    const logBtn = PG.querySelector('#today-log-btn');
+    const logNum = PG.querySelector('#today-log-num');
+    if (logBtn) {
+      const logged = isTodayLogged();
+      logBtn.dataset.logged = logged ? 'true' : 'false';
+      logBtn.setAttribute('aria-label', t('cal.logToday'));
+    }
+    if (logNum) {
+      logNum.textContent = String(core.m.dOf(core.m.TODAY).getUTCDate());
+    }
     const ppgWrap = PG.querySelector('#ppg-entry-wrap');
     const ppgBtn = PG.querySelector('#ppg-trigger');
+    const ppgNum = PG.querySelector('#ppg-bpm-num');
     const canPpg =
       !!(core.platform && core.platform.has('supportsPpg')) &&
       !!(core.api.devicePrefs && core.api.devicePrefs().ppgEnabled);
@@ -853,7 +980,45 @@ function boot_today(core, PG) {
       ppgBtn.hidden = !canPpg;
       changed = true;
     }
+    if (ppgBtn && canPpg) {
+      const bpm = todayRhrReading();
+      ppgBtn.dataset.measured = bpm != null ? 'true' : 'false';
+      if (ppgNum) {
+        ppgNum.hidden = bpm == null;
+        ppgNum.textContent = bpm != null ? String(bpm) : '';
+      }
+      ppgBtn.setAttribute('aria-label', bpm != null ? `${t('ppg.title')} · ${bpm} bpm` : t('ppg.title'));
+    } else if (ppgNum) {
+      ppgNum.hidden = true;
+      ppgNum.textContent = '';
+    }
     if (changed) rectDirty = true;
+  }
+
+  function closeDriftBar(durClose = 400) {
+    const driftBtn = PG.querySelector('#drift-trigger');
+    const tzBanner = PG.querySelector('#tz-banner');
+    if (!tzBanner) return;
+    const isOpen = !tzBanner.hidden || (driftBtn && driftBtn.getAttribute('aria-expanded') === 'true');
+    if (!isOpen) {
+      if (driftBtn) driftBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(tzBanner, false, {
+        trigger: driftBtn,
+        tier: 'popover',
+        durClose,
+        siblings: [PG.querySelector('.grid')].filter(Boolean),
+        onClose: () => {
+          rectDirty = true;
+        }
+      });
+    } else {
+      tzBanner.hidden = true;
+      if (driftBtn) driftBtn.setAttribute('aria-expanded', 'false');
+    }
+    rectDirty = true;
   }
 
   function hsub() {
@@ -861,10 +1026,25 @@ function boot_today(core, PG) {
       w = core.i18n.date(tn, { weekday: 'short' }),
       md = core.i18n.date(tn, { day: 'numeric', month: 'short' });
     $('#hsub').textContent = w + ', ' + md + (core.profile.name ? ' · ' + core.profile.name : '');
-    syncPpgEntry();
+    syncSatelliteNodes();
   }
 
   function bindV2TodayChrome() {
+    const logBtn = PG.querySelector('#today-log-btn');
+    if (logBtn && !logBtn._v2Bound) {
+      logBtn._v2Bound = true;
+      logBtn.onclick = () => {
+        const r = logBtn.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        core.buzz(8);
+        state.pulse = 1;
+        ripple(cx, cy);
+        core.fx({ type: 'ring', x: cx, y: cy, dur: 900 });
+        core.fx({ type: 'bloom', x: cx, y: cy, dur: 680 });
+        core.warpToDate(core.m.TODAY, { x: cx, y: cy });
+      };
+    }
     const ppgBtn = PG.querySelector('#ppg-trigger');
     if (ppgBtn && !ppgBtn._v2Bound) {
       ppgBtn._v2Bound = true;
@@ -882,12 +1062,44 @@ function boot_today(core, PG) {
         }
       };
     }
-    const tzBanner = PG.querySelector('#tz-banner'),
+    const driftBtn = PG.querySelector('#drift-trigger'),
+      tzBanner = PG.querySelector('#tz-banner'),
       tzMark = PG.querySelector('#tz-mark'),
       tzDismiss = PG.querySelector('#tz-dismiss');
+    if (driftBtn && tzBanner && !driftBtn._v2Bound) {
+      driftBtn._v2Bound = true;
+      driftBtn.onclick = () => {
+        const nextOpen = tzBanner.hidden || driftBtn.getAttribute('aria-expanded') !== 'true';
+        const r = driftBtn.getBoundingClientRect();
+        ripple(r.left + r.width / 2, r.top + r.height / 2);
+        state.pulse = 1;
+        core.buzz(6);
+        if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+          PIQMotion.disclosure(tzBanner, nextOpen, {
+            trigger: driftBtn,
+            tier: 'popover',
+            durOpen: 460,
+            durClose: 400,
+            siblings: [PG.querySelector('.grid')].filter(Boolean),
+            onOpen: () => {
+              rectDirty = true;
+            },
+            onClose: () => {
+              rectDirty = true;
+            }
+          });
+        } else {
+          tzBanner.hidden = !nextOpen;
+          driftBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        }
+        rectDirty = true;
+      };
+    }
     if (tzMark && !tzMark._v2Bound) {
       tzMark._v2Bound = true;
       tzMark.onclick = async () => {
+        const r = tzMark.getBoundingClientRect();
+        ripple(r.left + r.width / 2, r.top + r.height / 2);
         const meta = core.m.v2Meta || {};
         const prompt = meta.tzJumpPrompt;
         const curC = core.m.CYC.filter(q => q.s <= core.m.TODAY).pop() || null;
@@ -897,19 +1109,21 @@ function boot_today(core, PG) {
         if (prompt && prompt.cycleStartToken && core.api.signals && core.api.signals.dismissTzPrompt) {
           await core.api.signals.dismissTzPrompt(prompt.cycleStartToken);
         }
-        if (tzBanner) tzBanner.hidden = true;
+        closeDriftBar(400);
         core.buzz(8);
       };
     }
     if (tzDismiss && !tzDismiss._v2Bound) {
       tzDismiss._v2Bound = true;
       tzDismiss.onclick = async () => {
+        const r = tzDismiss.getBoundingClientRect();
+        ripple(r.left + r.width / 2, r.top + r.height / 2);
         const meta = core.m.v2Meta || {};
         const prompt = meta.tzJumpPrompt;
         if (prompt && prompt.cycleStartToken && core.api.signals && core.api.signals.dismissTzPrompt) {
           await core.api.signals.dismissTzPrompt(prompt.cycleStartToken);
         }
-        if (tzBanner) tzBanner.hidden = true;
+        closeDriftBar(400);
         core.buzz(5);
       };
     }
@@ -918,8 +1132,11 @@ function boot_today(core, PG) {
       k1Overdue._v2Bound = true;
       k1Overdue.onclick = e => {
         const r = e.currentTarget.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        ripple(cx, cy);
         const c = curCycle(core.m);
-        core.warpToDate(c ? c.s : core.m.TODAY, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+        core.warpToDate(c ? c.s : core.m.TODAY, { x: cx, y: cy });
       };
     }
   }
@@ -927,10 +1144,18 @@ function boot_today(core, PG) {
 
   function syncV2TodayBanners() {
     const meta = core.m.v2Meta || {};
-    const tzBanner = PG.querySelector('#tz-banner');
-    if (tzBanner) {
-      tzBanner.hidden = !meta.tzJumpPrompt;
-    }
+    const hasTz = !!meta.tzJumpPrompt;
+    const hasOverdue = !!meta.suggestDisruptorPrompt;
+    const hasDrift = hasTz || hasOverdue;
+    const driftBtn = PG.querySelector('#drift-trigger');
+    const tzRow = PG.querySelector('#tz-row');
+    const overdueRow = PG.querySelector('#overdue-row');
+    const k1Overdue = PG.querySelector('#k1-overdue-cta');
+    if (tzRow) tzRow.hidden = !hasTz;
+    if (overdueRow) overdueRow.hidden = !hasOverdue;
+    if (k1Overdue) k1Overdue.hidden = !hasOverdue;
+    if (driftBtn) driftBtn.hidden = !hasDrift;
+    if (!hasDrift) closeDriftBar(1);
     const k1Prior = PG.querySelector('#k1-prior-note');
     if (k1Prior) {
       const hasPrior =
@@ -938,11 +1163,7 @@ function boot_today(core, PG) {
       const st = core.stats ? core.stats() : { complete: 0 };
       k1Prior.hidden = !(hasPrior && (st.complete || 0) < 2);
     }
-    const k1Overdue = PG.querySelector('#k1-overdue-cta');
-    if (k1Overdue) {
-      k1Overdue.hidden = !meta.suggestDisruptorPrompt;
-    }
-    syncPpgEntry();
+    syncSatelliteNodes();
   }
 
   function bindCards() {
@@ -1117,9 +1338,10 @@ function boot_today(core, PG) {
     state.m = 0;
     v = 0;
     focus = null;
-    closeInfoPops(null, core.isCur(PGID) ? 210 : 1);
-    closeOvDet(core.isCur(PGID) ? 220 : 1);
-    $$('.chip:not(.gone)').forEach(x => x.setAttribute('aria-pressed', 'false'));
+    closeInfoPops(null, core.isCur(PGID) ? 400 : 1);
+    closeOvDet(core.isCur(PGID) ? 420 : 1);
+    closeDriftBar(core.isCur(PGID) ? 400 : 1);
+    syncArcFocusVisuals();
     state.sel = state.cur = state.TODAY;
     if (need && $('#ttl')._h != null) {
       render(0);

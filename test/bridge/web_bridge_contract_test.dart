@@ -253,20 +253,23 @@ void main() {
     test('v4.1.0 Monochrome Optical PPG Viewfinder (A1), Today Companion Star-Pill (A2), and Mobile Glass Perf Parity', () {
       final String html = readRepoFile('web_frontend/index.html');
 
-      // A2: #ppg-trigger is removed from #pg-today header and sits after #chips before .grid.
+      // A2: #ppg-trigger sits inside #comp-arc (#ppg-entry-wrap) after #sw and before .grid.
       final int todayIdx = html.indexOf('id="pg-today"');
       final int headerEndIdx = html.indexOf('</header>', todayIdx);
+      final int swIdx = html.indexOf('id="sw"', todayIdx);
+      final int compArcIdx = html.indexOf('id="comp-arc"', todayIdx);
       final int chipsIdx = html.indexOf('id="chips"', todayIdx);
       final int gridIdx = html.indexOf('<section class="grid">', todayIdx);
       final int ppgTriggerIdx = html.indexOf('id="ppg-trigger"');
       expect(todayIdx, greaterThan(0));
       expect(headerEndIdx, greaterThan(todayIdx));
+      expect(compArcIdx, greaterThan(swIdx));
       expect(ppgTriggerIdx, greaterThan(headerEndIdx),
           reason: '#ppg-trigger must NOT live inside #pg-today header');
       expect(ppgTriggerIdx, greaterThan(chipsIdx),
-          reason: '#ppg-trigger companion star-pill must sit after #chips');
+          reason: '#ppg-trigger satellite micro-node must sit after #chips inside #comp-arc');
       expect(ppgTriggerIdx, lessThan(gridIdx),
-          reason: '#ppg-trigger companion star-pill must sit before .grid');
+          reason: '#ppg-trigger must sit before .grid');
       expect(html, contains('id="ppg-entry-wrap"'));
 
       // A1: #ppg-finder and #ppg-fx canvases live inside #ppg-sheet.
@@ -358,18 +361,22 @@ void main() {
           reason: 'vault:locked scrubOnLock must keep synchronous core.ppg.scrub()');
     });
 
-    test('v4.1.0 Insights Resting Heart Rate Trend Band (#ins-rhr-sec): on-demand visibility, monochrome chart, lock scrub, and CSS size gate', () {
+    test('v4.1.0 Insights Unified Observatory (#ins-obs-sec) & Bare Hairline Pulse (#ins-rhr-sec): on-demand visibility, monochrome chart, lock scrub, and CSS size gate', () {
       final String html = readRepoFile('web_frontend/index.html');
       final int insIdx = html.indexOf('id="pg-ins"');
-      final int cwIdx = html.indexOf('id="cw"', insIdx);
-      final int rhrSecIdx = html.indexOf('id="ins-rhr-sec"', insIdx);
+      final int obsSecIdx = html.indexOf('id="ins-obs-sec"', insIdx);
+      final int cwIdx = html.indexOf('id="cw"', obsSecIdx);
+      final int rhrSecIdx = html.indexOf('id="ins-rhr-sec"', obsSecIdx);
       final int fcIdx = html.indexOf('id="x-forecast"', insIdx);
       expect(insIdx, greaterThan(0));
+      expect(obsSecIdx, greaterThan(insIdx));
       expect(rhrSecIdx, greaterThan(cwIdx),
-          reason: '#ins-rhr-sec must sit after Cycle Length Trend (#cw) inside #pg-ins');
+          reason: 'Bare hairline #ins-rhr-sec must sit directly below unified #cw inside #ins-obs-sec');
       expect(rhrSecIdx, lessThan(fcIdx),
           reason: '#ins-rhr-sec must sit before #x-forecast inside #pg-ins');
-      expect(html, contains('<section id="ins-rhr-sec" hidden>'));
+      expect(html, contains('id="obs-sw"'));
+      expect(html, contains('id="ins-rhr-sec" class="rhr-band" hidden'));
+      expect(html, contains('id="rhr-mini"'));
       expect(html, contains('id="rhr-chart"'));
       expect(html, contains('id="rhr-strip"'));
       expect(html, contains('id="rhr-tip"'));
@@ -377,15 +384,15 @@ void main() {
       expect(html, contains('id="rhr-info-btn"'));
       expect(html, contains('id="rhr-info-pop"'));
       expect(html, isNot(contains('id="rhr-sub"')));
+      expect(html, isNot(contains('id="rhr-cw"')));
 
       // Editorial Restraint & Progressive Disclosure sweep contracts (DNA.md §II).
       final int rhrPopIdx = html.indexOf('id="rhr-info-pop"', rhrSecIdx);
       final int rhrStripIdx = html.indexOf('id="rhr-strip"', rhrSecIdx);
-      final int rhrCwIdx = html.indexOf('id="rhr-cw"', rhrSecIdx);
       expect(rhrPopIdx, greaterThan(rhrSecIdx));
       expect(rhrStripIdx, greaterThan(rhrPopIdx),
           reason: '#rhr-strip must live inside collapsible #rhr-info-pop');
-      expect(rhrStripIdx, lessThan(rhrCwIdx));
+      expect(rhrStripIdx, lessThan(fcIdx));
       expect(html, contains('id="rhr-cap" class="rl sr-only"'));
 
       // PPG optical sheet progressive disclosure (#ppg-info-btn / #ppg-info-pop).
@@ -409,13 +416,14 @@ void main() {
       // Insights #x-forecast multi-signal notes disclosure (#ins-v2-btn -> #ins-v2-notes).
       expect(html, contains('id="ins-v2-btn"'));
 
-      // Today #k1 initial prior note tucked inside .src-pop.
+      // Today #k1 initial prior note tucked inside .src-pop.piq-callout.
       final int k1Idx = html.indexOf('id="k1"');
-      final int k1PopIdx = html.indexOf('class="src-pop glass"', k1Idx);
+      final int k1PopIdx = html.indexOf('class="src-pop piq-callout"', k1Idx);
       final int k1PriorIdx = html.indexOf('id="k1-prior-note"', k1Idx);
       final int k2Idx = html.indexOf('id="k2"');
+      expect(k1PopIdx, greaterThan(k1Idx));
       expect(k1PriorIdx, greaterThan(k1PopIdx),
-          reason: '#k1-prior-note must sit inside #k1 .src-pop');
+          reason: '#k1-prior-note must sit inside #k1 .src-pop.piq-callout');
       expect(k1PriorIdx, lessThan(k2Idx));
 
       final String insJs = readRepoFile('web_frontend/js/pages/insights.js');
@@ -454,13 +462,77 @@ void main() {
       expect(insCssBytes, lessThanOrEqualTo(38000),
           reason: 'web_frontend/css/insights.css ($insCssBytes B) must stay <= 38,000 B');
       final String insCss = insCssFile.readAsStringSync();
-      expect(insCss, contains('#ins-rhr-sec'));
+      expect(insCss, contains('.rhr-band'));
       expect(insCss, contains('.rhr-strip'));
-      expect(insCss, contains('"rhr" "next" "fc"'));
-      expect(insCss, contains('"rhr rhr" "next next" "fc fc"'));
+      expect(insCss, contains('"hd hd" "hero six" "trend trend" "fc fc"'));
       expect(insCss, contains('#x-forecast{display:grid;grid-area:fc;'));
       expect(RegExp(r'#[0-9a-fA-F]{3,8}\b').hasMatch(insCss), isFalse,
           reason: 'insights.css must stay strictly monochrome (no hex colors)');
+    });
+
+    test('v4.1.0 Aesthetic & Unhurried Motion Invariants: .piq-callout, symmetric curves, Companion Arc, and Calendar alignment', () {
+      final String motionJs = readRepoFile('web_frontend/js/core/motion.js');
+      expect(motionJs, contains('const MIN_OPEN_MS = 440;'));
+      expect(motionJs, contains('const MIN_CLOSE_MS = 380;'));
+      expect(motionJs, contains("cubic-bezier(.18,.92,.26,1)"));
+      expect(motionJs, contains("cubic-bezier(.22,.72,.24,1)"));
+      expect(motionJs, contains('measureClose'));
+      expect(motionJs, contains('gapAware'));
+      expect(motionJs, isNot(contains('.34,.08,.24,1')));
+
+      for (final String rel in const <String>[
+        'web_frontend/css/base.css',
+        'web_frontend/css/today.css',
+        'web_frontend/css/calendar.css',
+        'web_frontend/css/insights.css',
+        'web_frontend/css/you.css',
+        'web_frontend/js/pages/history.js',
+        'web_frontend/js/pages/you.js',
+      ]) {
+        expect(readRepoFile(rel), isNot(contains('.34,.08,.24,1')),
+            reason: '$rel must use symmetric smooth close easing, not .34,.08,.24,1');
+      }
+
+      final String baseCss = readRepoFile('web_frontend/css/base.css');
+      expect(baseCss, contains(':is(.piq-callout,.ppg-info-pop)'));
+
+      final String html = readRepoFile('web_frontend/index.html');
+      // Calendar: #tdy removed, #orb-cal lives inside #mh .mtop before #mt.
+      expect(html, isNot(contains('id="tdy"')));
+      final int mhIdx = html.indexOf('id="mh"');
+      final int orbCalIdx = html.indexOf('id="orb-cal"', mhIdx);
+      final int mtIdx = html.indexOf('id="mt"', mhIdx);
+      expect(orbCalIdx, greaterThan(mhIdx));
+      expect(orbCalIdx, lessThan(mtIdx),
+          reason: '#orb-cal must live in upper .mtop before #mt');
+      expect(html, contains('class="orb-notches"'));
+      expect(html, isNot(contains('class="orb-stops"')));
+      expect(html, contains('class="d-pill d-glyph"'));
+
+      // Today Companion Arc & drift micro-node.
+      expect(html, contains('id="comp-arc"'));
+      expect(html, contains('id="today-log-btn"'));
+      expect(html, contains('id="drift-trigger"'));
+
+      // Merged Meridian Forecast (#ns inside .x-fc-stage inside #x-forecast) & unboxed #x-trace-body.
+      final int fcIdx = html.indexOf('id="x-forecast"');
+      final int fcStageIdx = html.indexOf('class="x-fc-stage glass"', fcIdx);
+      final int nsIdx = html.indexOf('id="ns"', fcIdx);
+      expect(nsIdx, greaterThan(fcStageIdx));
+      expect(html, contains('id="x-trace-body" class="x-trace-body" hidden'));
+
+      // All ⓘ callouts de-boxed via .piq-callout (zero card-inside-card .glass on callouts).
+      for (final String boxedCallout in const <String>[
+        'class="tz-banner glass"',
+        'class="src-pop glass"',
+        'class="orb-ppg-pop glass"',
+        'class="mucus-pop glass"',
+        'class="rhr-pop glass"',
+        'class="ins-v2-notes glass"',
+      ]) {
+        expect(html, isNot(contains(boxedCallout)),
+            reason: 'Callout must be de-boxed with .piq-callout, not $boxedCallout');
+      }
     });
   });
 }

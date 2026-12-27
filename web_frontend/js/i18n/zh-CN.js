@@ -222,6 +222,8 @@ const I18N_ZH_CN = {
   'today.ovConfPct': '{n}%',
   'today.ovStatNote': '基于本机过往周期统计学推算，实际日期会随节律自然漂移。',
   'today.ovExpandAria': '展开或收起排卵推算与置信详情',
+  'today.driftAria': '轨偏提示',
+  'today.driftOverdue': '本周期已超过预估窗口，可标记特殊情况避免影响后续推算。',
 
   // ---- cal（cal.dow0..6 为 E 层锁英文）
   'cal.prevAria': '上一个月',
@@ -668,6 +670,15 @@ const I18N_ZH_CN = {
   'ins.rhrCapSqi': '{d} · 静息心率 {v} bpm · {delta} · 信号质量 {q}%',
   'ins.rhrAria': '近 30 天静息心率波动趋势图，支持滑动与方向键查看',
   'ins.rhrSrc': '个人静息心率趋势 · 虚线 = 个人基线 · 底轴点标 = 经期与排卵日',
+  'ins.constEb': '星轨读数',
+  'ins.sSpanK': '周期跨度',
+  'ins.sAccK': '预测准度',
+  'ins.sOutK': '偏离记录',
+  'ins.obsCyc': '周期轨迹',
+  'ins.obsRhr': '静息心率',
+  'ins.obsSwAria': '切换观测台轨道',
+  'ins.rhrPulseAria': '切换静息心率全尺寸曲线',
+  'ins.rhrDrag': '左右滑动观察近 30 天静息心率',
 
   // ---- journal
   'journal.title': '日记本',
@@ -786,7 +797,7 @@ const I18N_ZH_CN = {
   'you.vaultAria': '安全',
   'you.vaultTT': '安全',
   'you.vaultFS1': '免密保 · 口令',
-  'you.vaultFS2': '清空保险库',
+  'you.vaultFS2': '清空保险箱',
   'you.h2Vault': '安全',
   'you.noPassB': '免密保查看',
   'you.noPassS': '开启需要风险确认与当前密保口令',
@@ -933,6 +944,8 @@ const I18N_ZH_CN = {
   'orb.calReadout': '轨道基准 {d} 天 · {reg}',
   'orb.calReadoutDays': '轨道基准 {d} 天',
   'orb.calReadoutReg': '轨道基准 · {reg}',
+  'orb.calCompact': '轨道 · {d} 天',
+  'orb.calCompactReg': '轨道 · {reg}',
   'orb.calReset': '清除基准',
   'orb.calDecAria': '减少常见周期天数',
   'orb.calIncAria': '增加常见周期天数',

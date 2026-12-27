@@ -1,6 +1,8 @@
 /* ===== insights.chart.js =====
- * Insights page cycle length trend chart, tracker star, and tooltip spring.
- * Supports astral_night / astral_day themes and dynamic state reads.
+ * Insights page unified single-glass observatory charts:
+ * 1) Cycle length trend curve (#chart)
+ * 2) 30-day monochrome Resting Heart Rate Fritsch-Carlson Hermite spline (#rhr-chart)
+ * 3) Bare unboxed hairline RHR silhouette waveform (#rhr-mini, on-demand draw, 0 idle rAF)
  */
 const InsightsChart = (core, PG, state) => {
   const gauss = (d, s) => Math.exp((-d * d) / (2 * s * s)),
@@ -90,19 +92,23 @@ const InsightsChart = (core, PG, state) => {
     tipDirty = true;
   }
 
-  function setSel(i) {
-    state.selI = i;
+  function setSel(i, emitWave = true) {
+    if (!state.CH.length) return;
+    const prev = state.selI;
+    state.selI = state.clamp(i, 0, state.CH.length - 1);
     state.selActive = true;
     snapT = state.now;
-    const p = state.CH[i],
-      r = state.cw$.getBoundingClientRect();
-    state.wave(r.left + X(p.d), r.top + Y(p.len));
-    core.buzz(6);
-    selText(i);
+    const p = state.CH[state.selI];
+    if (emitWave && p && state.cw$) {
+      const r = state.cw$.getBoundingClientRect();
+      state.wave(r.left + X(p.d), r.top + Y(p.len));
+      core.buzz(6);
+    }
+    selText(state.selI, state.selI >= prev ? 1 : -1);
   }
 
   function mv(e) {
-    if (state.CH.length < 2) return;
+    if (state.obsMode === 'rhr' || state.CH.length < 2) return;
     const r = state.cv.getBoundingClientRect(),
       x = state.clamp(e.clientX - r.left, L, state.cw - RR);
     state.ttx = x;
@@ -116,7 +122,7 @@ const InsightsChart = (core, PG, state) => {
         b = i;
       }
     });
-    if (b != state.selI) setSel(b);
+    if (b != state.selI) setSel(b, true);
   }
   state.cv.addEventListener('pointerdown', mv);
   state.cv.addEventListener('pointermove', mv);
@@ -129,6 +135,7 @@ const InsightsChart = (core, PG, state) => {
 
   const KEY = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
   state.cv.addEventListener('keydown', e => {
+    if (state.obsMode === 'rhr') return;
     const n = state.CH.length;
     if (n < 2) return;
     const k = e.key;
@@ -137,7 +144,7 @@ const InsightsChart = (core, PG, state) => {
     e.preventDefault();
     j = state.clamp(j, 0, n - 1);
     state.hold = false;
-    if (j != state.selI) setSel(j);
+    if (j != state.selI) setSel(j, true);
   });
 
   function drawChart(t, dt) {
@@ -401,12 +408,11 @@ const InsightsChart = (core, PG, state) => {
   const R = state.RHR,
     rhrCv = state.rhrCv,
     rhrCtx = state.rhrCtx,
-    rhrCw = state.rhrCw,
     rhrTip = state.rhrTip;
-  const RL = 42,
-    RR2 = 26,
-    RT = 58,
-    RBM = 46,
+  const RL = 44,
+    RR2 = 24,
+    RT = 66,
+    RBM = 56,
     RX = n => RL + ((R.cw - RL - RR2) * (n - R.winStart)) / Math.max(1, R.winEnd - R.winStart),
     RY = v => RT + (R.H - RT - RBM) * (1 - (v - R.y0) / Math.max(1, R.y1 - R.y0)),
     rDayOf = x =>
@@ -489,7 +495,7 @@ const InsightsChart = (core, PG, state) => {
     rAmp = 0,
     rAv = 0,
     rTv = 0,
-    rTipY = 8,
+    rTipY = 10,
     rTipW = 0,
     rTipH = 0,
     rTipDirty = true;
@@ -503,13 +509,12 @@ const InsightsChart = (core, PG, state) => {
       q = sqiPct(p.sqi);
     state.roll(state.$('#rhr-t1'), `${dStr} · ${vStr} bpm`, dir);
     state.roll(state.$('#rhr-t2'), q != null ? `${dl} · ${core.i18n.t('ins.rhrSqi', { q })}` : dl, dir);
-    state.roll(
-      state.$('#rhr-cap'),
+    const capTxt =
       q != null
         ? core.i18n.t('ins.rhrCapSqi', { d: dStr, v: vStr, delta: dl, q })
-        : core.i18n.t('ins.rhrCap', { d: dStr, v: vStr, delta: dl }),
-      dir
-    );
+        : core.i18n.t('ins.rhrCap', { d: dStr, v: vStr, delta: dl });
+    state.roll(state.$('#rhr-cap'), capTxt, dir);
+    if (state.obsMode === 'rhr') state.roll(state.$('#cap'), capTxt, dir);
     rTipDirty = true;
   }
 
@@ -518,8 +523,8 @@ const InsightsChart = (core, PG, state) => {
     R.selI = i;
     rSnapT = state.now;
     const p = R.pts[i];
-    if (emitWave && p && rhrCw) {
-      const r = rhrCw.getBoundingClientRect();
+    if (emitWave && p && state.cw$) {
+      const r = state.cw$.getBoundingClientRect();
       state.wave(r.left + RX(p.n), r.top + RY(p.v));
       core.buzz(4);
     }
@@ -527,7 +532,7 @@ const InsightsChart = (core, PG, state) => {
   }
 
   function rhrPick(e, fromDown) {
-    if (!R.pts.length || !R.cw || !rhrCv) return;
+    if (state.obsMode !== 'rhr' || !R.pts.length || !R.cw || !rhrCv) return;
     if (!fromDown && e.pointerType !== 'mouse' && !R.hold) return;
     const r = rhrCv.getBoundingClientRect(),
       x = state.clamp(e.clientX - r.left, RL, R.cw - RR2);
@@ -546,8 +551,8 @@ const InsightsChart = (core, PG, state) => {
     else if (fromDown) {
       rSnapT = state.now;
       const p = R.pts[b];
-      if (p && rhrCw) {
-        const cr = rhrCw.getBoundingClientRect();
+      if (p && state.cw$) {
+        const cr = state.cw$.getBoundingClientRect();
         state.wave(cr.left + RX(p.n), cr.top + RY(p.v));
         core.buzz(4);
       }
@@ -564,6 +569,7 @@ const InsightsChart = (core, PG, state) => {
     );
     rhrCv.addEventListener('pointerleave', () => (R.hold = false));
     rhrCv.addEventListener('keydown', e => {
+      if (state.obsMode !== 'rhr') return;
       const n = R.pts.length;
       if (n < 1) return;
       const k = e.key;
@@ -576,6 +582,93 @@ const InsightsChart = (core, PG, state) => {
     });
   }
 
+  function drawRhrMini() {
+    const cv = state.rhrMiniCv,
+      c = state.rhrMiniCtx;
+    if (!cv || !c) return;
+    const w = cv.clientWidth,
+      h = cv.clientHeight || 42,
+      dpr = state.dpr || 1;
+    if (!w || !R.pts.length) {
+      state.rhrMiniKey = '';
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, cv.width, cv.height);
+      return;
+    }
+    const pw = Math.round(w * dpr),
+      ph = Math.round(h * dpr);
+    if (cv.width !== pw || cv.height !== ph) {
+      cv.width = pw;
+      cv.height = ph;
+    }
+    const ink = state.ink || '255,255,255',
+      ik = a => PIQStarAtlas.ik(ink, a),
+      active = state.obsMode === 'rhr',
+      padL = 6,
+      padR = 10,
+      padY = 8,
+      pts = R.pts,
+      spanD = Math.max(1, R.winEnd - R.winStart),
+      mx = n => padL + ((w - padL - padR) * (n - R.winStart)) / spanD,
+      my = v => padY + (h - padY * 2) * (1 - (v - R.y0) / Math.max(1, R.y1 - R.y0));
+
+    state.rhrMiniKey = `${ink}|${state.obsMode}|${w}|${dpr}|${pts.length}|${R.baseline}`;
+
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+
+    // Hairline dashed baseline floating directly on the starfield
+    if (fin(R.baseline)) {
+      const yb = my(R.baseline);
+      c.strokeStyle = ik(active ? 0.36 : 0.22);
+      c.lineWidth = 0.75;
+      c.setLineDash([2, 4]);
+      c.beginPath();
+      c.moveTo(padL, yb);
+      c.lineTo(w - padR, yb);
+      c.stroke();
+      c.setLineDash([]);
+    }
+
+    if (pts.length >= 2) {
+      const x0 = mx(pts[0].n),
+        x1 = mx(pts[pts.length - 1].n),
+        step = 1.5;
+      const trace = () => {
+        c.beginPath();
+        c.moveTo(x0, my(pts[0].v));
+        for (let x = x0 + step; x < x1; x += step) {
+          const dn = R.winStart + ((x - padL) / Math.max(1, w - padL - padR)) * spanD;
+          c.lineTo(x, my(rVal(dn)));
+        }
+        c.lineTo(x1, my(pts[pts.length - 1].v));
+        c.stroke();
+      };
+      if (active) {
+        c.strokeStyle = ik(0.14);
+        c.lineWidth = 5;
+        trace();
+      }
+      const g = c.createLinearGradient(x0, 0, x1, 0);
+      g.addColorStop(0, ik(active ? 0.55 : 0.35));
+      g.addColorStop(0.75, ik(active ? 0.94 : 0.72));
+      g.addColorStop(1, ik(active ? 1 : 0.88));
+      c.strokeStyle = g;
+      c.lineWidth = active ? 1.65 : 1.2;
+      trace();
+    }
+
+    // Luminous terminal star-spark on the latest observation
+    const last = pts[pts.length - 1],
+      lx = mx(last.n),
+      ly = my(last.v);
+    PIQStarAtlas.sync(ink);
+    PIQStarAtlas.drawGlow(c, ink, lx, ly, active ? 11 : 8, active ? 0.65 : 0.42);
+    PIQStarAtlas.drawFlare(c, ink, lx, ly, active ? 4.2 : 3.2, active ? 1 : 0.9);
+  }
+
   function syncRhr() {
     rTipDirty = true;
     rTipW = 0;
@@ -586,6 +679,7 @@ const InsightsChart = (core, PG, state) => {
     buildRhrSpline();
     if (!R.pts.length) {
       if (rhrTip) rhrTip.classList.add('x-off');
+      drawRhrMini();
       return;
     }
     R.selI = state.clamp(R.selI, 0, R.pts.length - 1);
@@ -593,6 +687,7 @@ const InsightsChart = (core, PG, state) => {
     const sx = R.cw ? RX(R.pts[R.selI].n) : 0;
     R.trx = R.tipX = R.ttx = sx;
     rhrSelText(R.selI, 1);
+    drawRhrMini();
   }
 
   function resetRhr(clearData) {
@@ -610,6 +705,10 @@ const InsightsChart = (core, PG, state) => {
       if (rhrCtx && rhrCv) {
         rhrCtx.setTransform(1, 0, 0, 1, 0, 0);
         rhrCtx.clearRect(0, 0, rhrCv.width, rhrCv.height);
+      }
+      if (state.rhrMiniCtx && state.rhrMiniCv) {
+        state.rhrMiniCtx.setTransform(1, 0, 0, 1, 0, 0);
+        state.rhrMiniCtx.clearRect(0, 0, state.rhrMiniCv.width, state.rhrMiniCv.height);
       }
       rBlank = 1;
     }
@@ -670,31 +769,31 @@ const InsightsChart = (core, PG, state) => {
 
     const yTop = RY(R.y1),
       yBot = RY(R.y0);
-    c.font = "600 10px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = "600 10.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
     c.textAlign = 'right';
     c.textBaseline = 'middle';
-    c.fillStyle = ik(0.45);
+    c.fillStyle = ik(0.46);
     if (Math.abs(yTop - yBase) >= 14) c.fillText(String(Math.round(R.y1)), RL - 8, yTop);
     if (Math.abs(yBot - yBase) >= 14) c.fillText(String(Math.round(R.y0)), RL - 8, yBot);
     if (fin(R.baseline)) {
-      c.font = "800 12.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
-      c.fillStyle = ik(0.92);
+      c.font = "800 13.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+      c.fillStyle = ik(0.94);
       c.fillText(fmtBpm(R.baseline), RL - 8, yBase);
       c.font = "600 9px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
       c.fillStyle = ik(0.42);
       const firstPt = pts[0],
         lastPt = pts[pts.length - 1],
-        leftNear = firstPt && RX(firstPt.n) < RL + 52 && Math.abs(RY(firstPt.v) - (yBase - 7)) < 16,
-        rightNear = lastPt && RX(lastPt.n) > R.cw - RR2 - 52 && Math.abs(RY(lastPt.v) - (yBase - 7)) < 16;
+        leftNear = firstPt && RX(firstPt.n) < RL + 52 && Math.abs(RY(firstPt.v) - (yBase - 8)) < 18,
+        rightNear = lastPt && RX(lastPt.n) > R.cw - RR2 - 52 && Math.abs(RY(lastPt.v) - (yBase - 8)) < 18;
       if (!rightNear) {
         c.textAlign = 'right';
-        c.fillText(core.i18n.t('ins.rhrBaseLbl'), R.cw - RR2 - 2, yBase - 7);
+        c.fillText(core.i18n.t('ins.rhrBaseLbl'), R.cw - RR2 - 2, yBase - 8);
       } else if (!leftNear) {
         c.textAlign = 'left';
-        c.fillText(core.i18n.t('ins.rhrBaseLbl'), RL + 6, yBase - 7);
+        c.fillText(core.i18n.t('ins.rhrBaseLbl'), RL + 6, yBase - 8);
       } else {
         c.textAlign = 'right';
-        c.fillText(core.i18n.t('ins.rhrBaseLbl'), R.cw - RR2 - 2, yBase + 11);
+        c.fillText(core.i18n.t('ins.rhrBaseLbl'), R.cw - RR2 - 2, yBase + 12);
       }
     }
 
@@ -705,15 +804,15 @@ const InsightsChart = (core, PG, state) => {
       const x = RX(d),
         has = ptSet.has(d),
         wk = (d - R.winStart) % 7 === 0,
-        h = has ? 9.5 : wk ? 6 : 3.2;
-      c.strokeStyle = ik(has ? 0.56 : wk ? 0.3 : 0.16);
+        h = has ? 11 : wk ? 7 : 3.5;
+      c.strokeStyle = ik(has ? 0.58 : wk ? 0.32 : 0.16);
       c.lineWidth = has ? 1.1 : 0.7;
       c.beginPath();
-      c.moveTo(x, RYA + 4);
-      c.lineTo(x, RYA + 4 + h);
+      c.moveTo(x, RYA + 5);
+      c.lineTo(x, RYA + 5 + h);
       c.stroke();
     }
-    const mY = RYA + 19;
+    const mY = RYA + 22;
     if (R.periodDays && R.periodDays.length) {
       for (let i = 0; i < R.periodDays.length; i++) {
         PIQStarAtlas.drawDot(c, ink, RX(R.periodDays[i]), mY, 2.2, 0.78);
@@ -730,9 +829,9 @@ const InsightsChart = (core, PG, state) => {
     }
 
     // X-axis date labels (collision-free)
-    c.font = "700 10px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = "700 10.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
     c.textBaseline = 'middle';
-    const ly = RYA + 34,
+    const ly = RYA + 39,
       taken = [],
       putLbl = (dayN, align, a) => {
         const s =
@@ -748,9 +847,9 @@ const InsightsChart = (core, PG, state) => {
         c.fillStyle = ik(a);
         c.fillText(s, x0, ly);
       };
-    putLbl(R.winEnd, 'right', 0.56);
+    putLbl(R.winEnd, 'right', 0.58);
     putLbl(R.winStart, 'left', 0.44);
-    if (pts.length > 1) putLbl(Math.round((R.winStart + R.winEnd) / 2), 'center', 0.36);
+    if (pts.length > 1) putLbl(Math.round((R.winStart + R.winEnd) / 2), 'center', 0.38);
 
     // Fluid monotone cubic Hermite ribbon + feathered aura + drifting starlight motes
     const rDy = x => -rAmp * gauss(x - R.trx, 36) * (0.72 + 0.28 * Math.cos((x - R.trx) / 18 - tm * 7.5)),
@@ -787,7 +886,6 @@ const InsightsChart = (core, PG, state) => {
         fLo = Math.max(0, fTr - 0.28),
         fHi = Math.min(1, fTr + 0.28);
 
-      // Soft feathered atmospheric halo (zero abrupt cutoff)
       const haloG = c.createLinearGradient(x0, 0, x1, 0);
       haloG.addColorStop(0, ik(0.035));
       haloG.addColorStop(fLo, ik(0.055));
@@ -798,7 +896,6 @@ const InsightsChart = (core, PG, state) => {
       c.lineWidth = 7.5;
       traceRibbon();
 
-      // Primary fluid calligraphic silk stroke
       const lineG = c.createLinearGradient(x0, 0, x1, 0);
       lineG.addColorStop(0, ik(0.56));
       lineG.addColorStop(fLo, ik(0.84));
@@ -809,7 +906,6 @@ const InsightsChart = (core, PG, state) => {
       c.lineWidth = 1.75;
       traceRibbon();
 
-      // Seamless feathered crest glow near tracker (alpha tapers smoothly to 0)
       const crestG = c.createLinearGradient(R.trx - 58, 0, R.trx + 58, 0);
       crestG.addColorStop(0, ik(0));
       crestG.addColorStop(0.5, ik(0.88));
@@ -818,7 +914,6 @@ const InsightsChart = (core, PG, state) => {
       c.lineWidth = 2.6;
       traceRibbon();
 
-      // Drifting starlight motes gliding gently along the spline
       if (!rd) {
         for (let i = 0; i < 14; i++) {
           const u = (tm * 0.048 + i / 14) % 1,
@@ -832,7 +927,6 @@ const InsightsChart = (core, PG, state) => {
         }
       }
 
-      // Delicate luminous micro-pearls at recorded observations (never interrupting the ribbon)
       const isDay = state.root.dataset.theme === 'astral_day' || state.root.dataset.theme === 'light',
         bgRgb = isDay ? '255,255,255' : '0,0,0';
       for (let i = 0; i < pts.length; i++) {
@@ -860,15 +954,14 @@ const InsightsChart = (core, PG, state) => {
       }
     }
 
-    // Selected point drop-line + luminous starflare tracker orb
-    const dg = c.createLinearGradient(0, RT - 10, 0, RYA);
+    const dg = c.createLinearGradient(0, RT - 14, 0, RYA);
     dg.addColorStop(0, ik(0));
     dg.addColorStop(0.35, ik(0.55));
     dg.addColorStop(1, ik(0.14));
     c.strokeStyle = dg;
     c.lineWidth = 0.9;
     c.beginPath();
-    c.moveTo(sx, RT - 10);
+    c.moveTo(sx, RT - 14);
     c.lineTo(sx, RYA);
     c.stroke();
 
@@ -891,7 +984,6 @@ const InsightsChart = (core, PG, state) => {
     }
     PIQStarAtlas.drawFlare(c, ink, sx, selY, orbR, 0.98);
 
-    // Floating monochrome tooltip + hairline leader
     if (rhrTip) {
       if (rTipDirty || !rTipW) {
         rTipW = rhrTip.offsetWidth;
@@ -903,11 +995,11 @@ const InsightsChart = (core, PG, state) => {
         if (rd) {
           rTv = 0;
           R.tipX = tt;
-          rTipY = R.hold ? 4 : 8;
+          rTipY = R.hold ? 4 : 10;
         } else {
           rTv += ((tt - R.tipX) * 220 - rTv * 20) * dt;
           R.tipX += rTv * dt;
-          rTipY += ((R.hold ? 4 : 8) - rTipY) * (1 - Math.exp(-dt * 10));
+          rTipY += ((R.hold ? 4 : 10) - rTipY) * (1 - Math.exp(-dt * 10));
         }
         rhrTip.style.transform = `translate(${(R.tipX - rTipW / 2).toFixed(1)}px,${rTipY.toFixed(1)}px)`;
         rhrTip.classList.remove('x-off');
@@ -925,5 +1017,5 @@ const InsightsChart = (core, PG, state) => {
     }
   }
 
-  return { drawChart, selText, X, drawRhr, syncRhr, resetRhr };
+  return { drawChart, selText, setSel, X, drawRhr, drawRhrMini, syncRhr, resetRhr, rhrSelText };
 };

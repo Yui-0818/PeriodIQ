@@ -222,6 +222,8 @@ const I18N_EN = {
   'today.ovConfPct': '{n}%',
   'today.ovStatNote': 'Estimated statistically from your local cycle history; timing shifts naturally.',
   'today.ovExpandAria': 'Toggle ovulation estimate and confidence details',
+  'today.driftAria': 'Orbit drift note',
+  'today.driftOverdue': 'This cycle is past its estimated window. Note any unusual factor to keep future estimates steady.',
 
   // ---- cal (cal.dow0..6 are E-layer locked English)
   'cal.prevAria': 'Previous month',
@@ -668,6 +670,15 @@ const I18N_EN = {
   'ins.rhrCapSqi': '{d} · resting pulse {v} bpm · {delta} · signal quality {q}%',
   'ins.rhrAria': 'Resting heart rate trend over the last 30 days, interactive with pointer or arrow keys',
   'ins.rhrSrc': 'Personal resting trend · dashed line = baseline · ticks = cycle markers',
+  'ins.constEb': 'Constellation readings',
+  'ins.sSpanK': 'Cycle span',
+  'ins.sAccK': 'Forecast precision',
+  'ins.sOutK': 'Outlier cycles',
+  'ins.obsCyc': 'Cycle trajectory',
+  'ins.obsRhr': 'Resting heart rate',
+  'ins.obsSwAria': 'Switch observatory view',
+  'ins.rhrPulseAria': 'Toggle full resting heart rate curve',
+  'ins.rhrDrag': 'Drag across to observe 30-day resting heart rate',
 
   // ---- journal
   'journal.title': 'Journal',
@@ -933,6 +944,8 @@ const I18N_EN = {
   'orb.calReadout': 'Orbit baseline {d}d · {reg}',
   'orb.calReadoutDays': 'Orbit baseline {d}d',
   'orb.calReadoutReg': 'Orbit baseline · {reg}',
+  'orb.calCompact': 'Orbit · {d}d',
+  'orb.calCompactReg': 'Orbit · {reg}',
   'orb.calReset': 'Clear',
   'orb.calDecAria': 'Decrease typical cycle days',
   'orb.calIncAria': 'Increase typical cycle days',

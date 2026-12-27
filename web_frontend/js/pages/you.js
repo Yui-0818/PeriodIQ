@@ -285,7 +285,7 @@ function boot_you(core, PG) {
           t.fz = false;
           t.bd.style.transform = '';
         }),
-      380
+      460
     );
   };
   const setState = (i, text) => {
@@ -369,17 +369,17 @@ function boot_you(core, PG) {
     return _lay;
   }
   const MOB_OPEN_DUR = 540,
-    MOB_CLOSE_DUR = 420,
-    MOB_SWITCH_OUT_DUR = 180,
-    MOB_SWITCH_IN_DELAY = 80,
-    MOB_SWITCH_IN_DUR = 460,
-    MOB_SWITCH_DOCK_DUR = 240,
-    MOB_OPEN_BEZ = [0.32, 0.72, 0.24, 1],
-    MOB_CLOSE_BEZ = [0.34, 0.08, 0.24, 1],
-    MOB_DOCK_IN_BEZ = [0.25, 0.85, 0.32, 1],
-    MOB_OPEN_EASE = 'cubic-bezier(.32,.72,.24,1)',
-    MOB_CLOSE_EASE = 'cubic-bezier(.34,.08,.24,1)',
-    MOB_DOCK_IN_EASE = 'cubic-bezier(.25,.85,.32,1)',
+    MOB_CLOSE_DUR = 440,
+    MOB_SWITCH_OUT_DUR = 240,
+    MOB_SWITCH_IN_DELAY = 90,
+    MOB_SWITCH_IN_DUR = 480,
+    MOB_SWITCH_DOCK_DUR = 280,
+    MOB_OPEN_BEZ = [0.18, 0.92, 0.26, 1],
+    MOB_CLOSE_BEZ = [0.22, 0.72, 0.24, 1],
+    MOB_DOCK_IN_BEZ = [0.18, 0.92, 0.26, 1],
+    MOB_OPEN_EASE = 'cubic-bezier(.18,.92,.26,1)',
+    MOB_CLOSE_EASE = 'cubic-bezier(.22,.72,.24,1)',
+    MOB_DOCK_IN_EASE = 'cubic-bezier(.18,.92,.26,1)',
     MOB_MORPH_CADENCE_MS = 32;
   const sampleBezier = (x1, y1, x2, y2, u) => {
     if (u <= 0) return 0;
@@ -1573,7 +1573,7 @@ function boot_you(core, PG) {
       }
       setTimeout(() => {
         if (editOpen) nin.focus({ preventScroll: true });
-      }, isMob ? 180 : 520);
+      }, isMob ? 260 : 520);
     } else {
       if (isMob) {
         clearTimeout(stHT);
@@ -1585,7 +1585,7 @@ function boot_you(core, PG) {
             stage.style.height = stageH + 'px';
             _stH = stageH + 'px';
           }
-        }, 320);
+        }, 560);
       }
       try {
         nin.blur();
@@ -2323,7 +2323,7 @@ function boot_you(core, PG) {
     } else {
       state.pm += ((oi >= 0 ? 1 : 0) - state.pm) * k1;
     }
-    em += ((editOpen ? 1 : 0) - em) * (1 - Math.exp(-rdt * 7));
+    em += ((editOpen ? 1 : 0) - em) * (1 - Math.exp(-rdt * (editOpen ? 5.2 : 4.8)));
     ex = em * edPush;
     const hubY = isMob ? hubY0 : lerp(hubY0, hubEditY, em);
     if (!isMob) {

@@ -79,8 +79,31 @@ const scrubOnLock = function scrubOnLock(reason) {
     }
     const tzBanner = document.getElementById('tz-banner');
     if (tzBanner) tzBanner.hidden = true;
+    const tzRow = document.getElementById('tz-row');
+    if (tzRow) tzRow.hidden = true;
+    const overdueRow = document.getElementById('overdue-row');
+    if (overdueRow) overdueRow.hidden = true;
+    const driftBtn = document.getElementById('drift-trigger');
+    if (driftBtn) {
+      driftBtn.hidden = true;
+      driftBtn.setAttribute('aria-expanded', 'false');
+    }
+    const todayLogBtn = document.getElementById('today-log-btn');
+    if (todayLogBtn) todayLogBtn.dataset.logged = 'false';
+    const todayLogNum = document.getElementById('today-log-num');
+    if (todayLogNum) todayLogNum.textContent = '';
+    const ppgWrap = document.getElementById('ppg-entry-wrap');
+    if (ppgWrap) ppgWrap.hidden = true;
     const ppgBtn = document.getElementById('ppg-trigger');
-    if (ppgBtn) ppgBtn.hidden = true;
+    if (ppgBtn) {
+      ppgBtn.hidden = true;
+      ppgBtn.dataset.measured = 'false';
+    }
+    const ppgBpmNum = document.getElementById('ppg-bpm-num');
+    if (ppgBpmNum) {
+      ppgBpmNum.hidden = true;
+      ppgBpmNum.textContent = '';
+    }
     const k1Overdue = document.getElementById('k1-overdue-cta');
     if (k1Overdue) k1Overdue.hidden = true;
     const k1Prior = document.getElementById('k1-prior-note');
@@ -153,7 +176,7 @@ const scrubOnLock = function scrubOnLock(reason) {
       }
     }
     const dpw = document.getElementById('dpw');
-    if (dpw) dpw.classList.remove('open');
+    if (dpw) dpw.classList.remove('open', 'dp-closing');
     const cf = document.getElementById('cf');
     if (cf) {
       cf.hidden = true;

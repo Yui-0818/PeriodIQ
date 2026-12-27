@@ -29,6 +29,10 @@
 
   let sheet = null,
     innerEl = null,
+    hdEl = null,
+    stageEl = null,
+    statusStripEl = null,
+    actsEl = null,
     finderCanvas = null,
     finderCtx = null,
     fxCanvas = null,
@@ -325,6 +329,10 @@
     sheet = document.getElementById('ppg-sheet');
     if (!sheet) return false;
     innerEl = sheet.querySelector('.ppg-inner');
+    hdEl = sheet.querySelector('.ppg-hd');
+    stageEl = sheet.querySelector('.ppg-stage');
+    statusStripEl = sheet.querySelector('.ppg-status-strip');
+    actsEl = sheet.querySelector('.ppg-acts');
     finderCanvas = document.getElementById('ppg-finder');
     finderCtx = finderCanvas ? finderCanvas.getContext('2d') : null;
     fxCanvas = document.getElementById('ppg-fx');
@@ -352,13 +360,14 @@
     if (infoBtn && infoPop) {
       infoBtn.onclick = () => {
         const nextOpen = infoPop.hidden || infoBtn.getAttribute('aria-expanded') !== 'true';
-        if (nextOpen && core.glassLightPrime) core.glassLightPrime(infoPop);
         if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
           PIQMotion.disclosure(infoPop, nextOpen, {
             trigger: infoBtn,
             tier: 'popover',
-            durOpen: 300,
-            durClose: 200
+            clipParent: innerEl,
+            siblings: [hdEl, stageEl, statusStripEl, actsEl].filter(Boolean),
+            durOpen: 480,
+            durClose: 400
           });
         } else {
           infoPop.hidden = !nextOpen;
@@ -924,7 +933,9 @@
       PIQMotion.disclosure(infoPop, false, {
         trigger: infoBtn,
         tier: 'popover',
-        durClose: 200
+        clipParent: innerEl,
+        siblings: [hdEl, stageEl, statusStripEl, actsEl].filter(Boolean),
+        durClose: 400
       });
     } else {
       if (infoBtn) infoBtn.setAttribute('aria-expanded', 'false');

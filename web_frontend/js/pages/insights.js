@@ -1,7 +1,8 @@
 /* ===== insights.js =====
- * Insights page: multi-orbit hero, optical .orb, six-reading spine, trend chart,
- * backtest observatory (#x-forecast) consuming core.api.snapshot(), and
- * progressive-disclosure Algorithm Trace drawer (#x-trace-btn / #x-trace-body).
+ * Insights page: multi-orbit hero (sacred anchor), shortened 4+1 constellation spine,
+ * unified single-glass observatory (Cycle trajectory <-> 30-day PPG RHR + bare hairline pulse),
+ * merged Meridian Forecast (#x-forecast + integrated #ns crown ruler), and monochrome
+ * hairline ephemeris Calculation Trace drawer (#x-trace-btn / #x-trace-body).
  */
 function boot_ins(core, PG) {
   const PGID = 'ins';
@@ -46,6 +47,27 @@ function boot_ins(core, PG) {
     cw = (n, b) => t(core.i18n.plural(n, b)),
     pl = n => plw(n, 'ui.day'),
     esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+
+  // Safe optional i18n lookup with locale-aware fallback before dictionary sync
+  const FALLBACKS = {
+    'ins.constEb': { 'zh-CN': '星轨读数', en: 'Constellation readings', es: 'Lecturas estelares' },
+    'ins.sSpanK': { 'zh-CN': '周期跨度', en: 'Cycle span', es: 'Rango del ciclo' },
+    'ins.sAccK': { 'zh-CN': '预测准度', en: 'Forecast precision', es: 'Precisión' },
+    'ins.sOutK': { 'zh-CN': '偏离记录', en: 'Outlier cycles', es: 'Ciclos atípicos' },
+    'ins.obsCyc': { 'zh-CN': '周期轨迹', en: 'Cycle trajectory', es: 'Trayectoria' },
+    'ins.obsRhr': { 'zh-CN': '静息心率', en: 'Resting heart rate', es: 'Pulso en reposo' },
+    'ins.obsSwAria': { 'zh-CN': '切换观测台轨道', en: 'Switch observatory view', es: 'Cambiar vista del observatorio' },
+    'ins.rhrPulseAria': { 'zh-CN': '切换静息心率全尺寸曲线', en: 'Toggle full resting heart rate curve', es: 'Alternar curva completa de pulso' },
+    'ins.rhrDrag': { 'zh-CN': '左右滑动观察近 30 天静息心率', en: 'Drag across to observe 30-day resting heart rate', es: 'Arrastra para ver 30 días de pulso' }
+  };
+  const tOpt = (k, v) => {
+    const s = t(k, v);
+    if (s && s !== k) return s;
+    const loc = core.i18n && core.i18n.locale ? core.i18n.locale() : 'en';
+    const map = FALLBACKS[k];
+    return map ? map[loc] || map.en : '';
+  };
+
   let reduce = mq.matches,
     ink = '255,255,255',
     SW = 0,
@@ -58,7 +80,12 @@ function boot_ins(core, PG) {
     sv = 0,
     HP = 0,
     res = 0,
-    waves = [];
+    waves = [],
+    lensFadeUntil = 0,
+    skyFocusTm = 0,
+    linkPulseTm = 0,
+    linkedEl = null;
+
   const state = {
     CH: [],
     DOM: 1,
@@ -83,6 +110,7 @@ function boot_ins(core, PG) {
     now: 0,
     selActive: false,
     CHH: 330,
+    obsMode: 'cycle',
     reduce,
     pl,
     ink: '255,255,255',
@@ -102,7 +130,7 @@ function boot_ins(core, PG) {
       ttx: 0,
       hold: false,
       cw: 0,
-      H: 240
+      H: 330
     }
   };
   const isMob =
@@ -115,10 +143,39 @@ function boot_ins(core, PG) {
   const cacheInk = () => {
       ink = getComputedStyle(root).getPropertyValue('--ink').trim() || '255,255,255';
       state.ink = ink;
+      state.rhrMiniKey = '';
       PIQStarAtlas.sync(ink);
+      if (state.chart && state.chart.drawRhrMini && state.RHR.pts.length) {
+        state.chart.drawRhrMini();
+      }
     },
     ik = a => PIQStarAtlas.ik(ink, a),
     wave = (x, y) => reduce || waves.push({ x, y, t: state.now });
+
+  const pulseSkyFocus = (ms = 560) => {
+    if (reduce) return;
+    clearTimeout(skyFocusTm);
+    PG.classList.add('is-sky-focus');
+    skyFocusTm = setTimeout(() => {
+      skyFocusTm = 0;
+      PG.classList.remove('is-sky-focus');
+    }, ms);
+  };
+
+  const pulseLinked = el => {
+    if (!el) return;
+    if (linkedEl && linkedEl !== el) linkedEl.classList.remove('is-linked');
+    clearTimeout(linkPulseTm);
+    linkedEl = el;
+    el.classList.remove('is-linked');
+    void el.offsetWidth;
+    el.classList.add('is-linked');
+    linkPulseTm = setTimeout(() => {
+      linkPulseTm = 0;
+      if (linkedEl) linkedEl.classList.remove('is-linked');
+      linkedEl = null;
+    }, 760);
+  };
 
   const fd = (n, o = { month: 'short', day: 'numeric' }) => {
     if (!fin(n)) return '—';
@@ -129,6 +186,7 @@ function boot_ins(core, PG) {
       return '—';
     }
   };
+  const fmtBpm = v => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
 
   function read() {
     const S = core.stats() || {},
@@ -156,8 +214,160 @@ function boot_ins(core, PG) {
     };
   }
 
+  function computeBacktestMeta() {
+    const snap = typeof core.api.snapshot === 'function' ? core.api.snapshot() : null;
+    const hasBacktest = !!(snap && Array.isArray(snap.backtest));
+    const preds = snap && Array.isArray(snap.predictions) ? snap.predictions : [];
+    const st = core.stats() || {};
+    const errors = [];
+    if (hasBacktest) {
+      snap.backtest.forEach(b => {
+        if (!b) return;
+        if (fin(b.signedErrorDays)) {
+          errors.push(b.signedErrorDays);
+        } else if (b.actualDate != null && b.predictedDate != null) {
+          const an = core._data.un(b.actualDate),
+            pn = core._data.un(b.predictedDate);
+          if (an != null && pn != null) errors.push(an - pn);
+        }
+      });
+    } else {
+      const seenActual = new Set();
+      preds.forEach(p => {
+        if (!p || p.actualDate == null) return;
+        const pn = core._data.un(p.predictedDate),
+          an = core._data.un(p.actualDate);
+        if (pn != null && an != null) {
+          errors.push(an - pn);
+          seenActual.add(an);
+        } else if (fin(p.errorDays)) {
+          errors.push(p.errorDays);
+          if (an != null) seenActual.add(an);
+        }
+      });
+      if (errors.length < 5) {
+        const starts = (st.starts || []).slice().sort((a, b) => a - b);
+        for (let i = 2; i < starts.length; i++) {
+          const gap = starts[i] - starts[i - 1];
+          if (gap < 7 || gap > 90) continue;
+          if (seenActual.has(starts[i])) continue;
+          const prior = starts.slice(0, i),
+            iv = prior
+              .slice(1)
+              .map((s, j) => s - prior[j])
+              .filter(x => x >= 7 && x <= 90);
+          if (!iv.length) continue;
+          const avg = Math.round(iv.reduce((a, b) => a + b, 0) / iv.length),
+            pred = starts[i - 1] + avg;
+          errors.push(starts[i] - pred);
+        }
+      }
+    }
+    const scored = errors.length,
+      abs = errors.map(Math.abs).sort((a, b) => a - b),
+      exactMedian = scored
+        ? abs.length % 2
+          ? abs[(abs.length - 1) / 2]
+          : (abs[abs.length / 2 - 1] + abs[abs.length / 2]) / 2
+        : null,
+      median = exactMedian != null ? Math.round(exactMedian) : null,
+      status = scored >= 10 ? 'stable' : scored >= 5 ? 'provisional' : 'collecting',
+      spread = st.iv && st.iv.length ? Math.max(...st.iv) - Math.min(...st.iv) : 0,
+      cp = snap && snap.currentFuturePrediction ? snap.currentFuturePrediction : null,
+      cpPred = cp && cp.predictedDate ? core._data.un(cp.predictedDate) : null,
+      cpLo = cp && cp.predictedStartLower ? core._data.un(cp.predictedStartLower) : null,
+      cpHi = cp && cp.predictedStartUpper ? core._data.un(cp.predictedStartUpper) : null,
+      c = core.cycleNow() || {},
+      ns = cpPred != null ? cpPred : c.ns,
+      W =
+        cpLo != null && cpHi != null
+          ? { s: cpLo, e: cpHi }
+          : (core.m.seg.pred || []).find(w => w.s > core.m.TODAY) || null,
+      nextDate = fin(ns) ? fd(ns, { month: 'short', day: 'numeric' }) : '',
+      nextWindow = W ? fd(W.s, { month: 'short', day: 'numeric' }) + '–' + fd(W.e, { month: 'short', day: 'numeric' }) : '',
+      conf = nextDate ? (scored < 5 ? t('ins.confSmall') : spread <= 2 ? t('ins.confSteady') : t('ins.confVar')) : '';
+    return { snap, st, errors, scored, exactMedian, median, status, spread, nextDate, nextWindow, conf };
+  }
+
+  function computeRhrMeta() {
+    const raw = core.m.SIGNALS && core.m.SIGNALS.ppg_rhr ? core.m.SIGNALS.ppg_rhr : null;
+    const all = [];
+    if (raw) {
+      for (const k in raw) {
+        const rec = raw[k];
+        if (rec && rec.accepted !== false && typeof rec.valueNum === 'number' && fin(rec.valueNum) && fin(rec.n)) {
+          all.push({ n: rec.n, v: rec.valueNum, sqi: fin(rec.sqi) ? rec.sqi : null });
+        }
+      }
+    }
+    all.sort((a, b) => a.n - b.n);
+    if (!all.length) return { has: false };
+    const latestAll = all[all.length - 1];
+    const anchorEnd = fin(core.m.TODAY) ? Math.max(core.m.TODAY, latestAll.n) : latestAll.n;
+    const baseSlice = all.filter(r => r.n >= anchorEnd - 59);
+    const baseVals = (baseSlice.length ? baseSlice : all).map(r => r.v).sort((a, b) => a - b);
+    const mid = baseVals.length >> 1;
+    const baseline = baseVals.length % 2 ? baseVals[mid] : (baseVals[mid - 1] + baseVals[mid]) / 2;
+    let winEnd = anchorEnd,
+      winStart = winEnd - 29;
+    let pts = all.filter(r => r.n >= winStart && r.n <= winEnd);
+    if (!pts.length) {
+      pts = all.slice(-30);
+      winEnd = pts[pts.length - 1].n;
+      winStart = Math.min(pts[0].n, winEnd - 29);
+    }
+    const vals = pts.map(p => p.v),
+      minV = Math.min(...vals),
+      maxV = Math.max(...vals),
+      loV = Math.min(minV, baseline),
+      hiV = Math.max(maxV, baseline),
+      spanV = hiV - loV,
+      pad = spanV < 6 ? (12 - spanV) / 2 : Math.max(3.5, spanV * 0.28);
+    const periodDays = [];
+    (core.m.CYC || []).forEach(c => {
+      const s = Math.max(winStart, c.s),
+        e = Math.min(winEnd, core.m.endOf(c));
+      for (let d = s; d <= e; d++) periodDays.push(d);
+    });
+    const rawOv = core.m.seg && fin(core.m.seg.ov) ? core.m.seg.ov : null;
+    const ovDay = rawOv != null && rawOv >= winStart && rawOv <= winEnd ? rawOv : null;
+    const latest = pts[pts.length - 1],
+      delta = latest.v - baseline,
+      baseStr = fmtBpm(baseline),
+      latestStr = fmtBpm(latest.v),
+      minStr = fmtBpm(minV),
+      maxStr = fmtBpm(maxV),
+      deltaTxt =
+        pts.length === 1
+          ? fd(latest.n)
+          : Math.abs(delta) < 0.15
+            ? t('ins.rhrDeltaEq')
+            : delta > 0
+              ? t('ins.rhrDeltaPos', { v: Math.abs(delta).toFixed(1) })
+              : t('ins.rhrDeltaNeg', { v: Math.abs(delta).toFixed(1) });
+    return {
+      has: true,
+      pts,
+      winStart,
+      winEnd,
+      baseline,
+      baseCount: baseVals.length,
+      baseStr,
+      latest,
+      latestStr,
+      minStr,
+      maxStr,
+      delta,
+      deltaTxt,
+      y0: Math.max(30, Math.floor(loV - pad)),
+      y1: Math.min(180, Math.ceil(hiV + pad)),
+      periodDays,
+      ovDay
+    };
+  }
+
   function roll(el, html, dir = 1) {
-    if (el._h === html) return;
+    if (!el || el._h === html) return;
     el._h = html;
     const t0 = performance.now(),
       had = el.children.length > 0,
@@ -228,21 +438,22 @@ function boot_ins(core, PG) {
       es.forEach(e => {
         if (e.isIntersecting) {
           e.target.classList.add('in');
-          if (e.target === cw$ || e.target === rhrCw) {
+          if (e.target === cw$) {
             rectDirty = true;
             rectUntil = state.now + 1.1;
           }
         }
       }),
-    { threshold: 0.2 }
+    { threshold: 0.08 }
   );
-  $$('.rv,#cw,#rhr-cw').forEach(c => io.observe(c));
+  $$('.rv,#cw').forEach(c => io.observe(c));
   addEventListener('pointermove', e => {
     px = e.clientX / innerWidth;
     py = e.clientY / innerHeight;
     lastMove = state.now;
   });
 
+  // ---- Shortened 4 + 1 Constellation Glyphs ----
   const SV = '<svg viewBox="0 0 132 14" width="132" height="14">',
     nil =
       SV +
@@ -256,50 +467,124 @@ function boot_ins(core, PG) {
       (_, i) => `<i${i < v ? ' class="f"' : ''}></i>`
     ).join('')}</div>`;
   };
-  const dots = (p, c, s) => {
-    if (!p) {
+  const caliper = (lo, hi) => {
+    if (!fin(lo) || !fin(hi)) return nil;
+    const minD = Math.min(T0 - 3, lo - 1),
+      maxD = Math.max(T1 + 3, hi + 1),
+      pxOf = v => 6 + ((clamp((v - minD) / Math.max(1, maxD - minD)) * 120) | 0),
+      x0 = pxOf(lo),
+      x1 = Math.max(x0 + 4, pxOf(hi)),
+      xt0 = pxOf(T0),
+      xt1 = pxOf(T1);
+    return (
+      SV +
+      `<line x1="6" x2="126" y1="7" y2="7" stroke="currentColor" stroke-width=".85" opacity=".22"/>` +
+      `<line x1="${xt0}" x2="${xt1}" y1="7" y2="7" stroke="currentColor" stroke-width="1" stroke-dasharray="2 3" opacity=".42"/>` +
+      `<line x1="${x0}" x2="${x1}" y1="7" y2="7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>` +
+      `<line x1="${x0}" x2="${x0}" y1="2.5" y2="11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>` +
+      `<line x1="${x1}" x2="${x1}" y1="2.5" y2="11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>` +
+      '</svg>'
+    );
+  };
+  const meridianGlyph = med => {
+    if (!fin(med)) return nil;
+    const half = clamp((med / 7) * 52, 8, 54),
+      x0 = (66 - half).toFixed(1),
+      x1 = (66 + half).toFixed(1);
+    return (
+      SV +
+      `<line x1="6" x2="126" y1="7" y2="7" stroke="currentColor" stroke-width=".8" opacity=".2"/>` +
+      `<rect x="${x0}" y="3.5" width="${(half * 2).toFixed(1)}" height="7" fill="currentColor" opacity=".14"/>` +
+      `<line x1="${x0}" x2="${x0}" y1="2" y2="12" stroke="currentColor" stroke-width="1.2"/>` +
+      `<line x1="${x1}" x2="${x1}" y1="2" y2="12" stroke="currentColor" stroke-width="1.2"/>` +
+      `<path d="M66 2L67.6 5.4L71 7L67.6 8.6L66 12L64.4 8.6L61 7L64.4 5.4Z" fill="currentColor"/>` +
+      '</svg>'
+    );
+  };
+  const outlierGlyph = (iv, abn, s) => {
+    if (!iv || !iv.length) {
       return (
         SV +
-        `<circle cx="${s == 'L' ? 126 : 6}" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2.2"/></svg>`
+        `<circle cx="${s === 'L' ? 126 : 6}" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2.4"/></svg>`
       );
     }
-    const g = p > 1 ? Math.min(20, 120 / (p - 1)) : 0,
-      x = i => (s == 'L' ? 126 - (p - 1 - i) * g : 6 + i * g);
-    let o = SV;
-    if (c) {
-      for (let i = 0; i < p - 1; i++) {
-        o += `<line x1="${x(i) + 6}" x2="${x(i + 1) - 6}" y1="7" y2="7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`;
-      }
-    }
-    for (let i = 0; i < p; i++) {
-      o += `<circle cx="${x(i)}" cy="7" r="4" ${c ? 'fill="none" stroke="currentColor" stroke-width="1.4"' : 'fill="currentColor"'}/>`;
+    const recent = iv.slice(-7),
+      g = recent.length > 1 ? Math.min(18, 114 / (recent.length - 1)) : 0,
+      xOf = i => (s === 'L' ? 124 - (recent.length - 1 - i) * g : 8 + i * g);
+    let o = SV + `<line x1="6" x2="126" y1="7" y2="7" stroke="currentColor" stroke-width=".8" opacity=".18"/>`;
+    for (let i = 0; i < recent.length; i++) {
+      const out = recent[i] < T0 || recent[i] > T1,
+        x = xOf(i).toFixed(1);
+      o += out
+        ? `<circle cx="${x}" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.35"/>`
+        : `<circle cx="${x}" cy="7" r="2.6" fill="currentColor" opacity="${abn ? '.55' : '.85'}"/>`;
     }
     return o + '</svg>';
   };
+  const pulseGlyph = pts => {
+    if (!pts || !pts.length) return nil;
+    const slice = pts.slice(-14),
+      vals = slice.map(p => p.v),
+      lo = Math.min(...vals),
+      hi = Math.max(...vals),
+      spV = Math.max(2, hi - lo);
+    let d = '';
+    for (let i = 0; i < slice.length; i++) {
+      const x = slice.length > 1 ? 6 + (118 * i) / (slice.length - 1) : 66,
+        y = 11.5 - ((slice[i].v - lo) / spV) * 9;
+      d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+    }
+    const lx = slice.length > 1 ? 124 : 66,
+      ly = (11.5 - ((slice[slice.length - 1].v - lo) / spV) * 9).toFixed(1);
+    return (
+      SV +
+      `<line x1="6" x2="124" y1="7" y2="7" stroke="currentColor" stroke-width=".75" stroke-dasharray="2 3" opacity=".28"/>` +
+      (slice.length > 1 ? `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>` : '') +
+      `<circle cx="${lx}" cy="${ly}" r="2.3" fill="currentColor"/>` +
+      '</svg>'
+    );
+  };
 
-  const mkSix = Q => {
+  function mkConstellation(Q, fc, rhr) {
     const n = Q.complete,
       tt = Q.total,
       has = n > 0,
-      sd = has && Q.longest != null && Q.shortest != null ? Math.max(0, Q.longest - Q.shortest) : 0,
-      nm = has ? t('ins.nm') : t('ins.needsOne'),
       dy = v => `${v} ${t(core.i18n.plural(v, 'ui.dayW'))}`;
-    return [
+    const spanTxt =
+      has && Q.shortest != null && Q.longest != null
+        ? Q.shortest === Q.longest
+          ? String(Q.shortest)
+          : `${Q.shortest}–${Q.longest}`
+        : null;
+    const accTxt = fc && fin(fc.exactMedian) ? `±${fc.exactMedian.toFixed(1)}` : null;
+
+    const list = [
       {
-        v: tt,
-        k: kp(tt, 'ins.kTotal'),
-        g: s => dots(Math.min(tt, 7), 0, s),
-        n: !tt ? t('ins.n1none') : tt == 1 ? t('ins.n1one', { d: fd(Q.first) }) : t('ins.n1n', { a: fd(Q.first), b: fd(Q.last) })
+        id: 'span',
+        target: 'trend',
+        v: has && Q.shortest === Q.longest ? Q.shortest : null,
+        txt: spanTxt,
+        isSpan: !!(has && Q.shortest !== Q.longest),
+        unit: has ? t(core.i18n.plural(Q.longest || 2, 'ui.dayW')) : '',
+        ok: has,
+        k: tOpt('ins.sSpanK'),
+        g: () => caliper(Q.shortest, Q.longest),
+        n: !tt
+          ? t('ins.n1none')
+          : !has
+            ? t('ins.n2t')
+            : n === 1
+              ? `${kp(n, 'ins.kCyc')} · ${t('ins.n4only')}`
+              : `${kp(n, 'ins.kCyc')} · ${t('ins.srcN', { a: fd(Q.first), b: fd(Q.last) })}`
       },
       {
-        v: n,
-        k: kp(n, 'ins.kCyc'),
-        g: s => dots(n ? Math.min(n, 6) + 1 : 0, 1, s),
-        n: n ? t('ins.n2has') : tt ? t('ins.n2t') : t('ins.n2zero')
-      },
-      {
+        id: 'period',
+        target: 'hero',
         v: Q.avgPer,
-        u: 1,
+        txt: null,
+        isSpan: false,
+        unit: Q.avgPer != null ? t(core.i18n.plural(Q.avgPer, 'ui.dayW')) : '',
+        ok: Q.avgPer != null,
         k: t('ins.kAvg'),
         g: () => strip(Q.avgPer, has ? Q.avg : Q.avgPer),
         n:
@@ -314,25 +599,27 @@ function boot_ins(core, PG) {
               : t(core.i18n.plural(tt, 'ins.n3from'), { t: tt })
       },
       {
-        v: Q.shortest,
-        u: 1,
-        k: t('ins.kShort'),
-        g: () => strip(Q.shortest, Q.longest),
-        n: Q.shortest == null ? nm : n == 1 ? t('ins.n4only') : Q.shortest == Q.longest ? t('ins.n4tied') : t('ins.n4quick')
+        id: 'accuracy',
+        target: 'forecast',
+        v: null,
+        txt: accTxt,
+        isSpan: true,
+        unit: accTxt ? t(core.i18n.plural(Math.max(1, Math.round(fc.exactMedian)), 'ui.dayW')) : '',
+        ok: !!accTxt,
+        k: tOpt('ins.sAccK'),
+        g: () => meridianGlyph(fc ? fc.exactMedian : null),
+        n: fc && fc.scored > 0 ? `${fc.scored} ${t('ins.scoredSuf')}${fc.conf ? ' · ' + fc.conf : ''}` : t('ins.fcEmptyT')
       },
       {
-        v: Q.longest,
-        u: 1,
-        k: t('ins.kLong'),
-        g: () => strip(Q.longest, Q.longest),
-        n: Q.longest == null ? nm : n == 1 ? t('ins.n5single') : sd == 0 ? t('ins.n5same') : t('ins.n5spread', { d: dy(sd) })
-      },
-      {
-        v: Q.abn,
-        k: kp(Q.abn, 'ins.kAbn'),
-        g: s =>
-          SV +
-          `<circle cx="${s == 'L' ? 126 : 6}" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.2 2.4"/></svg>`,
+        id: 'outliers',
+        target: 'trend-abn',
+        v: has ? Q.abn : null,
+        txt: null,
+        isSpan: false,
+        unit: '',
+        ok: has,
+        k: tOpt('ins.sOutK'),
+        g: s => outlierGlyph(Q.iv, Q.abn, s),
         n: !has
           ? t('ins.n6none')
           : Q.abn
@@ -342,39 +629,138 @@ function boot_ins(core, PG) {
               : t('ins.n6all', { a: T0, b: T1 })
       }
     ];
-  };
 
-  let six = mkSix(read());
+    // Conditional 5th companion star: blooms ONLY when accepted ppg_rhr readings exist
+    if (rhr && rhr.has) {
+      list.push({
+        id: 'rhr',
+        target: 'rhr',
+        companion: true,
+        v: null,
+        txt: rhr.baseStr,
+        isSpan: rhr.baseStr.length >= 4,
+        unit: 'bpm',
+        ok: true,
+        k: t('ins.rhrEb'),
+        g: () => pulseGlyph(rhr.pts),
+        n: `${t('ins.rhrMedN', { n: rhr.baseCount })} · ${rhr.deltaTxt}`
+      });
+    }
+    return list;
+  }
+
   const SP = 'M0-11Q0 0 11 0Q0 0 0 11Q0 0-11 0Q0 0 0-11Z',
     star = `<svg viewBox="-12 -12 24 24" width="22" height="22"><path d="${SP}" fill="currentColor"/></svg>`,
     ring =
       '<svg viewBox="-12 -12 24 24" width="22" height="22"><circle r="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.4 2.6"/></svg>',
     emSvg = `<svg viewBox="0 0 220 44" width="220" height="44" aria-hidden="true"><line x1="62" x2="158" y1="22" y2="22" stroke="currentColor" stroke-width=".9" stroke-dasharray="1.5 4.5" stroke-linecap="round"/><g fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2.4 2.6"><path d="${SP}" transform="translate(40 22) scale(1.5)"/><path d="${SP}" transform="translate(180 22) scale(1.5)"/></g></svg>`;
+
   const sixBox = $('#six'),
-    nodes = six.map((o, i) => {
-      const L = i % 2 == 0,
-        d = document.createElement('div');
-      d.className = 'nd ' + (L ? 'L' : 'R');
-      d.style.top = 92 + 150 * i + 'px';
-      d.style.setProperty('--dx', (L ? -16 : 16) + 'px');
-      d.innerHTML =
-        '<i class="st"></i><div class="tx"><div class="num"><span>—</span><small></small></div><div class="k"></div><div class="gl"></div><div class="nt"></div></div>';
-      sixBox.append(d);
-      return d;
-    });
-  let SL = 1,
+    p0ElCache = $('#p0'),
+    p1ElCache = $('#p1'),
+    hdElCache = $('#hd');
+  let six = [],
+    nodes = [],
+    spineY0 = 68,
+    spineStep = 138,
+    SL = 1,
     pg = 0,
     spinePts = [],
     lastSpineW = 0,
-    lastSpineH = 0;
-  function buildSpine() {
+    lastSpineH = 0,
+    lastSpineN = 0;
+
+  function onStarActivate(item, nodeEl, ev) {
+    if (!item) return;
+    const stEl = nodeEl.querySelector('.st') || nodeEl;
+    const sr = stEl.getBoundingClientRect();
+    const wx = ev && fin(ev.clientX) && ev.clientX > 0 ? ev.clientX : sr.left + sr.width / 2;
+    const wy = ev && fin(ev.clientY) && ev.clientY > 0 ? ev.clientY : sr.top + sr.height / 2;
+    wave(wx, wy);
+    core.buzz(6);
+    pulseSkyFocus(560);
+
+    const scrollToEl = el => {
+      if (!el || !el.scrollIntoView) return;
+      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    };
+
+    if (item.target === 'hero') {
+      scrollToEl(orbit);
+      res = 1;
+      pulseLinked(orbit);
+    } else if (item.target === 'forecast') {
+      const stage = PG.querySelector('.x-fc-stage') || $('#x-forecast');
+      scrollToEl(stage);
+      pulseLinked(stage);
+    } else if (item.target === 'rhr') {
+      setObsMode('rhr', { fromUser: true, silentWave: true });
+      scrollToEl(cw$);
+      pulseLinked(cw$);
+    } else if (item.target === 'trend-abn') {
+      setObsMode('cycle', { fromUser: true, silentWave: true });
+      if (state.CH.length > 1 && state.chart && state.chart.setSel) {
+        const abnIdx = state.CH.findIndex(p => p.len < T0 || p.len > T1);
+        if (abnIdx >= 0) state.chart.setSel(abnIdx, false);
+      }
+      scrollToEl(cw$);
+      pulseLinked(cw$);
+    } else {
+      setObsMode('cycle', { fromUser: true, silentWave: true });
+      scrollToEl(cw$);
+      pulseLinked(cw$);
+    }
+  }
+
+  function syncConstellationNodes() {
+    const countN = six.length;
+    const isFive = countN >= 5;
+    spineY0 = isFive ? 64 : 68;
+    spineStep = isFive ? 128 : 138;
+    const h = isFive ? 696 : 616;
+    sixBox.style.height = h + 'px';
+    sixBox.dataset.stars = String(countN);
+
+    while (nodes.length > countN) {
+      const dead = nodes.pop();
+      dead.remove();
+    }
+    while (nodes.length < countN) {
+      const i = nodes.length,
+        L = i % 2 === 0,
+        d = document.createElement('button');
+      d.type = 'button';
+      d.className = 'nd ' + (L ? 'L' : 'R');
+      d.innerHTML =
+        '<i class="st" aria-hidden="true"></i><div class="tx"><div class="num"><span>—</span><small></small></div><div class="k"></div><div class="gl" aria-hidden="true"></div><div class="nt"></div></div>';
+      d.addEventListener('click', ev => {
+        const idx = nodes.indexOf(d);
+        if (idx >= 0 && six[idx]) onStarActivate(six[idx], d, ev);
+      });
+      sixBox.append(d);
+      nodes.push(d);
+    }
+
+    nodes.forEach((d, i) => {
+      const L = i % 2 === 0;
+      d.classList.toggle('L', L);
+      d.classList.toggle('R', !L);
+      d.classList.toggle('is-comp', !!six[i].companion);
+      d.style.top = spineY0 + spineStep * i + 'px';
+      d.style.setProperty('--dx', (L ? -16 : 16) + 'px');
+    });
+  }
+
+  function buildSpine(force) {
     const w = sixBox.clientWidth,
-      h = sixBox.clientHeight;
-    if (!w || !h) return;
-    if (w === lastSpineW && h === lastSpineH && SL > 1) return;
+      h = sixBox.clientHeight,
+      n = six.length;
+    if (!w || !h || !n) return;
+    if (!force && w === lastSpineW && h === lastSpineH && n === lastSpineN && SL > 1) return;
     lastSpineW = w;
     lastSpineH = h;
-    const p = [[w / 2, 0], ...six.map((_, i) => [w / 2 + (i % 2 ? 16 : -16), 92 + 150 * i]), [w / 2, h]];
+    lastSpineN = n;
+    const p = [[w / 2, 0], ...six.map((_, i) => [w / 2 + (i % 2 ? 16 : -16), spineY0 + spineStep * i]), [w / 2, h]];
     let d = `M${p[0]}`;
     for (let i = 0; i < p.length - 1; i++) {
       const a = p[Math.max(0, i - 1)],
@@ -385,19 +771,19 @@ function boot_ins(core, PG) {
         c[1] - (e[1] - b[1]) / 6
       } ${c[0]},${c[1]}`;
     }
-    const p0El = $('#p0'),
-      p1El = $('#p1');
-    p0El.setAttribute('d', d);
-    p1El.setAttribute('d', d);
-    SL = p1El.getTotalLength();
-    p1El.style.strokeDasharray = SL;
+    p0ElCache.setAttribute('d', d);
+    p1ElCache.setAttribute('d', d);
+    SL = p1ElCache.getTotalLength();
+    p1ElCache.style.strokeDasharray = SL;
     spinePts = [];
     const SAMPLES = 64;
     for (let i = 0; i <= SAMPLES; i++) {
-      const pt = p1El.getPointAtLength((SL * i) / SAMPLES);
+      const pt = p1ElCache.getPointAtLength((SL * i) / SAMPLES);
       spinePts.push([pt.x, pt.y]);
     }
+    _pg = -1;
   }
+
   function sampleSpinePt(u) {
     if (!spinePts.length) return { x: 0, y: 0 };
     const s = clamp(u) * (spinePts.length - 1),
@@ -409,15 +795,45 @@ function boot_ins(core, PG) {
       y: spinePts[i0][1] + (spinePts[i1][1] - spinePts[i0][1]) * f
     };
   }
+
   let _pg = -1,
     _hpStr = '';
-  const p1ElCache = $('#p1'),
-    hdElCache = $('#hd');
+  function renderNodeValue(n, o, lit) {
+    const sn = n.querySelector('.num span'),
+      sm = n.querySelector('.num small'),
+      numBox = n.querySelector('.num');
+    numBox.classList.toggle('is-span', !!o.isSpan);
+    if (!lit) {
+      n._c = 0;
+      sn._k = 0;
+      sn.textContent = '—';
+      sm.textContent = '';
+      return;
+    }
+    if (o.txt != null) {
+      sn._k = 0;
+      sn.textContent = o.txt;
+      sm.textContent = o.unit || '';
+    } else if (fin(o.v)) {
+      if (!n._c) {
+        n._c = 1;
+        count(sn, o.v, 820);
+      } else {
+        sn.textContent = String(o.v);
+      }
+      sm.textContent = o.unit || '';
+    } else {
+      sn._k = 0;
+      sn.textContent = '—';
+      sm.textContent = '';
+    }
+  }
+
   function spine() {
     const r = sixRect;
     if (!r || !r.height) return;
     if (r.bottom < -120 || r.top > SH + 120) return;
-    const p = clamp((SH * 0.66 - r.top) / r.height);
+    const p = clamp((SH * 0.68 - r.top) / r.height);
     pg = reduce ? p : pg + (p - pg) * 0.14;
     if (Math.abs(pg - _pg) < 0.001 && !rectDirty) return;
     _pg = pg;
@@ -426,30 +842,20 @@ function boot_ins(core, PG) {
     hdElCache.setAttribute('cx', q.x.toFixed(1));
     hdElCache.setAttribute('cy', q.y.toFixed(1));
     nodes.forEach((n, i) => {
-      const on = pg * r.height >= 92 + 150 * i - 16;
-      if (on != n.classList.contains('lit')) {
+      const o = six[i];
+      if (!o) return;
+      const on = pg * r.height >= spineY0 + spineStep * i - 16;
+      if (on !== n.classList.contains('lit')) {
         n.classList.toggle('lit', on);
-        const o = six[i],
-          ok = fin(o.v),
-          sn = n.querySelector('.num span'),
-          sm = n.querySelector('.num small');
-        if (on) {
-          if (!n._c) {
-            n._c = 1;
-            count(sn, o.v, 900);
-            wave(innerWidth / 2, innerHeight * 0.5);
-          }
-          sm.textContent = ok && o.u ? t(core.i18n.plural(o.v, 'ui.dayW')) : '';
-        } else {
-          n._c = 0;
-          sn._k = 0;
-          sn.textContent = '—';
-          sm.textContent = '';
+        if (on && !n._c) {
+          wave(innerWidth / 2, innerHeight * 0.5);
         }
+        renderNodeValue(n, o, on);
       }
     });
   }
 
+  // ---- Core Canvas & Observatory Element Handles ----
   const sky = $('#sky'),
     sc = sky.getContext('2d'),
     hb = $('#hb'),
@@ -462,20 +868,35 @@ function boot_ins(core, PG) {
     orb = $('#orb'),
     cw$ = $('#cw'),
     tip = $('#tip'),
-    rhrSec = $('#ins-rhr-sec'),
-    rhrCw = $('#rhr-cw'),
-    rhrCv = $('#rhr-chart'),
+    obsSw = PG.querySelector('#obs-sw'),
+    obsTabCyc = PG.querySelector('#obs-tab-cyc'),
+    obsTabRhr = PG.querySelector('#obs-tab-rhr'),
+    obsInd = PG.querySelector('#obs-ind'),
+    obsLede = PG.querySelector('#obs-lede') || PG.querySelector('#cht + .lede'),
+    lensCyc = PG.querySelector('.obs-lens.is-cyc'),
+    lensRhr = PG.querySelector('.obs-lens.is-rhr'),
+    rhrSec = PG.querySelector('#ins-rhr-sec'),
+    rhrPulseBtn = PG.querySelector('#rhr-pulse-btn'),
+    rhrMiniCv = PG.querySelector('#rhr-mini'),
+    rhrMiniCtx = rhrMiniCv && rhrMiniCv.getContext ? rhrMiniCv.getContext('2d') : null,
+    rhrCv = PG.querySelector('#rhr-chart'),
     rhrCtx = rhrCv && rhrCv.getContext ? rhrCv.getContext('2d') : null,
-    rhrTip = $('#rhr-tip'),
+    rhrTip = PG.querySelector('#rhr-tip'),
     rhrInfoBtn = PG.querySelector('#rhr-info-btn'),
     rhrInfoPop = PG.querySelector('#rhr-info-pop'),
     v2NotesBtn = PG.querySelector('#ins-v2-btn'),
-    v2NotesEl = PG.querySelector('#ins-v2-notes');
+    v2NotesEl = PG.querySelector('#ins-v2-notes'),
+    fcSec = PG.querySelector('#x-forecast'),
+    fcR = PG.querySelector('#x-forecast .x-fc-r'),
+    traceWrap = PG.querySelector('#x-forecast .x-trace'),
+    srctEl = PG.querySelector('#srct');
+
   const xe = document.createElement('div');
   xe.className = 'x-empty';
   xe.setAttribute('aria-hidden', 'true');
   xe.hidden = true;
-  cw$.append(xe);
+  (lensCyc || cw$).append(xe);
+
   const S = Array.from({ length: 240 }, (_, i) => ({
     x: rnd(i, 1),
     y: rnd(i, 2),
@@ -483,6 +904,7 @@ function boot_ins(core, PG) {
     p: rnd(i, 4) * 6.28,
     k: rnd(i, 5) > 0.93
   }));
+
   state.roll = roll;
   state.wave = wave;
   state.ik = ik;
@@ -495,10 +917,17 @@ function boot_ins(core, PG) {
   state.tip = tip;
   state.rhrCv = rhrCv;
   state.rhrCtx = rhrCtx;
-  state.rhrCw = rhrCw;
+  state.rhrCw = cw$;
   state.rhrTip = rhrTip;
+  state.rhrMiniCv = rhrMiniCv;
+  state.rhrMiniCtx = rhrMiniCtx;
   state.$ = $;
   state.$$ = $$;
+
+  // Cached header strings for smooth Cycle <-> RHR observatory crossfade
+  let cycHead = { eb: '', h: '', lede: '', cap: '' },
+    rhrHead = { eb: '', h: '', lede: '' },
+    hasRhr = false;
 
   let hw = 0,
     hh = 0,
@@ -509,9 +938,9 @@ function boot_ins(core, PG) {
     orbitRect = null,
     sixRect = null,
     cwRect = null,
-    rhrRect = null,
     traceRect = null,
     glassRects = [];
+
   const resizeC = (c, w, h) => {
     const pw = Math.max(0, Math.round(w)),
       ph = Math.max(0, Math.round(h)),
@@ -524,16 +953,116 @@ function boot_ins(core, PG) {
     }
     return false;
   };
+
+  let obsIndSynced = false;
+  function syncObsIndicator() {
+    if (!obsInd || !obsSw || obsSw.hidden) return;
+    const activeTab = state.obsMode === 'rhr' ? obsTabRhr : obsTabCyc;
+    if (!activeTab) return;
+    const w = activeTab.offsetWidth,
+      l = activeTab.offsetLeft;
+    if (w > 0) {
+      obsInd.style.width = w + 'px';
+      obsInd.style.transform = `translate3d(${l}px,0,0)`;
+      obsIndSynced = true;
+    } else {
+      obsIndSynced = false;
+    }
+  }
+
+  function applyObsHeaders() {
+    const isRhr = state.obsMode === 'rhr' && hasRhr;
+    $('#cet').textContent = isRhr ? rhrHead.eb : cycHead.eb;
+    $('#cht').textContent = isRhr ? rhrHead.h : cycHead.h;
+    if (obsLede) obsLede.textContent = isRhr ? rhrHead.lede : cycHead.lede;
+    if (isRhr) {
+      if (state.RHR.pts.length && state.chart && state.chart.rhrSelText) {
+        state.chart.rhrSelText(state.RHR.selI, 1);
+      }
+    } else if (state.CH.length >= 2 && state.chart && state.chart.selText) {
+      state.chart.selText(state.selI, -1);
+    } else if (cycHead.cap) {
+      roll($('#cap'), cycHead.cap, -1);
+    }
+  }
+
+  function setObsMode(mode, opts = {}) {
+    const next = mode === 'rhr' && hasRhr ? 'rhr' : 'cycle';
+    const changed = next !== state.obsMode;
+    state.obsMode = next;
+    cw$.dataset.lens = next;
+    if (obsTabCyc) obsTabCyc.setAttribute('aria-selected', next === 'cycle' ? 'true' : 'false');
+    if (obsTabRhr) obsTabRhr.setAttribute('aria-selected', next === 'rhr' ? 'true' : 'false');
+    if (lensCyc) lensCyc.setAttribute('aria-hidden', next === 'rhr' ? 'true' : 'false');
+    if (lensRhr) lensRhr.setAttribute('aria-hidden', next === 'rhr' ? 'false' : 'true');
+    if (cv) cv.tabIndex = next === 'cycle' && state.CH.length >= 2 ? 0 : -1;
+    if (rhrCv) rhrCv.tabIndex = next === 'rhr' && state.RHR.pts.length ? 0 : -1;
+    if (rhrPulseBtn) rhrPulseBtn.setAttribute('aria-pressed', next === 'rhr' ? 'true' : 'false');
+    if (rhrSec) rhrSec.classList.toggle('is-rhr-on', next === 'rhr');
+
+    syncObsIndicator();
+    if (changed || opts.force) {
+      applyObsHeaders();
+      if (state.RHR.pts.length && state.chart) {
+        if (next === 'rhr') state.chart.syncRhr();
+        else state.chart.drawRhrMini();
+      }
+      if (changed) {
+        lensFadeUntil = state.now + (reduce ? 0 : 0.56);
+        if (opts.fromUser && !opts.silentWave) {
+          const r = cw$.getBoundingClientRect();
+          wave(r.left + r.width / 2, r.top + r.height / 2);
+          core.buzz(5);
+          pulseSkyFocus(560);
+        }
+        rectDirty = true;
+        rectUntil = state.now + 0.6;
+      }
+    }
+  }
+
+  if (obsTabCyc) {
+    obsTabCyc.addEventListener('click', () => setObsMode('cycle', { fromUser: true }));
+  }
+  if (obsTabRhr) {
+    obsTabRhr.addEventListener('click', () => setObsMode('rhr', { fromUser: true }));
+  }
+  if (obsSw) {
+    obsSw.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const next = state.obsMode === 'cycle' ? 'rhr' : 'cycle';
+        setObsMode(next, { fromUser: true });
+        (next === 'rhr' ? obsTabRhr : obsTabCyc)?.focus();
+      }
+    });
+  }
+  if (rhrPulseBtn) {
+    rhrPulseBtn.addEventListener('click', ev => {
+      if (!hasRhr) return;
+      const next = state.obsMode === 'rhr' ? 'cycle' : 'rhr';
+      const br = rhrPulseBtn.getBoundingClientRect();
+      const wx = ev && ev.clientX > 0 ? ev.clientX : br.left + br.width / 2;
+      const wy = ev && ev.clientY > 0 ? ev.clientY : br.top + br.height / 2;
+      wave(wx, wy);
+      core.buzz(6);
+      pulseSkyFocus(560);
+      setObsMode(next, { fromUser: true, silentWave: true });
+      if (next === 'rhr' && typeof PIQMotion !== 'undefined' && PIQMotion.floatIntoView) {
+        PIQMotion.floatIntoView(cw$, { align: 'nearest' });
+      }
+    });
+  }
+
   function syncRects() {
     orbitRect = orbit.getBoundingClientRect();
     sixRect = sixBox.getBoundingClientRect();
     cwRect = cw$.getBoundingClientRect();
-    rhrRect = rhrSec && !rhrSec.hidden && rhrCw ? rhrCw.getBoundingClientRect() : null;
     glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
     traceRect = null;
     if (traceBody && !traceBody.hidden) {
-      const trEntry = glassRects.find(g => g.el === traceBody);
-      if (trEntry && trEntry.r.width > 10 && trEntry.r.height > 10) traceRect = trEntry.r;
+      const r = traceBody.getBoundingClientRect();
+      if (r.width > 10 && r.height > 10) traceRect = r;
     }
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
     if (perf) {
@@ -557,13 +1086,17 @@ function boot_ins(core, PG) {
     resizeC(hb, hw * state.dpr, hh * state.dpr);
     resizeC(hf, hw * state.dpr, hh * state.dpr);
     state.cw = cw$.clientWidth;
+    const ch = cw$.clientHeight || state.CHH;
+    state.CHH = ch;
+    state.RHR.H = ch;
     resizeC(cv, state.cw * state.dpr, state.CHH * state.dpr);
-    if (rhrSec && !rhrSec.hidden && rhrCw && rhrCv && rhrCw.clientWidth) {
-      state.RHR.cw = rhrCw.clientWidth;
+    if (rhrCv && state.cw) {
+      state.RHR.cw = state.cw;
       resizeC(rhrCv, state.RHR.cw * state.dpr, state.RHR.H * state.dpr);
       if (state.RHR.pts.length && state.chart && state.chart.syncRhr) state.chart.syncRhr();
     }
-    buildSpine();
+    syncObsIndicator();
+    buildSpine(false);
     rectDirty = true;
     rectUntil = state.now + 0.8;
     nextRectAt = 0;
@@ -646,6 +1179,7 @@ function boot_ins(core, PG) {
     }
   }
 
+  // ---- SACRED ANCHOR: Hero Astrolabe (100% Untouched) ----
   let rot = 0,
     hl = [1, 1, 1],
     ox = 0,
@@ -798,6 +1332,7 @@ function boot_ins(core, PG) {
   let last = 0,
     lsy = 0,
     vis = r => !!r && r.bottom > -60 && r.top < SH + 60;
+
   function loop(ts) {
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
     const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
@@ -806,10 +1341,18 @@ function boot_ins(core, PG) {
     last = t;
     state.now = t;
     if (!inTrans && !state.cw && cw$.clientWidth) size();
-    if (!inTrans && rhrSec && !rhrSec.hidden && rhrCw && rhrCw.clientWidth && state.RHR.cw !== rhrCw.clientWidth) {
-      state.RHR.cw = rhrCw.clientWidth;
+    if (!inTrans && hasRhr && cw$.clientWidth && state.RHR.cw !== cw$.clientWidth) {
+      state.RHR.cw = cw$.clientWidth;
       resizeC(rhrCv, state.RHR.cw * state.dpr, state.RHR.H * state.dpr);
       state.chart.syncRhr();
+      syncObsIndicator();
+    }
+    if (!inTrans && hasRhr && rhrMiniCv && rhrMiniCv.clientWidth > 0) {
+      const wantKey = `${ink}|${state.obsMode}|${rhrMiniCv.clientWidth}|${state.dpr}|${state.RHR.pts.length}|${state.RHR.baseline}`;
+      if (state.rhrMiniKey !== wantKey) state.chart.drawRhrMini();
+    }
+    if (!inTrans && hasRhr && !obsIndSynced && obsSw && !obsSw.hidden) {
+      syncObsIndicator();
     }
     if (!inTrans && !document.body.classList.contains('busy') && window.scrollY !== scrollY) {
       scrollY = window.scrollY;
@@ -859,7 +1402,7 @@ function boot_ins(core, PG) {
         );
       }
       if (dm) {
-        const dmS = (30 + (reduce ? 0 : 10 * Math.min(1, Math.abs(sv) / 900) + (state.hold ? 12 : 0))).toFixed(1);
+        const dmS = (30 + (reduce ? 0 : 10 * Math.min(1, Math.abs(sv) / 900) + (state.hold || state.RHR.hold ? 12 : 0))).toFixed(1);
         if (dm._sc !== dmS) {
           dm._sc = dmS;
           dm.setAttribute('scale', dmS);
@@ -869,12 +1412,20 @@ function boot_ins(core, PG) {
     drawSky(t);
     if (vis(orbitRect)) drawHero(t, dt);
     if (!inTrans) spine();
-    if (vis(cwRect)) state.chart.drawChart(t, dt);
-    if (rhrSec && !rhrSec.hidden && state.RHR.pts.length && vis(rhrRect)) state.chart.drawRhr(t, dt);
+    if (vis(cwRect)) {
+      const fading = t < lensFadeUntil;
+      if (state.obsMode === 'rhr' && hasRhr) {
+        if (fading) state.chart.drawChart(t, dt);
+        state.chart.drawRhr(t, dt);
+      } else {
+        state.chart.drawChart(t, dt);
+        if (fading && hasRhr) state.chart.drawRhr(t, dt);
+      }
+    }
     requestAnimationFrame(loop);
   }
 
-  // ---- Algorithm Trace panel (#x-trace-btn + #x-trace-body)
+  // ---- Algorithm Trace Ephemeris Ledger (#x-trace-btn + #x-trace-body) ----
   const traceBtn = $('#x-trace-btn'),
     traceBody = $('#x-trace-body');
   let liveTrace = null,
@@ -929,7 +1480,6 @@ function boot_ins(core, PG) {
     const ci = isDiagObj(diag.conformalInterval) ? diag.conformalInterval : null;
     const sig = isDiagObj(diag.signals) ? diag.signals : null;
 
-    // (1) Top telemetry strip — 4 hairline cells
     const engineId = fmtTrim(diag.engineId);
     const fbLevel = fmtTrim(diag.fallbackLevel);
     const regTxt = regimeText(diag.regime);
@@ -943,9 +1493,7 @@ function boot_ins(core, PG) {
         ? t('ins.trDayUnit', { v: fmtNum(ci.qLoDays, 1) + '–' + fmtNum(ci.qHiDays, 1) })
         : '—';
     const ciSubParts = [];
-    if (ci && fin(ci.widthDays)) {
-      ciSubParts.push(t('ins.trWidth', { w: fmtNum(ci.widthDays, 1) }));
-    }
+    if (ci && fin(ci.widthDays)) ciSubParts.push(t('ins.trWidth', { w: fmtNum(ci.widthDays, 1) }));
     const ciTier = ci ? fmtTrim(ci.tier) : '';
     if (ciTier === 'calibrated') ciSubParts.push(t('ins.trTierCal'));
     else if (ciTier === 'uncalibrated') ciSubParts.push(t('ins.trTierUncal'));
@@ -980,9 +1528,7 @@ function boot_ins(core, PG) {
       '</div>' +
       '<div class="x-tr-cell">' +
       `<span class="x-tr-k">${esc(t('ins.trKish'))}</span>` +
-      `<div class="x-tr-v">${esc(neffStr)}${
-        sampleStr ? `<small class="x-tr-den">/ ${esc(sampleStr)}</small>` : ''
-      }</div>` +
+      `<div class="x-tr-v">${esc(neffStr)}${sampleStr ? `<small class="x-tr-den">/ ${esc(sampleStr)}</small>` : ''}</div>` +
       `<span class="x-tr-sub">${esc(t('ins.trGate', { g: gateStr }))}</span>` +
       `<span class="x-tr-gate" aria-hidden="true"><i style="width:${gatePct.toFixed(1)}%"></i></span>` +
       '</div>' +
@@ -995,7 +1541,6 @@ function boot_ins(core, PG) {
       '</div>' +
       '</div>';
 
-    // (2) Core telemetry ledger: Log-NIG posterior, SkipTrack adherence, Hawkins CUSUM channels
     const muMain = post ? fmtDay(post.muDays, 1) : '—';
     const muLog = post && fin(post.logMuN) ? `ln ${fmtNum(post.logMuN, 3)}` : '';
     const sigMain = post
@@ -1021,12 +1566,8 @@ function boot_ins(core, PG) {
       '<div class="x-tr-row">' +
       `<span class="x-tr-rk">${esc(t('ins.trPost'))}</span>` +
       '<div class="x-tr-rv">' +
-      `<span class="x-tr-m"><em>μ<sub>n</sub></em><b>${esc(muMain)}</b>${
-        muLog ? `<small>${esc(muLog)}</small>` : ''
-      }</span>` +
-      `<span class="x-tr-m"><em>σ<sub>post</sub></em><b>${esc(sigMain)}</b>${
-        sigLog ? `<small>${esc(sigLog)}</small>` : ''
-      }</span>` +
+      `<span class="x-tr-m"><em>μ<sub>n</sub></em><b>${esc(muMain)}</b>${muLog ? `<small>${esc(muLog)}</small>` : ''}</span>` +
+      `<span class="x-tr-m"><em>σ<sub>post</sub></em><b>${esc(sigMain)}</b>${sigLog ? `<small>${esc(sigLog)}</small>` : ''}</span>` +
       `<span class="x-tr-m"><em>${esc(t('ins.trPrior'))}</em><b>${esc(priorMain)}</b></span>` +
       '</div>' +
       '</div>' +
@@ -1049,35 +1590,27 @@ function boot_ins(core, PG) {
       '</div>' +
       '</div>';
 
-    // (3) Active multi-signal fusion tags (ONLY genuinely active signals)
     const sigTags = [];
     if (sig) {
       const s1Parts = [];
-      if (fin(sig.s1PriorDays) && sig.s1PriorDays > 0) {
-        s1Parts.push(t('ins.trDayUnit', { v: fmtNum(sig.s1PriorDays, 0) }));
-      }
+      if (fin(sig.s1PriorDays) && sig.s1PriorDays > 0) s1Parts.push(t('ins.trDayUnit', { v: fmtNum(sig.s1PriorDays, 0) }));
       const s1Reg = regLabelText(sig.s1Regularity);
       if (s1Reg) s1Parts.push(s1Reg);
-      if (s1Parts.length) {
-        sigTags.push(t('ins.trSigS1', { v: s1Parts.join(' · ') }));
-      }
+      if (s1Parts.length) sigTags.push(t('ins.trSigS1', { v: s1Parts.join(' · ') }));
 
       if (fin(sig.disruptorMaskedCount) && sig.disruptorMaskedCount > 0) {
         sigTags.push(t('ins.trSigDisrupt', { n: String(Math.round(sig.disruptorMaskedCount)) }));
       }
-
       if (fin(sig.weightDeltaPct) || sig.weightShiftWidened === true) {
         const wParts = [fin(sig.weightDeltaPct) ? fmtSignedPct(sig.weightDeltaPct, 1) : '—'];
         if (sig.weightShiftWidened === true) wParts.push(t('ins.trSigWidened'));
         sigTags.push(t('ins.trSigWeight', { v: wParts.join(' · ') }));
       }
-
       if (fin(sig.tzJumpHours) && Math.abs(sig.tzJumpHours) > 0) {
         const absTz = Math.abs(sig.tzJumpHours);
         const tzStr = fmtNum(absTz, Math.abs(absTz - Math.round(absTz)) < 1e-6 ? 0 : 1);
         sigTags.push(t('ins.trSigTz', { h: tzStr }));
       }
-
       if ((fin(sig.mucusPeakDay) && sig.mucusPeakDay > 0) || sig.mucusNarrowed === true) {
         const mBase =
           fin(sig.mucusPeakDay) && sig.mucusPeakDay > 0
@@ -1085,13 +1618,10 @@ function boot_ins(core, PG) {
             : t('ins.trSigMucusAct');
         sigTags.push(sig.mucusNarrowed === true ? `${mBase} · ${t('ins.trSigNarrowed')}` : mBase);
       }
-
       if (fin(sig.ppgRhrDeltaBpm) || (fin(sig.ppgAcceptedCount) && sig.ppgAcceptedCount > 0)) {
         const pParts = [];
         if (fin(sig.ppgRhrDeltaBpm)) pParts.push(`${fmtSigned(sig.ppgRhrDeltaBpm, 1)} bpm`);
-        if (fin(sig.ppgAcceptedCount) && sig.ppgAcceptedCount > 0) {
-          pParts.push(`n=${Math.round(sig.ppgAcceptedCount)}`);
-        }
+        if (fin(sig.ppgAcceptedCount) && sig.ppgAcceptedCount > 0) pParts.push(`n=${Math.round(sig.ppgAcceptedCount)}`);
         sigTags.push(t('ins.trSigPpg', { v: pParts.join(' · ') }));
       }
     }
@@ -1104,18 +1634,12 @@ function boot_ins(core, PG) {
         : `<span class="x-tr-none">${esc(t('ins.trSigNone'))}</span>`) +
       '</div>';
 
-    // (4) TreeSHAP signed monochrome hairline bars (ONLY when treeShap.length > 0)
     const shapList = Array.isArray(diag.treeShap)
-      ? diag.treeShap.filter(
-          item => isDiagObj(item) && fmtTrim(item.feature) && fin(item.contributionDays)
-        )
+      ? diag.treeShap.filter(item => isDiagObj(item) && fmtTrim(item.feature) && fin(item.contributionDays))
       : [];
     let shapHtml = '';
     if (shapList.length) {
-      const maxAbs = Math.max(
-        ...shapList.map(item => Math.abs(item.contributionDays)),
-        0.05
-      );
+      const maxAbs = Math.max(...shapList.map(item => Math.abs(item.contributionDays)), 0.05);
       const rows = shapList
         .map(item => {
           const rawFeat = fmtTrim(item.feature);
@@ -1173,9 +1697,7 @@ function boot_ins(core, PG) {
         });
       parts.push(`<p class="x-trace-meta">${esc(meta)}</p>`);
     }
-    if (hasDiag) {
-      parts.push(buildDiagnosticsHtml(diag));
-    }
+    if (hasDiag) parts.push(buildDiagnosticsHtml(diag));
     if (hasSteps) {
       const stepsHtml = tr.steps
         .map(
@@ -1185,13 +1707,19 @@ function boot_ins(core, PG) {
             )} · ${esc((s && s.valueText) || '')}</b><span>${esc((s && s.description) || '')}</span></div>`
         )
         .join('');
-      if (hasDiag) {
-        parts.push(`<span class="x-tr-sec-k x-tr-steps-k">${esc(t('ins.trSteps'))}</span>`);
-      }
+      if (hasDiag) parts.push(`<span class="x-tr-sec-k x-tr-steps-k">${esc(t('ins.trSteps'))}</span>`);
       parts.push(`<div class="x-trace-steps">${stepsHtml}</div>`);
     }
     traceBody.innerHTML = parts.join('');
   }
+
+  // ---- Complete Sibling Resolution & Unhurried Symmetric Disclosures (#112) ----
+  const rhrPopSibs = () => [fcSec].filter(Boolean);
+  const v2NotesSibs = () => [traceWrap, fcR, srctEl].filter(Boolean);
+  const traceSibs = () => {
+    const isShell = !!(document.body && document.body.classList.contains('piq-shell'));
+    return (isShell ? [srctEl] : [fcR, srctEl]).filter(Boolean);
+  };
 
   function closePopInstant(el, btn) {
     if (btn && btn.tagName === 'BUTTON') btn.setAttribute('aria-expanded', 'false');
@@ -1220,7 +1748,9 @@ function boot_ins(core, PG) {
       PIQMotion.disclosure(rhrInfoPop, false, {
         trigger: rhrInfoBtn,
         tier: 'popover',
-        durClose: 220,
+        siblings: rhrPopSibs(),
+        durClose: 400,
+        mobDurClose: 420,
         onClose: () => {
           rectDirty = true;
         }
@@ -1240,7 +1770,9 @@ function boot_ins(core, PG) {
       PIQMotion.disclosure(v2NotesEl, false, {
         trigger: v2NotesBtn,
         tier: 'popover',
-        durClose: 210,
+        siblings: v2NotesSibs(),
+        durClose: 400,
+        mobDurClose: 420,
         onClose: () => {
           rectDirty = true;
         }
@@ -1251,17 +1783,21 @@ function boot_ins(core, PG) {
   }
 
   if (rhrInfoBtn && rhrInfoPop) {
-    rhrInfoBtn.addEventListener('click', () => {
+    rhrInfoBtn.addEventListener('click', ev => {
       const nextOpen = rhrInfoPop.hidden || rhrInfoBtn.getAttribute('aria-expanded') !== 'true';
-      if (nextOpen && core.glassLightPrime) core.glassLightPrime(rhrInfoPop);
+      const br = rhrInfoBtn.getBoundingClientRect();
+      wave(ev && ev.clientX > 0 ? ev.clientX : br.left + br.width / 2, ev && ev.clientY > 0 ? ev.clientY : br.top + br.height / 2);
       rectDirty = true;
-      rectUntil = state.now + 0.5;
+      rectUntil = state.now + 0.65;
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(rhrInfoPop, nextOpen, {
           trigger: rhrInfoBtn,
           tier: 'popover',
-          durOpen: 320,
-          durClose: 220,
+          siblings: rhrPopSibs(),
+          durOpen: 460,
+          durClose: 400,
+          mobDurOpen: 480,
+          mobDurClose: 420,
           onOpen: () => {
             rectDirty = true;
           },
@@ -1278,17 +1814,21 @@ function boot_ins(core, PG) {
   }
 
   if (v2NotesBtn && v2NotesEl) {
-    v2NotesBtn.addEventListener('click', () => {
+    v2NotesBtn.addEventListener('click', ev => {
       const nextOpen = v2NotesEl.hidden || v2NotesBtn.getAttribute('aria-expanded') !== 'true';
-      if (nextOpen && core.glassLightPrime) core.glassLightPrime(v2NotesEl);
+      const br = v2NotesBtn.getBoundingClientRect();
+      wave(ev && ev.clientX > 0 ? ev.clientX : br.left + br.width / 2, ev && ev.clientY > 0 ? ev.clientY : br.top + br.height / 2);
       rectDirty = true;
-      rectUntil = state.now + 0.45;
+      rectUntil = state.now + 0.65;
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(v2NotesEl, nextOpen, {
           trigger: v2NotesBtn,
           tier: 'popover',
-          durOpen: 300,
-          durClose: 210,
+          siblings: v2NotesSibs(),
+          durOpen: 460,
+          durClose: 400,
+          mobDurOpen: 480,
+          mobDurClose: 420,
           onOpen: () => {
             rectDirty = true;
           },
@@ -1324,15 +1864,14 @@ function boot_ins(core, PG) {
       traceBody.style.height = '';
       traceBody.style.overflow = '';
       traceBody.style.opacity = '';
-      traceBody.style.paddingTop = '';
-      traceBody.style.paddingBottom = '';
+      traceBody.style.clipPath = '';
+      traceBody.style.transform = '';
       traceBody.textContent = '';
     }
   }
 
   if (traceBtn && traceBody && traceBtn.tagName === 'BUTTON') {
-    traceBtn.addEventListener('click', () => {
-      const isShell = !!(document.body && document.body.classList.contains('piq-shell'));
+    traceBtn.addEventListener('click', ev => {
       const nextOpen = traceBtn.getAttribute('aria-expanded') !== 'true';
       if (nextOpen && !traceBody.firstChild) {
         const curSnap = typeof core.api.snapshot === 'function' ? core.api.snapshot() : null;
@@ -1342,22 +1881,26 @@ function boot_ins(core, PG) {
         }
         renderTrace(liveTrace, liveDiag);
       }
+      const br = traceBtn.getBoundingClientRect();
+      wave(ev && ev.clientX > 0 ? ev.clientX : br.left + br.width / 2, ev && ev.clientY > 0 ? ev.clientY : br.top + br.height / 2);
+      core.buzz(5);
+      pulseSkyFocus(560);
       rectDirty = true;
-      rectUntil = isShell ? state.now + 0.55 : state.now + (nextOpen ? 0.58 : 0.42);
-      if (nextOpen && core.glassLightPrime) {
-        core.glassLightPrime(traceBody);
-      }
+      rectUntil = state.now + (nextOpen ? 0.65 : 0.56);
       if (typeof PIQPerf !== 'undefined' && PIQPerf.beginExpand) {
-        PIQPerf.beginExpand('ins-trace', isShell ? (nextOpen ? 360 : 230) : (nextOpen ? 500 : 360));
+        PIQPerf.beginExpand('ins-trace', nextOpen ? 580 : 480);
       }
       if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
         PIQMotion.disclosure(traceBody, nextOpen, {
           trigger: traceBtn,
           tier: 'card',
+          siblings: traceSibs(),
           revealChildren: '.x-trace-meta, .x-tr-strip, .x-tr-ledger, .x-tr-fusion, .x-tr-shap, .x-trace-steps, .x-trace-empty',
-          durOpen: 360,
-          durClose: 230,
-          autoFloat: true,
+          durOpen: 520,
+          durClose: 430,
+          mobDurOpen: 540,
+          mobDurClose: 440,
+          autoFloat: nextOpen,
           floatOpts: { align: 'nearest' },
           onOpen: () => {
             if (typeof PIQPerf !== 'undefined' && PIQPerf.endExpand) PIQPerf.endExpand('ins-trace');
@@ -1376,6 +1919,22 @@ function boot_ins(core, PG) {
       }
     });
   }
+
+  // Meridian funnel row starfield linkage
+  $$('#x-forecast .x-fc-h').forEach(row => {
+    const ping = ev => {
+      const r = row.getBoundingClientRect();
+      wave(ev && ev.clientX > 0 ? ev.clientX : r.left + r.width / 2, ev && ev.clientY > 0 ? ev.clientY : r.top + r.height / 2);
+      core.buzz(4);
+    };
+    row.addEventListener('pointerdown', ping);
+    row.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        ping(null);
+      }
+    });
+  });
 
   function bindData(first) {
     const Q = read(),
@@ -1408,9 +1967,10 @@ function boot_ins(core, PG) {
       live = cs != null && cd > 0,
       mark = p => {
         mk.style.left = (clamp(p) * 100).toFixed(1) + '%';
-        mk.dataset.a = p < 0.16 ? 'l' : p > 0.84 ? 'r' : '';
+        mk.dataset.a = p < 0.22 ? 'l' : p > 0.78 ? 'r' : '';
       },
       ticks = (len, d) => Array.from({ length: Math.min(len, 120) }, (_, i) => `<i${i < d ? ' class="f"' : ''}></i>`).join('');
+
     state.B0 = base;
     state.AV = AV;
     state.NC = n;
@@ -1420,6 +1980,8 @@ function boot_ins(core, PG) {
     RG.open = !ln;
     RG.cur = cd ? Math.max(cd, ln || AV || state.T1) : 0;
     RG.curPer = fin(c.per) && c.per > 0 ? c.per : 0;
+
+    // Sacred Hero bindings (untouched)
     $('#capt').textContent = n ? t('ins.avgBase', { n, c: pn }) : t('ins.avgNone');
     const capUnit = $('.cap b');
     capUnit.textContent = fin(AV) ? t(core.i18n.plural(AV, 'ui.dayW')) : '';
@@ -1457,21 +2019,24 @@ function boot_ins(core, PG) {
       : n
         ? t('ins.ringsInner', { r: n > 3 ? t('ins.rings3') : n > 1 ? t('ins.ringsN') : t('ins.ring1'), cd })
         : t('ins.ringLive', { cd });
+
+    // Constellation section eyebrow
+    const sixEbEl = PG.querySelector('#six-eb');
+    if (sixEbEl) sixEbEl.textContent = tOpt('ins.constEb');
+
+    // Observatory switcher localized labels
+    if (obsSw) obsSw.setAttribute('aria-label', tOpt('ins.obsSwAria'));
+    if (obsTabCyc) obsTabCyc.textContent = tOpt('ins.obsCyc');
+    if (obsTabRhr) obsTabRhr.textContent = tOpt('ins.obsRhr');
+    if (rhrPulseBtn) rhrPulseBtn.setAttribute('aria-label', tOpt('ins.rhrPulseAria'));
+
+    // Integrated Meridian Crown Horizon (#ns inside #x-forecast)
     nx.classList.toggle('x-idle', !live);
+    nx.classList.add('in');
     if (live && ln && ns != null) {
-      const un = fin(c.until) ? c.until : ns - m.TODAY,
-        sy = n > 1 && !Q.abn;
+      const un = fin(c.until) ? c.until : ns - m.TODAY;
       $('#nxt').textContent = t('ins.nxtExp', { d: f(ns) });
-      $('#nxl').textContent = [
-        un > 0 ? t('ins.inN', { d: plw(un, 'ui.day') }) : un == 0 ? t('ins.today0') : '',
-        n && AV != null
-          ? sy
-            ? t('ins.projSteady', { av: AV, d: plw(AV, 'ui.dayW') })
-            : t('ins.projAvg', { av: AV, d: plw(AV, 'ui.dayW') })
-          : ''
-      ]
-        .filter(Boolean)
-        .join(' · ');
+      $('#nxl').textContent = un > 0 ? t('ins.inN', { d: plw(un, 'ui.day') }) : un == 0 ? t('ins.today0') : '';
       $('#mkt').textContent = t('ins.todayDay', { n: cd });
       $('#nl1').textContent = t('ins.day1', { d: f(cs) });
       $('#nl2').textContent = f(ns);
@@ -1480,7 +2045,7 @@ function boot_ins(core, PG) {
       mark((cd - 0.5) / ln);
     } else if (live) {
       $('#nxt').textContent = t('ins.noProjDate');
-      $('#nxl').textContent = t('ins.noProjSub', { n: cd });
+      $('#nxl').textContent = t('ins.todayDay', { n: cd });
       $('#mkt').textContent = t('ins.todayDay', { n: cd });
       $('#nl1').textContent = t('ins.day1', { d: f(cs) });
       $('#nl2').textContent = '';
@@ -1489,7 +2054,7 @@ function boot_ins(core, PG) {
       mark((cd - 0.5) / cd);
     } else {
       $('#nxt').textContent = t('ins.nothingProj');
-      $('#nxl').textContent = tt ? t('ins.waitLive') : t('ins.waitFirst');
+      $('#nxl').textContent = '';
       $('#mkt').textContent = t('ins.today0');
       $('#nl1').textContent = '';
       $('#nl2').textContent = '';
@@ -1501,6 +2066,7 @@ function boot_ins(core, PG) {
       : tt == 1
         ? t('ins.src1', { d: f(Q.first) })
         : t('ins.srcN', { a: f(Q.first), b: f(Q.last) });
+
     big._k = 0;
     big.classList.toggle('x-w3', AV != null && String(AV).length > 2);
     big.classList.toggle('x-dash', AV == null);
@@ -1509,6 +2075,7 @@ function boot_ins(core, PG) {
       big.textContent = first ? '0' : String(AV);
       count(big, AV, first ? 1400 : 900);
     }
+
     if (!plot) {
       state.CH = [];
       state.DOM = 1;
@@ -1529,15 +2096,19 @@ function boot_ins(core, PG) {
       xe.hidden = false;
       tip.classList.add('x-off');
       cv.removeAttribute('tabindex');
-      $('#cet').textContent = t('ins.cetFew', { n: Math.min(n, 2) });
-      $('#cht').textContent = n == 1 ? t('ins.chtOne') : t('ins.chtNone');
-      $('#cht+.lede').textContent = t('ins.emS4');
+      cycHead = {
+        eb: t('ins.cetFew', { n: Math.min(n, 2) }),
+        h: n == 1 ? t('ins.chtOne') : t('ins.chtNone'),
+        lede: t('ins.emS4'),
+        cap: em[1]
+      };
       state.roll($('#t1'), '');
       state.roll($('#t2'), '');
-      state.roll($('#cap'), em[1]);
       $('#chart').setAttribute('aria-label', n == 1 ? t('ins.ariaOne') : t('ins.ariaNone'));
+      applyObsHeaders();
       return;
     }
+
     state.CH = [];
     for (let k = k0c + 1; k <= ni; k++) state.CH.push({ d: st[k] - base, n: k, len: iv[k - 1] });
     state.TD = fin(m.TODAY) ? m.TODAY - base : 0;
@@ -1555,123 +2126,49 @@ function boot_ins(core, PG) {
     state.trx = state.tipX = state.ttx = state.chart.X(state.CH[state.selI].d);
     xe.hidden = true;
     tip.classList.add('x-off');
-    cv.tabIndex = 0;
-    state.chart.selText(state.selI, 1);
-    $('#cet').textContent = t('ins.cetLast', { n: cl });
-    $('#cht').textContent = hi - lo <= 1 ? t('ins.chtSame', { n: cl }) : t('ins.chtRange', { n: cl, a: lo, b: hi });
-    $('#cht+.lede').textContent = t('ins.ledeDrag');
+    cv.tabIndex = state.obsMode === 'cycle' ? 0 : -1;
+    cycHead = {
+      eb: t('ins.cetLast', { n: cl }),
+      h: hi - lo <= 1 ? t('ins.chtSame', { n: cl }) : t('ins.chtRange', { n: cl, a: lo, b: hi }),
+      lede: t('ins.ledeDrag'),
+      cap: ''
+    };
     $('#chart').setAttribute(
       'aria-label',
       t('ins.ariaN', { n: cl, r: lo === hi ? plw(lo, 'ui.day') : t('hist.daysRange', { a: lo, b: hi }) })
     );
+    applyObsHeaders();
   }
 
-  function fillNodes() {
-    six = mkSix(read());
+  function fillNodes(fcMeta, rhrMeta) {
+    six = mkConstellation(read(), fcMeta, rhrMeta);
+    syncConstellationNodes();
     nodes.forEach((d, i) => {
       const o = six[i],
-        L = i % 2 == 0,
-        ok = fin(o.v),
-        lit = d.classList.contains('lit'),
-        sn = d.querySelector('.num span'),
-        sm = d.querySelector('.num small');
+        L = i % 2 === 0,
+        lit = d.classList.contains('lit');
       d.querySelector('.k').textContent = o.k;
       d.querySelector('.gl').innerHTML = o.g(L ? 'L' : 'R');
       d.querySelector('.nt').textContent = o.n;
-      sm.textContent = lit && ok && o.u ? t(core.i18n.plural(o.v, 'ui.dayW')) : '';
-      d.querySelector('.st').innerHTML = o.v ? star : ring;
-      d.classList.toggle('x-nil', !ok);
-      if (lit && ok) count(sn, o.v, 900);
-      else {
-        d._c = 0;
-        sn._k = 0;
-        sn.textContent = '—';
-      }
+      d.querySelector('.st').innerHTML = o.ok ? star : ring;
+      d.classList.toggle('x-nil', !o.ok);
+      d.setAttribute('aria-label', `${o.k}: ${o.txt != null ? o.txt : fin(o.v) ? o.v : '—'} ${o.unit || ''}`.trim());
+      renderNodeValue(d, o, lit);
     });
+    buildSpine(true);
   }
 
-  function fillForecast(fromLang) {
-    const fcRoot = $('#x-forecast');
-    if (!fcRoot) return;
-    const snap = typeof core.api.snapshot === 'function' ? core.api.snapshot() : null;
-    const hasBacktest = !!(snap && Array.isArray(snap.backtest));
-    const preds = snap && Array.isArray(snap.predictions) ? snap.predictions : [];
-    const st = core.stats() || {};
-
-    let errors = [];
-    if (hasBacktest) {
-      snap.backtest.forEach(b => {
-        if (!b) return;
-        if (fin(b.signedErrorDays)) {
-          errors.push(b.signedErrorDays);
-        } else if (b.actualDate != null && b.predictedDate != null) {
-          const an = core._data.un(b.actualDate),
-            pn = core._data.un(b.predictedDate);
-          if (an != null && pn != null) errors.push(an - pn);
-        }
-      });
-    } else {
-      const seenActual = new Set();
-      preds.forEach(p => {
-        if (!p || p.actualDate == null) return;
-        const pn = core._data.un(p.predictedDate),
-          an = core._data.un(p.actualDate);
-        if (pn != null && an != null) {
-          errors.push(an - pn);
-          seenActual.add(an);
-        } else if (fin(p.errorDays)) {
-          errors.push(p.errorDays);
-          if (an != null) seenActual.add(an);
-        }
-      });
-      if (errors.length < 5) {
-        const starts = (st.starts || []).slice().sort((a, b) => a - b);
-        for (let i = 2; i < starts.length; i++) {
-          const gap = starts[i] - starts[i - 1];
-          if (gap < 7 || gap > 90) continue;
-          if (seenActual.has(starts[i])) continue;
-          const prior = starts.slice(0, i),
-            iv = prior
-              .slice(1)
-              .map((s, j) => s - prior[j])
-              .filter(x => x >= 7 && x <= 90);
-          if (!iv.length) continue;
-          const avg = Math.round(iv.reduce((a, b) => a + b, 0) / iv.length),
-            pred = starts[i - 1] + avg;
-          errors.push(starts[i] - pred);
-        }
-      }
-    }
-
-    const scored = errors.length,
-      abs = errors.map(Math.abs).sort((a, b) => a - b),
-      median = errors.length
-        ? abs.length % 2
-          ? abs[(abs.length - 1) / 2]
-          : Math.round((abs[abs.length / 2 - 1] + abs[abs.length / 2]) / 2)
-        : null,
-      status = scored >= 10 ? 'stable' : scored >= 5 ? 'provisional' : 'collecting',
-      spread = st.iv && st.iv.length ? Math.max(...st.iv) - Math.min(...st.iv) : 0,
-      cp = snap && snap.currentFuturePrediction ? snap.currentFuturePrediction : null,
-      cpPred = cp && cp.predictedDate ? core._data.un(cp.predictedDate) : null,
-      cpLo = cp && cp.predictedStartLower ? core._data.un(cp.predictedStartLower) : null,
-      cpHi = cp && cp.predictedStartUpper ? core._data.un(cp.predictedStartUpper) : null,
-      c = core.cycleNow() || {},
-      ns = cpPred != null ? cpPred : c.ns,
-      W =
-        cpLo != null && cpHi != null
-          ? { s: cpLo, e: cpHi }
-          : (core.m.seg.pred || []).find(w => w.s > core.m.TODAY) || null,
-      nextDate = fin(ns) ? fd(ns, { month: 'short', day: 'numeric' }) : '',
-      nextWindow = W ? fd(W.s, { month: 'short', day: 'numeric' }) + '–' + fd(W.e, { month: 'short', day: 'numeric' }) : '',
-      conf = nextDate ? (scored < 5 ? t('ins.confSmall') : spread <= 2 ? t('ins.confSteady') : t('ins.confVar')) : '',
+  function fillForecast(fromLang, fcMeta) {
+    if (!fcSec) return;
+    const fc = fcMeta || computeBacktestMeta(),
+      { snap, st, errors, scored, median, status, spread, nextDate, nextWindow, conf } = fc,
       set = (sel, val) => {
-        fcRoot.querySelectorAll(sel).forEach(e => {
+        fcSec.querySelectorAll(sel).forEach(e => {
           e.textContent = val;
         });
       };
 
-    fcRoot.dataset.fcStatus = status;
+    fcSec.dataset.fcStatus = status;
     set('[data-fc=mode]', t('ins.fcMode'));
     set('[data-fc=next-date]', nextDate);
     set('[data-fc=next-window]', nextWindow);
@@ -1687,7 +2184,7 @@ function boot_ins(core, PG) {
         rd = ae <= 1 ? 1 : ae <= 3 ? 3 : ae <= 5 ? 5 : 7;
       byRow[rd].push(cl);
     });
-    fcRoot.querySelectorAll('[data-fc=horizon]').forEach(row => {
+    fcSec.querySelectorAll('[data-fc=horizon]').forEach(row => {
       const d = +row.dataset.days,
         hit = errors.length ? errors.filter(e => Math.abs(e) <= d).length : 0;
       row.querySelector('[data-fc=hit]').textContent = String(hit);
@@ -1723,9 +2220,9 @@ function boot_ins(core, PG) {
         });
       }
     });
-    const empty = fcRoot.querySelector('[data-fc=empty]');
-    empty.hidden = scored > 0;
-    const box = fcRoot.querySelector('[data-fc=errors]');
+    const empty = fcSec.querySelector('[data-fc=empty]');
+    if (empty) empty.hidden = scored > 0;
+    const box = fcSec.querySelector('[data-fc=errors]');
     if (box) box.textContent = '';
 
     if (!fromLang) {
@@ -1742,8 +2239,7 @@ function boot_ins(core, PG) {
       if (hasFlagged) notes.push(t('disrupt.insNote'));
       if (snap && snap.weightShiftWidened) notes.push(t('weight.shiftNote'));
       if (snap && snap.mucusNarrowed) notes.push(t('mucus.insNote'));
-      const hasPrior =
-        core.profile && (core.profile.typicalCycleDays != null || core.profile.selfRegularity != null);
+      const hasPrior = core.profile && (core.profile.typicalCycleDays != null || core.profile.selfRegularity != null);
       if (hasPrior && (st.complete || 0) < 2) notes.push(t('s1.priorNote'));
       if (notes.length) {
         v2NotesEl.innerHTML = notes.map(n => `<p class="ins-v2-note">${esc(n)}</p>`).join('');
@@ -1758,24 +2254,15 @@ function boot_ins(core, PG) {
     }
   }
 
-  function bindRhr() {
-    if (!rhrSec) return;
-    const raw = core.m.SIGNALS && core.m.SIGNALS.ppg_rhr ? core.m.SIGNALS.ppg_rhr : null;
-    const all = [];
-    if (raw) {
-      for (const k in raw) {
-        const rec = raw[k];
-        if (rec && rec.accepted !== false && typeof rec.valueNum === 'number' && fin(rec.valueNum) && fin(rec.n)) {
-          all.push({ n: rec.n, v: rec.valueNum, sqi: fin(rec.sqi) ? rec.sqi : null });
-        }
-      }
-    }
-    all.sort((a, b) => a.n - b.n);
-    if (!all.length) {
+  function bindRhr(rhrMeta) {
+    const meta = rhrMeta || computeRhrMeta();
+    if (!meta.has) {
+      hasRhr = false;
       closeRhrPop(true);
-      rhrSec.hidden = true;
-      rhrRect = null;
+      if (rhrSec) rhrSec.hidden = true;
+      if (obsSw) obsSw.hidden = true;
       state.chart.resetRhr(true);
+      setObsMode('cycle', { force: true });
       $('#rhr-ht').textContent = '';
       $('#rhr-strip').textContent = '';
       $('#rhr-t1').textContent = '';
@@ -1784,120 +2271,81 @@ function boot_ins(core, PG) {
       return;
     }
 
-    const wasHidden = rhrSec.hidden;
-    const latestAll = all[all.length - 1];
-    const anchorEnd = fin(core.m.TODAY) ? Math.max(core.m.TODAY, latestAll.n) : latestAll.n;
-    const baseSlice = all.filter(r => r.n >= anchorEnd - 59);
-    const baseVals = (baseSlice.length ? baseSlice : all).map(r => r.v).sort((a, b) => a - b);
-    const mid = baseVals.length >> 1;
-    const baseline = baseVals.length % 2 ? baseVals[mid] : (baseVals[mid - 1] + baseVals[mid]) / 2;
-
-    let winEnd = anchorEnd,
-      winStart = winEnd - 29;
-    let pts = all.filter(r => r.n >= winStart && r.n <= winEnd);
-    if (!pts.length) {
-      pts = all.slice(-30);
-      winEnd = pts[pts.length - 1].n;
-      winStart = Math.min(pts[0].n, winEnd - 29);
-    }
-
-    const vals = pts.map(p => p.v),
-      minV = Math.min(...vals),
-      maxV = Math.max(...vals),
-      loV = Math.min(minV, baseline),
-      hiV = Math.max(maxV, baseline),
-      spanV = hiV - loV,
-      pad = spanV < 6 ? (12 - spanV) / 2 : Math.max(3.5, spanV * 0.28);
-
-    const periodDays = [];
-    (core.m.CYC || []).forEach(c => {
-      const s = Math.max(winStart, c.s),
-        e = Math.min(winEnd, core.m.endOf(c));
-      for (let d = s; d <= e; d++) periodDays.push(d);
-    });
-    const rawOv = core.m.seg && fin(core.m.seg.ov) ? core.m.seg.ov : null;
-    const ovDay = rawOv != null && rawOv >= winStart && rawOv <= winEnd ? rawOv : null;
-
+    hasRhr = true;
     const R = state.RHR;
-    R.pts = pts;
-    R.winStart = winStart;
-    R.winEnd = winEnd;
-    R.baseline = baseline;
-    R.y0 = Math.max(30, Math.floor(loV - pad));
-    R.y1 = Math.min(180, Math.ceil(hiV + pad));
-    R.periodDays = periodDays;
-    R.ovDay = ovDay;
-    R.selI = pts.length - 1;
+    R.pts = meta.pts;
+    R.winStart = meta.winStart;
+    R.winEnd = meta.winEnd;
+    R.baseline = meta.baseline;
+    R.y0 = meta.y0;
+    R.y1 = meta.y1;
+    R.periodDays = meta.periodDays;
+    R.ovDay = meta.ovDay;
+    R.selI = meta.pts.length - 1;
 
-    const fmtB = v => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
-    const latest = pts[pts.length - 1],
-      delta = latest.v - baseline,
-      bStr = fmtB(baseline),
-      lStr = fmtB(latest.v),
-      minStr = fmtB(minV),
-      maxStr = fmtB(maxV),
-      spanTxt = minStr === maxStr ? `${minStr}<small>bpm</small>` : `${minStr}–${maxStr}<small>bpm</small>`,
-      deltaTxt =
-        pts.length === 1
-          ? fd(latest.n)
-          : Math.abs(delta) < 0.15
-            ? t('ins.rhrDeltaEq')
-            : delta > 0
-              ? t('ins.rhrDeltaPos', { v: Math.abs(delta).toFixed(1) })
-              : t('ins.rhrDeltaNeg', { v: Math.abs(delta).toFixed(1) });
+    const spanTxt =
+      meta.minStr === meta.maxStr
+        ? `${meta.minStr}<small>bpm</small>`
+        : `${meta.minStr}–${meta.maxStr}<small>bpm</small>`;
+    const rhrTitle =
+      meta.pts.length === 1
+        ? t('ins.rhrHtOne', { b: meta.baseStr })
+        : Math.abs(meta.delta) < 0.8
+          ? t('ins.rhrHtSteady', { b: meta.baseStr })
+          : meta.delta > 0
+            ? t('ins.rhrHtUp', { b: meta.baseStr })
+            : t('ins.rhrHtDown', { b: meta.baseStr });
 
-    $('#rhr-ht').textContent =
-      pts.length === 1
-        ? t('ins.rhrHtOne', { b: bStr })
-        : Math.abs(delta) < 0.8
-          ? t('ins.rhrHtSteady', { b: bStr })
-          : delta > 0
-            ? t('ins.rhrHtUp', { b: bStr })
-            : t('ins.rhrHtDown', { b: bStr });
+    rhrHead = {
+      eb: t('ins.rhrEb'),
+      h: rhrTitle,
+      lede: tOpt('ins.rhrDrag')
+    };
+
+    $('#rhr-ht').textContent = `${meta.baseStr} bpm`;
     $('#rhr-strip').innerHTML =
       `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrLatest'))}</span><b class="rhr-v">${esc(
-        lStr
-      )}<small>bpm</small></b><span class="rhr-d">${esc(deltaTxt)}</span></div>` +
+        meta.latestStr
+      )}<small>bpm</small></b><span class="rhr-d">${esc(meta.deltaTxt)}</span></div>` +
       `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrBase'))}</span><b class="rhr-v">${esc(
-        bStr
-      )}<small>bpm</small></b><span class="rhr-d">${esc(
-        t('ins.rhrMedN', { n: baseVals.length })
-      )}</span></div>` +
+        meta.baseStr
+      )}<small>bpm</small></b><span class="rhr-d">${esc(t('ins.rhrMedN', { n: meta.baseCount }))}</span></div>` +
       `<div class="rhr-c"><span class="rhr-k">${esc(t('ins.rhrSpan'))}</span><b class="rhr-v">${spanTxt}</b><span class="rhr-d">${esc(
-        t('ins.rhrLastDate', { d: fd(latest.n) })
+        t('ins.rhrLastDate', { d: fd(meta.latest.n) })
       )}</span></div>`;
 
-    rhrSec.hidden = false;
-    if (rhrCw && rhrCv && rhrCw.clientWidth) {
-      R.cw = rhrCw.clientWidth;
+    if (rhrSec) rhrSec.hidden = false;
+    if (obsSw) obsSw.hidden = false;
+    if (rhrCv && cw$.clientWidth) {
+      R.cw = cw$.clientWidth;
+      R.H = cw$.clientHeight || state.CHH;
       resizeC(rhrCv, R.cw * state.dpr, R.H * state.dpr);
     }
     state.chart.syncRhr();
-    if (wasHidden) {
-      rhrSec.querySelectorAll('.rv,#rhr-cw').forEach(el => {
-        el.classList.add('in');
-        io.observe(el);
-      });
-    }
+    setObsMode(state.obsMode, { force: true });
     rectDirty = true;
     rectUntil = state.now + 0.6;
   }
 
+  function syncAll(first, fromLang) {
+    const fcMeta = computeBacktestMeta();
+    const rhrMeta = computeRhrMeta();
+    bindData(first);
+    fillNodes(fcMeta, rhrMeta);
+    fillForecast(fromLang, fcMeta);
+    bindRhr(rhrMeta);
+    syncObsIndicator();
+  }
+
   cacheInk();
   size();
-  bindData(true);
-  fillNodes();
-  fillForecast(false);
-  bindRhr();
+  syncAll(true, false);
   requestAnimationFrame(loop);
   document.fonts && document.fonts.ready.then(size);
 
   core.on('model', e => {
     if (e && e.src === 'api' && core.isCur(PGID)) {
-      bindData(false);
-      fillNodes();
-      fillForecast(false);
-      bindRhr();
+      syncAll(false, false);
       rectDirty = true;
       rectUntil = state.now + 0.5;
     }
@@ -1905,10 +2353,7 @@ function boot_ins(core, PG) {
 
   core.on('lang', () => {
     orbit.setAttribute('aria-label', t('ins.orbitAria'));
-    bindData(false);
-    fillNodes();
-    fillForecast(true);
-    bindRhr();
+    syncAll(false, true);
     rectDirty = true;
     const loc = core.i18n.locale();
     if (core.api.analysis && typeof core.api.analysis.trace === 'function') {
@@ -1917,9 +2362,7 @@ function boot_ins(core, PG) {
         .then(r => {
           if (r && r.ok && r.data) {
             liveTrace = r.data.trace || null;
-            if (isDiagObj(r.data.traceDiagnostics)) {
-              liveDiag = r.data.traceDiagnostics;
-            }
+            if (isDiagObj(r.data.traceDiagnostics)) liveDiag = r.data.traceDiagnostics;
             renderTrace(liveTrace, liveDiag);
             rectDirty = true;
           }
@@ -1940,27 +2383,43 @@ function boot_ins(core, PG) {
     lsy = 0;
     sv = 0;
     HP = 0;
+    lensFadeUntil = 0;
+    clearTimeout(skyFocusTm);
+    clearTimeout(linkPulseTm);
+    PG.classList.remove('is-sky-focus');
+    if (linkedEl) {
+      linkedEl.classList.remove('is-linked');
+      linkedEl = null;
+    }
     scrubTraceDrawer();
     closeRhrPop(true);
     closeV2Notes(true);
     const rawRhr = core.m.SIGNALS && core.m.SIGNALS.ppg_rhr ? core.m.SIGNALS.ppg_rhr : null;
-    const hasRhr = !!(
+    const keepRhr = !!(
       rawRhr &&
       Object.keys(rawRhr).some(k => {
         const rec = rawRhr[k];
         return rec && rec.accepted !== false && typeof rec.valueNum === 'number' && fin(rec.valueNum);
       })
     );
-    state.chart.resetRhr(!hasRhr);
-    if (!hasRhr && rhrSec) {
-      rhrSec.hidden = true;
-      rhrRect = null;
+    state.obsMode = 'cycle';
+    state.rhrMiniKey = '';
+    state.chart.resetRhr(!keepRhr);
+    if (!keepRhr) {
+      hasRhr = false;
+      if (rhrSec) {
+        rhrSec.hidden = true;
+        rhrSec.classList.remove('is-rhr-on');
+      }
+      if (obsSw) obsSw.hidden = true;
       $('#rhr-ht').textContent = '';
       $('#rhr-strip').textContent = '';
       $('#rhr-t1').textContent = '';
       $('#rhr-t2').textContent = '';
       $('#rhr-cap').textContent = '';
     }
+    setObsMode('cycle', { force: true });
+    lensFadeUntil = 0;
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('ins');
     root.style.setProperty('--hp', '0');
     rectDirty = true;
@@ -1978,10 +2437,7 @@ function boot_ins(core, PG) {
     wave,
     resetView,
     refresh: () => {
-      bindData(false);
-      fillNodes();
-      fillForecast(false);
-      bindRhr();
+      syncAll(false, false);
       res = 1;
       rectDirty = true;
       rectUntil = state.now + 0.5;
