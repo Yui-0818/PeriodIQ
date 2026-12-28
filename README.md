@@ -25,7 +25,7 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 ## Preview
 
 <div align="center">
-  <img src="assets/demo.gif" alt="PeriodIQ v4.0.0 Showcase Demo" width="820" />
+  <img src="assets/demo.gif" alt="PeriodIQ v4.1.0 Showcase Demo" width="820" />
 </div>
 
 ### Android
@@ -33,10 +33,14 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 <div align="center">
 <table>
   <tr>
-    <td align="center"><img src="assets/screenshots/android-today-dark.png" width="190" alt="Today · Astral Night" /><br /><sub><b>Today · Astral Night</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-today-light.png" width="190" alt="Today · Astral Day" /><br /><sub><b>Today · Astral Day</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-calendar-dark.png" width="190" alt="Calendar · Ovulation Window" /><br /><sub><b>Calendar · Ovulation Window</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-insights-dark.png" width="190" alt="Insights · Cycle Orb" /><br /><sub><b>Insights · Cycle Orb</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-today-dark.png" width="210" alt="Today · Astral Night" /><br /><sub><b>Today · Astral Night</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-today-light.png" width="210" alt="Today · Astral Day" /><br /><sub><b>Today · Astral Day</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-calendar-dark.png" width="210" alt="Calendar · Orbit Calibration" /><br /><sub><b>Calendar · Orbit Calibration</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/screenshots/android-ppg-dark.png" width="210" alt="Heart Rate · Optical PPG" /><br /><sub><b>Heart Rate · Optical PPG</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-insights-dark.png" width="210" alt="Insights · Hermite RHR" /><br /><sub><b>Insights · Hermite RHR</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-insights-trace-dark.png" width="210" alt="Insights · Prediction Trace" /><br /><sub><b>Insights · Prediction Trace</b></sub></td>
   </tr>
 </table>
 </div>
@@ -47,7 +51,7 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 <table>
   <tr>
     <td align="center"><img src="assets/screenshots/win-desktop-dark.png" width="420" alt="Windows Desktop · Astral Night" /><br /><sub><b>Adaptive Desktop Shell · Astral Night</b></sub></td>
-    <td align="center"><img src="assets/screenshots/win-desktop-light.png" width="420" alt="Windows Desktop · Astral Day" /><br /><sub><b>Statistical Insights · Astral Day</b></sub></td>
+    <td align="center"><img src="assets/screenshots/win-desktop-light.png" width="420" alt="Windows Desktop · Astral Day" /><br /><sub><b>Adaptive Desktop Shell · Astral Day</b></sub></td>
   </tr>
 </table>
 </div>

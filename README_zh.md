@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="PeriodIQ v4.1.0 Banner" width="100%" />
+<img src="assets/banner_zh.png" alt="PeriodIQ v4.1.0 Banner" width="100%" />
 
 <br />
 
@@ -25,7 +25,7 @@
 ## 界面预览
 
 <div align="center">
-  <img src="assets/demo.gif" alt="PeriodIQ v4.0.0 升级亮点演示" width="820" />
+  <img src="assets/demo_zh.gif" alt="PeriodIQ v4.1.0 升级亮点演示" width="820" />
 </div>
 
 ### Android 端
@@ -33,10 +33,14 @@
 <div align="center">
 <table>
   <tr>
-    <td align="center"><img src="assets/screenshots/android-today-dark.png" width="190" alt="今日 · 星穹夜" /><br /><sub><b>今日 · 星穹夜</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-today-light.png" width="190" alt="今日 · 星穹昼" /><br /><sub><b>今日 · 星穹昼</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-calendar-dark.png" width="190" alt="日历 · 排卵窗口" /><br /><sub><b>日历 · 排卵窗口</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-insights-dark.png" width="190" alt="洞察 · 统计星环" /><br /><sub><b>洞察 · 统计星环</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-today-dark.png" width="210" alt="今日 · 星穹夜" /><br /><sub><b>今日 · 星穹夜</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-today-light.png" width="210" alt="今日 · 星穹昼" /><br /><sub><b>今日 · 星穹昼</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-calendar-dark.png" width="210" alt="日历 · 轨道校准" /><br /><sub><b>日历 · 轨道校准</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/screenshots/android-ppg-dark.png" width="210" alt="心率观测 · 光学 PPG" /><br /><sub><b>心率观测 · 光学 PPG</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-insights-dark.png" width="210" alt="洞察 · 静息心率趋势" /><br /><sub><b>洞察 · 静息心率趋势</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-insights-trace-dark.png" width="210" alt="洞察 · 算法推算轨迹" /><br /><sub><b>洞察 · 算法推算轨迹</b></sub></td>
   </tr>
 </table>
 </div>
@@ -47,7 +51,7 @@
 <table>
   <tr>
     <td align="center"><img src="assets/screenshots/win-desktop-dark.png" width="420" alt="Windows 桌面 · 星穹夜" /><br /><sub><b>自适应桌面壳 · 星穹夜</b></sub></td>
-    <td align="center"><img src="assets/screenshots/win-desktop-light.png" width="420" alt="Windows 桌面 · 星穹昼" /><br /><sub><b>统计洞察视图 · 星穹昼</b></sub></td>
+    <td align="center"><img src="assets/screenshots/win-desktop-light.png" width="420" alt="Windows 桌面 · 星穹昼" /><br /><sub><b>自适应桌面壳 · 星穹昼</b></sub></td>
   </tr>
 </table>
 </div>
