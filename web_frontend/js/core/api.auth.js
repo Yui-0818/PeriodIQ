@@ -21,18 +21,34 @@ const applyVaultProfile = function applyVaultProfile(p, alwaysProfile) {
   const next = typeof p.nickname === 'string' ? p.nickname : '';
   const nextBday = p.birthday || null;
   const nextWeight = p.weightKg == null ? null : p.weightKg;
+  const nextTypical =
+    typeof p.typicalCycleDays === 'number' && isFinite(p.typicalCycleDays)
+      ? p.typicalCycleDays
+      : null;
+  const nextReg =
+    p.selfRegularity === 'regular' ||
+    p.selfRegularity === 'moderate' ||
+    p.selfRegularity === 'irregular'
+      ? p.selfRegularity
+      : null;
   const changed =
     core.profile.name !== next ||
     core.profile.birthday !== nextBday ||
-    core.profile.weightKg !== nextWeight;
+    core.profile.weightKg !== nextWeight ||
+    core.profile.typicalCycleDays !== nextTypical ||
+    core.profile.selfRegularity !== nextReg;
   core.profile.name = next;
   core.profile.birthday = nextBday;
   core.profile.weightKg = nextWeight;
+  core.profile.typicalCycleDays = nextTypical;
+  core.profile.selfRegularity = nextReg;
   AUTH.nickname = next;
   AUTH.user = {
     nickname: next,
     birthday: core.profile.birthday,
     weightKg: core.profile.weightKg,
+    typicalCycleDays: core.profile.typicalCycleDays,
+    selfRegularity: core.profile.selfRegularity,
     createdAtUtc: p.createdAtUtc || null
   };
   if (alwaysProfile || changed) core.emit('profile');
@@ -65,7 +81,10 @@ const applyVaultStatus = function applyVaultStatus(status, opts) {
     AUTH.user = {
       nickname: nextNick,
       birthday: core.profile.birthday || null,
-      weightKg: core.profile.weightKg == null ? null : core.profile.weightKg
+      weightKg: core.profile.weightKg == null ? null : core.profile.weightKg,
+      typicalCycleDays:
+        core.profile.typicalCycleDays == null ? null : core.profile.typicalCycleDays,
+      selfRegularity: core.profile.selfRegularity || null
     };
     core.profile.name = nextNick;
   } else {
@@ -73,6 +92,8 @@ const applyVaultStatus = function applyVaultStatus(status, opts) {
     core.profile.name = '';
     core.profile.birthday = null;
     core.profile.weightKg = null;
+    core.profile.typicalCycleDays = null;
+    core.profile.selfRegularity = null;
   }
 
   if (!opt.silent && (opt.alwaysProfile || nickChanged)) {

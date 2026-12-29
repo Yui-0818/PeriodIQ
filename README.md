@@ -1,17 +1,17 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="PeriodIQ v4.0.0 Banner" width="100%" />
+<img src="assets/banner.png" alt="PeriodIQ v4.1.0 Banner" width="100%" />
 
 <br />
 
 # PeriodIQ
 
 **Private. Offline. Encrypted.**
-A local-first, zero-network cycle timepiece and statistical prediction app for **Android** and **Windows**.
+A local-first, zero-network cycle timepiece and dual-regime prediction app for **Android** and **Windows**.
 
-[![Release](https://img.shields.io/badge/Release-v4.0.0-111111)](#download)
-[![Android](https://img.shields.io/badge/Android-4.0.0%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#download)
-[![Windows](https://img.shields.io/badge/Windows-4.0.0%20(x64)-0078D6?logo=windows&logoColor=white)](#download)
+[![Release](https://img.shields.io/badge/Release-v4.1.0-111111)](#download)
+[![Android](https://img.shields.io/badge/Android-4.1.0%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#download)
+[![Windows](https://img.shields.io/badge/Windows-4.1.0%20(x64)-0078D6?logo=windows&logoColor=white)](#download)
 [![Encryption](https://img.shields.io/badge/Encryption-SQLCipher%20v4%20(sqlite3mc)-0F766E)](#security-and-architecture)
 [![Network](https://img.shields.io/badge/Network-Zero%20INTERNET%20Permission-18181B)](PRIVACY.md)
 [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-E11D48)](LICENSE)
@@ -25,7 +25,7 @@ A local-first, zero-network cycle timepiece and statistical prediction app for *
 ## Preview
 
 <div align="center">
-  <img src="assets/demo.gif" alt="PeriodIQ v4.0.0 Showcase Demo" width="820" />
+  <img src="assets/demo.gif" alt="PeriodIQ v4.1.0 Showcase Demo" width="820" />
 </div>
 
 ### Android
@@ -33,10 +33,14 @@ A local-first, zero-network cycle timepiece and statistical prediction app for *
 <div align="center">
 <table>
   <tr>
-    <td align="center"><img src="assets/screenshots/android-today-dark.png" width="190" alt="Today · Astral Night" /><br /><sub><b>Today · Astral Night</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-today-light.png" width="190" alt="Today · Astral Day" /><br /><sub><b>Today · Astral Day</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-calendar-dark.png" width="190" alt="Calendar · Ovulation Window" /><br /><sub><b>Calendar · Ovulation Window</b></sub></td>
-    <td align="center"><img src="assets/screenshots/android-insights-dark.png" width="190" alt="Insights · Cycle Orb" /><br /><sub><b>Insights · Cycle Orb</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-today-dark.png" width="210" alt="Today · Astral Night" /><br /><sub><b>Today · Astral Night</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-today-light.png" width="210" alt="Today · Astral Day" /><br /><sub><b>Today · Astral Day</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-calendar-dark.png" width="210" alt="Calendar · Orbit Calibration" /><br /><sub><b>Calendar · Orbit Calibration</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/screenshots/android-ppg-dark.png" width="210" alt="Heart Rate · Optical PPG" /><br /><sub><b>Heart Rate · Optical PPG</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-insights-dark.png" width="210" alt="Insights · Hermite RHR" /><br /><sub><b>Insights · Hermite RHR</b></sub></td>
+    <td align="center"><img src="assets/screenshots/android-insights-trace-dark.png" width="210" alt="Insights · Prediction Trace" /><br /><sub><b>Insights · Prediction Trace</b></sub></td>
   </tr>
 </table>
 </div>
@@ -47,7 +51,7 @@ A local-first, zero-network cycle timepiece and statistical prediction app for *
 <table>
   <tr>
     <td align="center"><img src="assets/screenshots/win-desktop-dark.png" width="420" alt="Windows Desktop · Astral Night" /><br /><sub><b>Adaptive Desktop Shell · Astral Night</b></sub></td>
-    <td align="center"><img src="assets/screenshots/win-desktop-light.png" width="420" alt="Windows Desktop · Astral Day" /><br /><sub><b>Statistical Insights · Astral Day</b></sub></td>
+    <td align="center"><img src="assets/screenshots/win-desktop-light.png" width="420" alt="Windows Desktop · Astral Day" /><br /><sub><b>Adaptive Desktop Shell · Astral Day</b></sub></td>
   </tr>
 </table>
 </div>
@@ -58,9 +62,9 @@ A local-first, zero-network cycle timepiece and statistical prediction app for *
 
 ## Why PeriodIQ?
 
-Most cycle trackers store sensitive health records on remote servers, bundle behavioral analytics, or require online accounts. **PeriodIQ v4.0.0 is engineered from the ground up so your data stays encrypted on your own device and never touches the network.**
+Most cycle trackers store sensitive health records on remote servers, bundle behavioral analytics, or require online accounts. **PeriodIQ v4.1.0 is engineered from the ground up so your data stays encrypted on your own device and never touches the network.**
 
-| Guarantee | PeriodIQ v4.0.0 | Typical Cloud Trackers |
+| Guarantee | PeriodIQ v4.1.0 | Typical Cloud Trackers |
 |---|---|---|
 | **Storage & Encryption** | 100% local SQLite encrypted at rest via `sqlite3mc` SQLCipher v4 + envelope DEK (`600,000` PBKDF2-HMAC-SHA256 rounds) | Remote cloud servers (often vendor-accessible) |
 | **Android Network Permission** | **None** (`INTERNET` omitted, `allowBackup="false"`, verified by Privacy Gate v2) | Full network & background sync |
@@ -80,9 +84,10 @@ Most cycle trackers store sensitive health records on remote servers, bundle beh
   - Envelope key derivation powered by **600,000-iteration PBKDF2-HMAC-SHA256** (Android NDK pure C JNI `libpiq_pbkdf2.so` with Conscrypt fallback; Windows `bcrypt.dll` FFI inside a background isolate).
   - No registration, usernames, or cloud tokens — just a local nickname and vault passcode. Optional **passcode-free view** requires dual-step strong confirmation; when disabled, cold launches and 300-second background timeouts lock immediately and synchronously scrub both kernel RAM and WebView DOM via `vault:locked`.
   - High-threshold 5-tap emergency wipe reset when locked (zero backdoor recovery) and lossless auto-migration from legacy v3 plaintext `app.db` (zero-overwrites and deletes legacy files after parity verification).
-- **Statistical Prediction Engine (`lib/domain/algo/`)**:
-  - Pure-Dart Bayesian shrinkage + exponential moving average (EMA) prediction engine with walk-forward backtest insights and full algorithmic trace output.
-  - Verified against **71 golden vectors** and **38 configuration constants** (numeric tolerance `<= 1e-9`, trace parity exact) via `test/algo/golden_vector_cli.dart`.
+- **PeriodIQ ML v2.0.0 Dual-Regime Prediction Engine (`lib/domain/algo/`)**:
+  - Dual-regime multi-signal architecture (`v2_layer12_cqr` default champion) with verified offline assets bundled under `assets/models/v2.0.0/` and 5-level Fail-Closed fallback to `AdaptiveV2` / `stat-v1`.
+  - Frozen v1 statistical parity preserved across **71 golden vectors** and **38 configuration constants** (`<= 1e-9` tolerance), plus **500 `adaptive_v2`**, **500 `hybrid` + 104 TreeSHAP**, **500 `v2_multimodal`**, and **100 PPG** golden vectors.
+  - Supports **6 optional, zero-hardware progressive-disclosure signals** protecting the 3-second core flow: skippable cold-start prior (`S1`), collapsible 1-tap disruptor flags (`#1`), silent relative weight shift (`#3`, zero height/BMI), zero-permission passive integer-offset timezone jump (`#4`, zero GPS), default-OFF 3-tier daily natural observation (`#5`), and default-OFF Android-only Camera2 rear-lens PPG morning check (`#6`, `SQI >= 0.75`, `40..110 bpm` Fail-Closed gate, 35s thermal cutoff, RAM-only scalar ROI, strict monochrome ring, hidden on Windows).
   - Strictly excludes abnormal intervals outside `7..90` days from summary statistics and preserves historical prediction actuals during import.
 - **Restrained, De-Gendered Cycle Language**:
   - Replaces legacy "safe period" / "fertile window" terminology across all three languages with restrained **ovulation window / ovulation day** markers, leaving routine days unmarked and keeping statistical descriptions non-reproductive.
@@ -107,10 +112,10 @@ Official pre-built binaries are distributed exclusively via **[GitHub Releases](
 
 | Platform | Version | Artifact | Requirements |
 |---|---|---|---|
-| **Android (arm64-v8a)** | `4.0.0` (`versionCode 40`) | `app-arm64-v8a-release.apk` | Android 8.0+ (API 26+), 64-bit ARM (recommended) |
-| **Android (armeabi-v7a)** | `4.0.0` (`versionCode 40`) | `app-armeabi-v7a-release.apk` | Android 8.0+ (API 26+), 32-bit ARM |
-| **Android (x86_64)** | `4.0.0` (`versionCode 40`) | `app-x86_64-release.apk` | Android 8.0+ (API 26+), x86_64 / emulators |
-| **Windows (x64 portable)** | `4.0.0` | `PeriodIQ-v4.0.0-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime |
+| **Android (arm64-v8a)** | `4.1.0` (`versionCode 41`) | `app-arm64-v8a-release.apk` | Android 8.0+ (API 26+), 64-bit ARM (recommended) |
+| **Android (armeabi-v7a)** | `4.1.0` (`versionCode 41`) | `app-armeabi-v7a-release.apk` | Android 8.0+ (API 26+), 32-bit ARM |
+| **Android (x86_64)** | `4.1.0` (`versionCode 41`) | `app-x86_64-release.apk` | Android 8.0+ (API 26+), x86_64 / emulators |
+| **Windows (x64 portable)** | `4.1.0` | `PeriodIQ-v4.1.0-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime |
 
 ### Verify Integrity
 
@@ -118,7 +123,7 @@ Always verify downloaded artifacts against `SHA256SUMS.txt` attached to the rele
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\PeriodIQ-v4.0.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\PeriodIQ-v4.1.0-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash
@@ -151,13 +156,14 @@ PeriodIQ-v4/
 ├─ web_frontend/            # Unified HTML/CSS/ES Module/Canvas UI + bundled Inter woff2 subsets
 ├─ lib/
 │  ├─ main.dart             # Headless kernel entrypoint
-│  ├─ core/                 # CalendarDate & Python-parity math primitives
-│  ├─ domain/               # Pure Dart entities, business gates, reminder planner & algo/ (7 modules)
-│  ├─ data/                 # sqlite3mc SQLCipher v4 DB, envelope crypto, JSON/CSV codec, AES-GCM snapshots, v3 migrator
-│  ├─ platform/             # Native abstractions (secure_store, crypto, file_io, reminder, sensor, storage, window, app_info)
+│  ├─ core/                 # CalendarDate, Python-parity math, SHA-256 & pure-Dart PPG processor
+│  ├─ domain/               # Pure Dart entities, business gates, reminder planner & algo/ (v1 + ML v2.0.0)
+│  ├─ data/                 # SQLCipher Schema v2, envelope crypto, JSON/CSV codec, AES-GCM snapshots, v3 migrator
+│  ├─ platform/             # Native abstractions (secure_store, crypto, file_io, ppg, reminder, sensor, storage, window, app_info)
 │  ├─ app/                  # Headless Riverpod kernel providers, state notifiers & trilingual localizations
-│  └─ bridge/               # In-process BridgeDispatcher (52 RPC methods / 9 namespaces) & HeadlessBridgeHost
-├─ android/                 # Kotlin WebViewAssetLoader host, NDK pure C libpiq_pbkdf2.so, SAF, reminders & Privacy Gate v2
+│  └─ bridge/               # In-process BridgeDispatcher (62 RPC methods / 5 events) & HeadlessBridgeHost
+├─ assets/models/v2.0.0/    # Verified offline ML v2.0.0 runtime assets (SHA-256 locked)
+├─ android/                 # Kotlin WebViewAssetLoader host, Camera2 opt-in PPG (CAMERA required=false), NDK libpiq_pbkdf2.so, SAF, reminders & Privacy Gate v2
 ├─ windows/                 # Win32/DWM frameless shell, WebView2 virtual host, tray resident & BCrypt FFI channels
 ├─ design/logos/            # Brand master icon assets
 └─ test/                    # Architecture, privacy, i18n, bridge, data, platform & 71 golden vector tests

@@ -73,8 +73,26 @@ final class HeadlessBridgeHost {
       HeadlessKernelBinding.ensureInitialized();
     }
 
-    final ProviderContainer resolvedContainer =
-        container ?? ProviderContainer();
+    String? bundledCalibratorJson;
+    if (container == null) {
+      try {
+        bundledCalibratorJson =
+            await rootBundle.loadString('assets/models/v2.0.0/calibrator_v2.json');
+      } catch (_) {
+        // Fail-Closed: falls back cleanly to uncalibrated PeriodiqV2Engine().
+        bundledCalibratorJson = null;
+      }
+    }
+
+    final ProviderContainer resolvedContainer = container ??
+        ProviderContainer(
+          overrides: [
+            if (bundledCalibratorJson != null)
+              bundledCalibratorV2JsonProvider.overrideWithValue(
+                bundledCalibratorJson,
+              ),
+          ],
+        );
     final bool resolvedOwnsContainer = ownsContainer ?? (container == null);
 
     try {

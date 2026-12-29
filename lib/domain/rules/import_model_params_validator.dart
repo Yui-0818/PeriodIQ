@@ -29,6 +29,13 @@ abstract final class ImportModelParamsValidator {
     AlgoConfig.modelVersionCold1,
     AlgoConfig.modelVersionCold2,
     AlgoConfig.modelVersionBayesian,
+    'v2_layer12_cqr',
+    'hybrid_mq_v2_signal_aware',
+    'adaptive-v2.0.0',
+    'adaptive-v2-coldstart',
+    'adaptive-v2-fallback',
+    'stat-v1-emergency',
+    'hybrid-mq-v1.0.0',
     'unknown',
   };
 

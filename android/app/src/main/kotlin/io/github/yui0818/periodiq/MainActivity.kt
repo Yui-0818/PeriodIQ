@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -47,7 +48,11 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.ArrayDeque
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebMessagePortCompat
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
@@ -90,6 +95,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private var fileIoHandler: FileIoHandler? = null
     private var tiltSensorHandler: TiltSensorHandler? = null
     private var reminderHandler: ReminderHandler? = null
+    private var ppgCameraHandler: PpgCameraHandler? = null
 
     private lateinit var rootView: FrameLayout
     private lateinit var webView: WebView
@@ -111,6 +117,16 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private var lastNightMode: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
     private var currentThemeMode: String = "astral_night"
     private var currentIsDark: Boolean = true
+    private var tiltHostPort: WebMessagePortCompat? = null
+    private val tiltDispatchPending = AtomicBoolean(false)
+    @Volatile
+    private var pendingTiltX: Double = 0.0
+    @Volatile
+    private var pendingTiltY: Double = 0.0
+    private val tiltPushRunnable = Runnable {
+        tiltDispatchPending.set(false)
+        emitTiltOnMain(pendingTiltX, pendingTiltY)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -122,6 +138,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         currentIsDark = resolveDarkTheme(bootPrefs.themeId, systemDark)
 
         configureEdgeToEdge()
+        requestHighRefreshRate()
 
         rootView = FrameLayout(this)
         setContentView(rootView)
@@ -138,6 +155,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
         startHeadlessEngine()
         setupInsets()
+        ViewCompat.requestApplyInsets(webView)
         setupAssetLoader()
         configureWebView(bootPrefs, systemDark)
         registerBackDispatcher()
@@ -148,20 +166,79 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
     private fun configureEdgeToEdge() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        @Suppress("DEPRECATION")
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION,
+        )
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             @Suppress("DEPRECATION")
-            window.statusBarColor = Color.TRANSPARENT
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = Color.TRANSPARENT
+            window.navigationBarDividerColor = Color.TRANSPARENT
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
+        }
+    }
+
+    private fun requestHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                @Suppress("DEPRECATION")
+                display ?: windowManager.defaultDisplay
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return@runCatching
+
+            val currentMode = activeDisplay.mode ?: return@runCatching
+            val supported = activeDisplay.supportedModes ?: return@runCatching
+            val best = supported
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: return@runCatching
+
+            val attrs = window.attributes
+            if (attrs.preferredDisplayModeId != best.modeId ||
+                attrs.preferredRefreshRate != best.refreshRate
+            ) {
+                window.attributes = attrs.apply {
+                    preferredDisplayModeId = best.modeId
+                    preferredRefreshRate = best.refreshRate
+                }
+            }
         }
     }
 
     private fun applyHostThemeSurface(isDark: Boolean) {
         val bgColor = if (isDark) Color.BLACK else Color.WHITE
         window.setBackgroundDrawable(ColorDrawable(bgColor))
+        window.decorView.setBackgroundColor(bgColor)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         if (::rootView.isInitialized) {
             rootView.setBackgroundColor(bgColor)
         }
@@ -190,6 +267,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             onTiltSample = { x, y -> pushTilt(x, y) }
         }
         reminderHandler = ReminderHandler(this, messenger)
+        ppgCameraHandler = PpgCameraHandler(this, messenger)
 
         val channel = MethodChannel(messenger, BRIDGE_CHANNEL)
         channel.setMethodCallHandler(this)
@@ -348,6 +426,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                closeTiltPort()
                 currentPageUrl = url
                 pageLoaded = false
                 lastImeVisible = null
@@ -357,6 +436,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             override fun onPageFinished(view: WebView, url: String) {
                 currentPageUrl = url
                 pageLoaded = true
+                setupTiltMessagePort()
                 lastInsets?.let { pushInsetsAndIme(it) }
                 pendingNavTarget?.let { target ->
                     pendingNavTarget = null
@@ -563,18 +643,60 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
-    private fun pushTilt(x: Double, y: Double) {
-        if (!::webView.isInitialized || !pageLoaded) return
-        val call = {
-            if (::webView.isInitialized && pageLoaded) {
-                webView.evaluateJavascript("window.__piqTilt&&window.__piqTilt($x,$y);", null)
+    private fun setupTiltMessagePort() {
+        closeTiltPort()
+        if (!::webView.isInitialized || !isTrustedOrigin(currentPageUrl)) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
+        ) {
+            return
+        }
+        runCatching {
+            val ports = WebViewCompat.createWebMessageChannel(webView)
+            if (ports.size >= 2) {
+                tiltHostPort = ports[0]
+                WebViewCompat.postWebMessage(
+                    webView,
+                    WebMessageCompat("piq:tilt-port", arrayOf(ports[1])),
+                    Uri.parse(ORIGIN),
+                )
             }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            call()
-        } else {
-            mainHandler.post(call)
+    }
+
+    private fun closeTiltPort() {
+        val port = tiltHostPort
+        tiltHostPort = null
+        if (port != null) {
+            runCatching { port.close() }
         }
+    }
+
+    private fun pushTilt(x: Double, y: Double) {
+        if (!::webView.isInitialized || !pageLoaded) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            tiltDispatchPending.set(false)
+            emitTiltOnMain(x, y)
+        } else {
+            pendingTiltX = x
+            pendingTiltY = y
+            if (tiltDispatchPending.compareAndSet(false, true)) {
+                mainHandler.post(tiltPushRunnable)
+            }
+        }
+    }
+
+    private fun emitTiltOnMain(x: Double, y: Double) {
+        if (!::webView.isInitialized || !pageLoaded) return
+        val port = tiltHostPort
+        if (port != null) {
+            val msg = String.format(Locale.US, "%.3f,%.3f", x, y)
+            runCatching { port.postMessage(WebMessageCompat(msg)) }
+            return
+        }
+        val rx = String.format(Locale.US, "%.3f", x)
+        val ry = String.format(Locale.US, "%.3f", y)
+        webView.evaluateJavascript("window.__piqTilt&&window.__piqTilt($rx,$ry);", null)
     }
 
     private fun dispatchNavTarget(target: String) {
@@ -707,6 +829,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
     override fun onStart() {
         super.onStart()
+        requestHighRefreshRate()
         if (::webView.isInitialized) {
             webView.onResume()
         }
@@ -716,7 +839,26 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        requestHighRefreshRate()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            requestHighRefreshRate()
+            applyHostThemeSurface(currentIsDark)
+        }
+    }
+
+    override fun onPause() {
+        ppgCameraHandler?.onHostPause()
+        super.onPause()
+    }
+
     override fun onStop() {
+        ppgCameraHandler?.onHostPause()
         if (bridgeReady) {
             bridgeChannel?.invokeMethod("hostLifecycle", "paused")
         }
@@ -775,11 +917,16 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         if (reminderHandler?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
             return
         }
+        if (ppgCameraHandler?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
+            return
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        tiltDispatchPending.set(false)
+        closeTiltPort()
         pendingRpcQueue.clear()
         bridgeReady = false
         pageLoaded = false
@@ -804,6 +951,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         tiltSensorHandler = null
         reminderHandler?.shutdown()
         reminderHandler = null
+        ppgCameraHandler?.shutdown()
+        ppgCameraHandler = null
         flutterEngine?.destroy()
         flutterEngine = null
         super.onDestroy()

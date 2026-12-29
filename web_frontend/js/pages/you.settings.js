@@ -64,16 +64,76 @@ const YouSettings = (core, PG, state) => {
 
   // ---------- Android tilt parallax (#tilt-row)
   const tiltRow = state.$('#tilt-row'),
-    tiltBtn = state.$('#s-tilt');
+    tiltBtn = state.$('#s-tilt'),
+    tiltInfoBtn = state.$('#tilt-info-btn'),
+    tiltInfoPop = state.$('#tilt-info-pop');
+
+  function closeTiltInfo(instant) {
+    if (!tiltInfoPop) return;
+    if (instant || tiltInfoPop.hidden) {
+      if (tiltInfoBtn) tiltInfoBtn.setAttribute('aria-expanded', 'false');
+      if (typeof tiltInfoPop.getAnimations === 'function') {
+        try {
+          tiltInfoPop.getAnimations().forEach(a => {
+            a.onfinish = null;
+            a.cancel();
+          });
+        } catch (_) {}
+      }
+      tiltInfoPop.hidden = true;
+      tiltInfoPop.style.clipPath = '';
+      tiltInfoPop.style.opacity = '';
+      tiltInfoPop.style.transform = '';
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(tiltInfoPop, false, {
+        trigger: tiltInfoBtn,
+        tier: 'popover',
+        durOpen: 680,
+        durClose: 580,
+        mobDurOpen: 700,
+        mobDurClose: 600
+      });
+    } else {
+      if (tiltInfoBtn) tiltInfoBtn.setAttribute('aria-expanded', 'false');
+      tiltInfoPop.hidden = true;
+    }
+  }
 
   function paintTilt() {
     if (!tiltRow || !tiltBtn) return;
     const supported = !!(core.platform && core.platform.has('supportsTiltSensor'));
     tiltRow.hidden = !supported;
-    if (supported) {
-      const dp = core.api.devicePrefs();
-      tiltBtn.setAttribute('aria-checked', dp.tiltParallaxEnabled !== false ? 'true' : 'false');
+    if (!supported) {
+      closeTiltInfo(true);
+      return;
     }
+    const dp = core.api.devicePrefs();
+    tiltBtn.setAttribute('aria-checked', dp.tiltParallaxEnabled !== false ? 'true' : 'false');
+  }
+
+  if (tiltInfoBtn && tiltInfoPop) {
+    tiltInfoBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      const nextOpen = tiltInfoPop.hidden || tiltInfoBtn.getAttribute('aria-expanded') !== 'true';
+      const p = state.pos(tiltInfoBtn);
+      state.wave(p.x, p.y);
+      core.buzz(4);
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        PIQMotion.disclosure(tiltInfoPop, nextOpen, {
+          trigger: tiltInfoBtn,
+          tier: 'popover',
+          durOpen: 680,
+          durClose: 580,
+          mobDurOpen: 700,
+          mobDurClose: 600
+        });
+      } else {
+        tiltInfoPop.hidden = !nextOpen;
+        tiltInfoBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      }
+    });
   }
 
   if (tiltBtn) {
@@ -531,7 +591,9 @@ const YouSettings = (core, PG, state) => {
 
   paintTilt();
   try {
-    core.on('model', paintTilt);
+    core.on('model', () => {
+      paintTilt();
+    });
   } catch (_) {}
 
   return {
@@ -540,6 +602,7 @@ const YouSettings = (core, PG, state) => {
       paintTilt();
       syncLang();
     },
+    closeTiltInfo,
     selDays,
     dials
   };

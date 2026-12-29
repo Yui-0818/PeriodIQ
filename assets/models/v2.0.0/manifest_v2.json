@@ -1,0 +1,233 @@
+{
+  "bundle_schema_version": "2.0.0",
+  "model_id": "hybrid_mq_v2_signal_aware",
+  "model_version": "2.0.0",
+  "engine_id": "hybrid_edge_ai_v2",
+  "base_engine_id": "statistical_adaptive_v2_enhanced",
+  "min_host_domain_semver": "4.1.0",
+  "max_host_domain_major": 4,
+  "dual_regime_threshold_n": 6,
+  "signal_aware_only": true,
+  "default_production_mode": "v2_layer12_cqr",
+  "tree_spec": {
+    "family": "catboost_oblivious",
+    "quantiles": [
+      0.1,
+      0.5,
+      0.9
+    ],
+    "num_trees": 100,
+    "depth": 5,
+    "threshold_dtype": "float32",
+    "leaf_dtype": "float32",
+    "split_operator": "gt_f32",
+    "bit_order": "lsb_depth_0",
+    "has_leaf_weights": true
+  },
+  "feature_schema": [
+    {
+      "slot": 0,
+      "key": "stat.lag1_dev",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "recent_rhythm",
+      "fallback_value": null
+    },
+    {
+      "slot": 1,
+      "key": "stat.sd_raw_eb",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "variability",
+      "fallback_value": null
+    },
+    {
+      "slot": 2,
+      "key": "stat.cld_med",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "variability",
+      "fallback_value": null
+    },
+    {
+      "slot": 3,
+      "key": "stat.n_eff",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "history_depth",
+      "fallback_value": null
+    },
+    {
+      "slot": 4,
+      "key": "stat.anom_rate",
+      "source": "statistical_state",
+      "signal_kind": "numeric",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "variability",
+      "fallback_value": null
+    },
+    {
+      "slot": 5,
+      "key": "profile.age_years",
+      "source": "profile",
+      "signal_kind": "numeric",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "age_prior",
+      "fallback_value": null
+    },
+    {
+      "slot": 6,
+      "key": "profile.age_is_missing",
+      "source": "profile",
+      "signal_kind": "flag",
+      "required": true,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "zero_one",
+      "family": "age_prior",
+      "fallback_value": 1.0
+    },
+    {
+      "slot": 7,
+      "key": "profile.self_regularity_code",
+      "source": "onboarding_prior",
+      "signal_kind": "category",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "onboarding_prior",
+      "fallback_value": null
+    },
+    {
+      "slot": 8,
+      "key": "cycle.recent_disruptor_rate",
+      "source": "cycle_disruptors",
+      "signal_kind": "numeric",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "disruptors",
+      "fallback_value": null
+    },
+    {
+      "slot": 9,
+      "key": "weight.delta_90d_pct",
+      "source": "weight_logs",
+      "signal_kind": "numeric",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "metabolic_shift",
+      "fallback_value": null
+    },
+    {
+      "slot": 10,
+      "key": "phone.tz_shift_hours",
+      "source": "timezone_obs",
+      "signal_kind": "numeric",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "circadian_shift",
+      "fallback_value": null
+    },
+    {
+      "slot": 11,
+      "key": "signal.mucus_peak_cd",
+      "source": "cervical_mucus",
+      "signal_kind": "numeric",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "ovulation_mucus",
+      "fallback_value": null
+    },
+    {
+      "slot": 12,
+      "key": "signal.ppg_rhr_luteal_delta",
+      "source": "ppg_rhr",
+      "signal_kind": "numeric",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "nan",
+      "family": "ovulation_ppg",
+      "fallback_value": null
+    },
+    {
+      "slot": 13,
+      "key": "signal.active_modality_mask",
+      "source": "derived_mask",
+      "signal_kind": "flag",
+      "required": false,
+      "nan_treatment": "AsFalse",
+      "missing_encoding": "zero_bitmask",
+      "family": "modality_meta",
+      "fallback_value": 0.0
+    }
+  ],
+  "calibration_summary": {
+    "method": "hybrid_mondrian_scaled_two_sided_cqr_r",
+    "bucket_feature": "stat.sd_raw_eb",
+    "num_buckets": 3,
+    "target_coverage": 0.8,
+    "dual_regime_gate": "hard_n6",
+    "signal_aware_only": true,
+    "non_shrinking_min_users": 15
+  },
+  "artifacts": {
+    "weights_file": "weights_v2.piqb",
+    "weights_size_bytes": 47808,
+    "weights_sha256": "965469bd3b0b9f519012753f34720197c75b5a99c7b2ea1c5f8493bc3b89f8a8",
+    "calibrator_file": "calibrator_v2.json",
+    "calibrator_catboost_file": "calibrator_catboost_v2.json"
+  },
+  "canary_self_test": {
+    "input_f32": [
+      -1.5,
+      2.8,
+      2.0,
+      6.0,
+      0.05,
+      29.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      14.0,
+      0.0,
+      0.0
+    ],
+    "expected_raw_q": [
+      -3.2324703698031954,
+      -0.04153556692835991,
+      3.9444928463562974
+    ],
+    "tolerance": 1e-12
+  },
+  "provenance": {
+    "clean_room_verified": true,
+    "real_sources": [
+      "utah_creighton_cc_by_nc_3_0"
+    ],
+    "synthetic_sources": [
+      "multimodal_biphasic_sim_v2"
+    ],
+    "exported_utc": "2026-12-25T14:25:00Z"
+  }
+}

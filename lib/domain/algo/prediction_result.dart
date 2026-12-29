@@ -280,11 +280,34 @@ bool _stepListEquals(
   return true;
 }
 
+bool _valueEquals(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_valueEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) ||
+          !_valueEquals(entry.value, b[entry.key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return a == b;
+}
+
 bool _mapEquals(Map<String, Object?> a, Map<String, Object?> b) {
   if (identical(a, b)) return true;
   if (a.length != b.length) return false;
   for (final entry in a.entries) {
-    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+    if (!b.containsKey(entry.key) ||
+        !_valueEquals(entry.value, b[entry.key])) {
       return false;
     }
   }

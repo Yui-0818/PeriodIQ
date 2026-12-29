@@ -72,10 +72,115 @@ const scrubOnLock = function scrubOnLock(reason) {
     }
   } catch (_) {}
 
-  // 4) Close all open sheets, dialogs, and import overlays synchronously.
+  // 4) Close all open sheets, dialogs, PPG capture overlay, and import overlays synchronously.
   try {
+    if (typeof core !== 'undefined' && core.ppg && typeof core.ppg.scrub === 'function') {
+      core.ppg.scrub();
+    }
+    const tzBanner = document.getElementById('tz-banner');
+    if (tzBanner) tzBanner.hidden = true;
+    const tzRow = document.getElementById('tz-row');
+    if (tzRow) tzRow.hidden = true;
+    const overdueRow = document.getElementById('overdue-row');
+    if (overdueRow) overdueRow.hidden = true;
+    const driftBtn = document.getElementById('drift-trigger');
+    if (driftBtn) {
+      driftBtn.hidden = true;
+      driftBtn.setAttribute('aria-expanded', 'false');
+    }
+    const todayLogBtn = document.getElementById('today-log-btn');
+    if (todayLogBtn) todayLogBtn.dataset.logged = 'false';
+    const todayLogNum = document.getElementById('today-log-num');
+    if (todayLogNum) todayLogNum.textContent = '';
+    const ppgWrap = document.getElementById('ppg-entry-wrap');
+    if (ppgWrap) ppgWrap.hidden = true;
+    const ppgBtn = document.getElementById('ppg-trigger');
+    if (ppgBtn) {
+      ppgBtn.hidden = true;
+      ppgBtn.dataset.measured = 'false';
+    }
+    const ppgBpmNum = document.getElementById('ppg-bpm-num');
+    if (ppgBpmNum) {
+      ppgBpmNum.hidden = true;
+      ppgBpmNum.textContent = '';
+    }
+    const k1Overdue = document.getElementById('k1-overdue-cta');
+    if (k1Overdue) k1Overdue.hidden = true;
+    const k1Prior = document.getElementById('k1-prior-note');
+    if (k1Prior) k1Prior.hidden = true;
+    const dBox = document.getElementById('disrupt-box');
+    if (dBox) dBox.hidden = true;
+    const dPanel = document.getElementById('disrupt-panel');
+    if (dPanel) dPanel.hidden = true;
+    const dToggle = document.getElementById('disrupt-toggle');
+    if (dToggle) dToggle.setAttribute('aria-expanded', 'false');
+    document.querySelectorAll('.d-pill').forEach(el => el.setAttribute('aria-pressed', 'false'));
+    const mBox = document.getElementById('mucus-box');
+    if (mBox) mBox.hidden = true;
+    const mTog = document.getElementById('mucus-tog');
+    if (mTog) mTog.setAttribute('aria-pressed', 'false');
+    const mGx = document.getElementById('mucus-gx');
+    if (mGx) mGx.classList.remove('on');
+    const mPop = document.getElementById('mucus-info-pop');
+    if (mPop) mPop.hidden = true;
+    const mBtn = document.getElementById('mucus-info-btn');
+    if (mBtn) mBtn.setAttribute('aria-expanded', 'false');
+    const orbPanel = document.getElementById('orb-cal-panel');
+    if (orbPanel) orbPanel.hidden = true;
+    const orbBtn = document.getElementById('orb-cal-btn');
+    if (orbBtn) {
+      orbBtn.setAttribute('aria-expanded', 'false');
+      orbBtn.classList.remove('is-set');
+    }
+    const ppgOptPop = document.getElementById('ppg-optin-info-pop');
+    if (ppgOptPop) ppgOptPop.hidden = true;
+    const ppgOptBtn = document.getElementById('ppg-optin-info-btn');
+    if (ppgOptBtn) ppgOptBtn.setAttribute('aria-expanded', 'false');
+    const tiltPop = document.getElementById('tilt-info-pop');
+    if (tiltPop) tiltPop.hidden = true;
+    const tiltBtn = document.getElementById('tilt-info-btn');
+    if (tiltBtn) tiltBtn.setAttribute('aria-expanded', 'false');
+    const trBtn = document.getElementById('x-trace-btn');
+    if (trBtn) trBtn.setAttribute('aria-expanded', 'false');
+    const trBody = document.getElementById('x-trace-body');
+    if (trBody) {
+      trBody.hidden = true;
+      trBody.textContent = '';
+    }
+    document.querySelectorAll('.mucus-seg').forEach(el => el.setAttribute('aria-pressed', 'false'));
+    document.querySelectorAll('[data-s1-days], [data-s1-reg]').forEach(el => el.setAttribute('aria-pressed', 'false'));
+    const insNotesBtn = document.getElementById('ins-v2-btn');
+    if (insNotesBtn) {
+      insNotesBtn.hidden = true;
+      insNotesBtn.setAttribute('aria-expanded', 'false');
+    }
+    const insNotes = document.getElementById('ins-v2-notes');
+    if (insNotes) {
+      insNotes.hidden = true;
+      insNotes.textContent = '';
+    }
+    const rhrSec = document.getElementById('ins-rhr-sec');
+    if (rhrSec) rhrSec.hidden = true;
+    const rhrPop = document.getElementById('rhr-info-pop');
+    if (rhrPop) rhrPop.hidden = true;
+    const rhrInfoBtn = document.getElementById('rhr-info-btn');
+    if (rhrInfoBtn) rhrInfoBtn.setAttribute('aria-expanded', 'false');
+    ['rhr-ht', 'rhr-strip', 'rhr-t1', 'rhr-t2', 'rhr-cap'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = '';
+    });
+    const rhrTip = document.getElementById('rhr-tip');
+    if (rhrTip) rhrTip.classList.add('x-off');
+    const rhrCv = document.getElementById('rhr-chart');
+    if (rhrCv && rhrCv.getContext) {
+      const rc = rhrCv.getContext('2d');
+      if (rc) {
+        rc.setTransform(1, 0, 0, 1, 0, 0);
+        rc.clearRect(0, 0, rhrCv.width, rhrCv.height);
+      }
+    }
     const dpw = document.getElementById('dpw');
-    if (dpw) dpw.classList.remove('open');
+    if (dpw) dpw.classList.remove('open', 'dp-closing');
     const cf = document.getElementById('cf');
     if (cf) {
       cf.hidden = true;
@@ -185,6 +290,8 @@ if (typeof PIQCore !== 'undefined' && PIQCore && typeof PIQCore.onEvent === 'fun
 
 // ================= pages: lazy boot, run/pause, scrolling, staggered prewarm =================
 let pwTm = 0,
+  pwIdle = 0,
+  lastNavAt = 0,
   lastW = innerWidth,
   imeHost = false,
   imeFocus = false,
@@ -234,18 +341,34 @@ const canPrewarm = () => {
   if (document.hidden || trans || document.documentElement.classList.contains('piq-boot')) {
     return false;
   }
+  if (performance.now() - lastNavAt < 1050) return false;
   const g = document.getElementById('pg-auth');
   return !(g && g.classList.contains('x-on'));
 };
-const schedulePrewarm = (delay = 400) => {
+const cancelPrewarm = () => {
   clearTimeout(pwTm);
+  pwTm = 0;
+  if (pwIdle && typeof window.cancelIdleCallback === 'function') {
+    window.cancelIdleCallback(pwIdle);
+  }
+  pwIdle = 0;
+};
+const schedulePrewarm = (delay = 650) => {
+  cancelPrewarm();
+  if (!pages.some(p => !p.booted)) return;
   pwTm = setTimeout(() => {
+    pwTm = 0;
     const idle = window.requestIdleCallback
-      ? cb => requestIdleCallback(cb, { timeout: 300 })
-      : cb => setTimeout(cb, 16);
+      ? cb => {
+          pwIdle = requestIdleCallback(cb, { timeout: 600 });
+        }
+      : cb => {
+          pwTm = setTimeout(cb, 32);
+        };
     const step = () => {
+      pwIdle = 0;
       if (!canPrewarm()) {
-        if (pages.some(p => !p.booted)) schedulePrewarm(450);
+        if (pages.some(p => !p.booted)) schedulePrewarm(700);
         return;
       }
       const p = pages.find(q => !q.booted);
@@ -266,9 +389,9 @@ const schedulePrewarm = (delay = 400) => {
       try {
         boot(p);
         p.api && p.api.size && p.api.size();
-        p._visSized = false;
-        p._sw = 0;
-        p._sh = 0;
+        p._sw = innerWidth;
+        p._sh = innerHeight;
+        p._visSized = p.el.offsetWidth > 0 && p.el.offsetHeight > 0;
       } finally {
         setRun(p, false);
         p.el.style.display = prev.disp;
@@ -278,7 +401,7 @@ const schedulePrewarm = (delay = 400) => {
         p.el.style.pointerEvents = prev.pe;
         p.el.style.zIndex = prev.z;
       }
-      if (pages.some(q => !q.booted)) pwTm = setTimeout(() => idle(step), 180);
+      if (pages.some(q => !q.booted)) pwTm = setTimeout(() => idle(step), 320);
     };
     idle(step);
   }, delay);
@@ -296,13 +419,59 @@ on('auth', a => {
         }
       } catch (_) {}
     }
+    if (
+      typeof core !== 'undefined' &&
+      core.api &&
+      core.api.signals &&
+      typeof core.api.signals.reportTimezone === 'function'
+    ) {
+      core.api.signals
+        .reportTimezone(-new Date().getTimezoneOffset())
+        .then(res => {
+          if (res && res.ok && res.data && res.data.promptPending) {
+            core.api.hydrate().then(() => commit('api'), () => {});
+          }
+        })
+        .catch(() => {});
+    }
     schedulePrewarm(400);
   }
 });
 on('model', () => schedulePrewarm(400));
 window.__piqTilt = function (x, y) {
-  if (!reduce && !document.hidden) emit('tilt', { x, y });
+  if (!reduce && !document.hidden && !trans) emit('tilt', { x, y });
 };
+let tiltPort = null;
+const isTrustedTiltOrigin = o => {
+  if (!o || o === 'null' || o === window.location.origin) return true;
+  try {
+    const u = new URL(o);
+    return u.protocol === 'https:' && u.hostname === 'appassets.androidplatform.net';
+  } catch (_) {
+    return false;
+  }
+};
+window.addEventListener('message', e => {
+  if (!e || e.data !== 'piq:tilt-port' || !e.ports || !e.ports[0]) return;
+  if (!isTrustedTiltOrigin(e.origin)) return;
+  if (tiltPort) {
+    try {
+      tiltPort.onmessage = null;
+      tiltPort.close();
+    } catch (_) {}
+  }
+  tiltPort = e.ports[0];
+  tiltPort.onmessage = msg => {
+    const raw = msg && msg.data;
+    if (typeof raw !== 'string') return;
+    const sep = raw.indexOf(',');
+    if (sep <= 0 || sep >= raw.length - 1) return;
+    const x = Number(raw.slice(0, sep));
+    const y = Number(raw.slice(sep + 1));
+    if (Number.isFinite(x) && Number.isFinite(y)) window.__piqTilt(x, y);
+  };
+  if (typeof tiltPort.start === 'function') tiltPort.start();
+});
 
 const register = function register(defs) {
   defs.forEach(d => {
@@ -428,6 +597,23 @@ document.addEventListener('visibilitychange', () => {
     if (m && typeof m.syncToday === 'function' && m.syncToday()) {
       commit('api');
     }
+    if (
+      typeof core !== 'undefined' &&
+      core.api &&
+      core.api.auth &&
+      core.api.auth.state().authed &&
+      core.api.signals &&
+      typeof core.api.signals.reportTimezone === 'function'
+    ) {
+      core.api.signals
+        .reportTimezone(-new Date().getTimezoneOffset())
+        .then(res => {
+          if (res && res.ok && res.data && res.data.promptPending) {
+            core.api.hydrate().then(() => commit('api'), () => {});
+          }
+        })
+        .catch(() => {});
+    }
   }
 });
 
@@ -457,8 +643,8 @@ const nav = function nav(to, opt = {}) {
           })()
         : null);
     if (p) {
-      fxAdd({ type: 'ring', x: p.x, y: p.y, dur: 680 });
-      fxAdd({ type: 'bloom', x: p.x, y: p.y, dur: 520 });
+      fxAdd({ type: 'ring', x: p.x, y: p.y, dur: 960 });
+      fxAdd({ type: 'bloom', x: p.x, y: p.y, dur: 760 });
       wave(p.x, p.y);
     }
     buzz(5);
@@ -468,6 +654,8 @@ const nav = function nav(to, opt = {}) {
     PIQPerf.markNavStart();
     PIQPerf.setTransitioning(true);
   }
+  lastNavAt = performance.now();
+  cancelPrewarm();
   if (isTxt(document.activeElement)) {
     try {
       document.activeElement.blur();
@@ -486,33 +674,46 @@ const nav = function nav(to, opt = {}) {
   out.scroll = window.scrollY;
   inn.scroll = 0;
   setRun(out, false);
-  out.api.setSY(out.scroll);
-  out.pgi.style.transform = `translate3d(0,${-out.scroll}px,0)`;
-  out.el.classList.remove('cur');
-  out.el.classList.add('leaving');
-  inn.el.classList.add('entering');
-  inn.pgi.style.transform = '';
-  if (mob && !reduce) inn.el.style.opacity = '0';
-  if (!inn.booted) {
-    boot(inn);
-    inn._visSized = false;
-  } else setRun(inn, true);
-  if (opt.date == null && inn._needsReset && inn.api && inn.api.resetView) {
-    inn.api.resetView();
-    inn._needsReset = false;
-  }
-  if (!inn._visSized || inn._sw !== innerWidth || inn._sh !== innerHeight) {
-    inn.api.size();
-    if (inn.el.offsetWidth > 0 && inn.el.offsetHeight > 0) {
-      inn._visSized = true;
-      inn._sw = innerWidth;
-      inn._sh = innerHeight;
+  try {
+    out.api.setSY(out.scroll);
+    out.pgi.style.transform = `translate3d(0,${-out.scroll}px,0)`;
+    out.el.classList.remove('cur');
+    out.el.classList.add('leaving');
+    inn.el.classList.add('entering');
+    inn.pgi.style.transform = '';
+    if (mob && !reduce) inn.el.style.opacity = '0';
+    if (!inn.booted) {
+      boot(inn);
+      inn._visSized = false;
+    } else setRun(inn, true);
+    if (opt.date == null && inn._needsReset && inn.api && inn.api.resetView) {
+      inn.api.resetView();
+      inn._needsReset = false;
     }
-  }
-  inn.api.setSY(0);
-  if (inn.dirty) {
-    inn.dirty = false;
-    inn.api.refresh();
+    if (!inn._visSized || inn._sw !== innerWidth || inn._sh !== innerHeight) {
+      inn.api.size();
+      if (inn.el.offsetWidth > 0 && inn.el.offsetHeight > 0) {
+        inn._visSized = true;
+        inn._sw = innerWidth;
+        inn._sh = innerHeight;
+      }
+    }
+    inn.api.setSY(0);
+    if (inn.dirty) {
+      inn.dirty = false;
+      inn.api.refresh();
+    }
+  } catch (err) {
+    out.pgi.style.transform = '';
+    out.el.classList.remove('leaving');
+    out.el.classList.add('cur');
+    inn.el.classList.remove('entering');
+    inn.el.style.opacity = '';
+    setRun(out, true);
+    document.body.classList.remove('busy');
+    if (typeof PIQPerf !== 'undefined') PIQPerf.setTransitioning(false);
+    trans = null;
+    throw err;
   }
   let tg = null;
   if (opt.date != null && inn.api.focusDate) {
@@ -523,7 +724,7 @@ const nav = function nav(to, opt = {}) {
   setDock(to);
   badge(to, false);
   document.body.classList.add('busy');
-  const D = reduce ? 1 : mob ? 440 : 560,
+  const D = reduce ? 1 : mob ? 660 : 820,
     S1 = -inn.scroll,
     S0 = -out.scroll;
   let done = false,
@@ -554,21 +755,23 @@ const nav = function nav(to, opt = {}) {
     document.body.classList.remove('busy');
     if (typeof PIQPerf !== 'undefined') PIQPerf.setTransitioning(false);
     trans = null;
+    lastNavAt = performance.now();
     setTimeout(() => {
       if (!isCur(out.id) && out._needsReset && out.api && out.api.resetView) {
         out.api.resetView();
         out._needsReset = false;
       }
     }, 220);
+    if (pages.some(p => !p.booted)) schedulePrewarm(900);
   };
   trans = { finish };
-  tm = setTimeout(finish, D + 80);
+  tm = setTimeout(finish, D + 100);
   if (inn.api && inn.api.prepareEnter) inn.api.prepareEnter();
   const startAnims = () => {
     if (done) return;
     if (mob) {
-      const E_IN = 'cubic-bezier(.22,1,.36,1)',
-        E_OUT = 'cubic-bezier(.4,0,.2,1)';
+      const E_IN = 'cubic-bezier(.18,.92,.26,1)',
+        E_OUT = 'cubic-bezier(.22,.72,.24,1)';
       anims = [
         inn.el.animate([{ opacity: 0 }, { opacity: 1 }], {
           duration: D,
@@ -587,69 +790,71 @@ const nav = function nav(to, opt = {}) {
             { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
             { transform: `translate3d(-6%,${S0}px,0) scale(.97)`, opacity: 0 }
           ],
-          { duration: reduce ? 1 : 360, easing: E_OUT, fill: 'both' }
+          { duration: reduce ? 1 : 540, easing: E_OUT, fill: 'both' }
         )
       ];
       anims[0].onfinish = finish;
       inn.el.style.opacity = '';
-      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 680 });
-      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 760 });
-      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 620 });
-      if (tg)
-        fxAdd({
-          type: 'orb',
-          from: o,
-          to: tg,
-          dur: 680,
-          done: () => {
-            inn.api.selectDay && inn.api.selectDay(opt.date);
-            fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 620 });
-            wave(tg.x, tg.y);
-          }
-        });
+      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 960 });
+      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 1080 });
+      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 880 });
+      if (opt.date != null) {
+        if (tg && !reduce)
+          fxAdd({
+            type: 'orb',
+            from: o,
+            to: tg,
+            dur: 920,
+            done: () => {
+              inn.api.selectDay && inn.api.selectDay(opt.date);
+              fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 880 });
+              wave(tg.x, tg.y);
+            }
+          });
+        else inn.api.selectDay && inn.api.selectDay(opt.date);
+      }
     } else {
-      const EASE = 'cubic-bezier(.2,.8,.15,1)',
-        topOff = inn.el.offsetTop || (document.body.classList.contains('piq-shell') ? 44 : 0),
-        clipY = o.y - topOff,
-        R = Math.hypot(Math.max(o.x, innerWidth - o.x), Math.max(o.y, innerHeight - o.y)) + 80;
+      const EASE = 'cubic-bezier(.18,.92,.26,1)';
       anims = [
-        inn.el.animate(
-          [
-            { clipPath: `circle(0px at ${o.x}px ${clipY}px)` },
-            { clipPath: `circle(${R}px at ${o.x}px ${clipY}px)` }
-          ],
-          { duration: D, easing: EASE, fill: 'both' }
-        ),
+        inn.el.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: D * 0.72,
+          easing: EASE,
+          fill: 'both'
+        }),
         inn.pgi.animate(
           [
-            { transform: `translate3d(8%,${S1}px,0) scale(1.08)`, opacity: 0 },
+            { transform: `translate3d(4.5%,${S1}px,0) scale(1.035)`, opacity: 0 },
             { transform: `translate3d(0,${S1}px,0) scale(1)`, opacity: 1 }
           ],
-          { duration: D * 0.92, easing: EASE, fill: 'both' }
+          { duration: D * 0.9, easing: EASE, fill: 'both' }
         ),
         out.pgi.animate(
           [
             { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
-            { transform: `translate3d(-10%,${S0}px,0) scale(.9)`, opacity: 0 }
+            { transform: `translate3d(-6%,${S0}px,0) scale(.96)`, opacity: 0 }
           ],
-          { duration: D * 0.78, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'both' }
+          { duration: D * 0.72, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
         )
       ];
-      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 760 });
-      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 920 });
-      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 680 });
-      if (tg)
-        fxAdd({
-          type: 'orb',
-          from: o,
-          to: tg,
-          dur: 650,
-          done: () => {
-            inn.api.selectDay && inn.api.selectDay(opt.date);
-            fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 600 });
-            wave(tg.x, tg.y);
-          }
-        });
+      anims[1].onfinish = finish;
+      fxAdd({ type: 'warp', x: o.x, y: o.y, dur: 960 });
+      fxAdd({ type: 'ring', x: o.x, y: o.y, dur: 1080 });
+      fxAdd({ type: 'bloom', x: o.x, y: o.y, dur: 880 });
+      if (opt.date != null) {
+        if (tg && !reduce)
+          fxAdd({
+            type: 'orb',
+            from: o,
+            to: tg,
+            dur: 920,
+            done: () => {
+              inn.api.selectDay && inn.api.selectDay(opt.date);
+              fxAdd({ type: 'ring', x: tg.x, y: tg.y, dur: 860 });
+              wave(tg.x, tg.y);
+            }
+          });
+        else inn.api.selectDay && inn.api.selectDay(opt.date);
+      }
     }
     wave(o.x, o.y);
     buzz(8);
@@ -727,6 +932,12 @@ const setTheme = function setTheme(themeOrDark, x, y) {
     return true;
   };
   function topLayer() {
+    // -1) Full-screen PPG capture sheet (smooth graceful close on user hardware back)
+    if (typeof core !== 'undefined' && core.ppg && typeof core.ppg.isOpen === 'function' && core.ppg.isOpen()) {
+      if (typeof core.ppg.dismiss === 'function') core.ppg.dismiss();
+      else core.ppg.close();
+      return true;
+    }
     // 0) Auth portal sub-layers (migration, emergency wipe, etc.)
     const gate = document.getElementById('pg-auth');
     if (gate && gate.classList.contains('x-on')) {

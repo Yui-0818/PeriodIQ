@@ -5,12 +5,17 @@
 
 import 'package:periodiq/core/calendar_date.dart';
 import 'package:periodiq/core/py_math.dart';
+import 'package:periodiq/domain/algo/adaptive_v2/adaptive_model_state.dart';
 import 'package:periodiq/domain/algo/signal_value.dart';
 import 'package:periodiq/domain/entities/cycle.dart';
+import 'package:periodiq/domain/entities/cycle_signal.dart';
 import 'package:periodiq/domain/entities/daily_record.dart';
 import 'package:periodiq/domain/entities/vault_profile.dart';
+import 'package:periodiq/domain/entities/weight_log.dart';
 
 /// Optional persisted state snapshot used by statistical prediction engines.
+///
+/// Frozen v1 7-field contract; never modified for v2 models.
 final class StatisticalModelState {
   final double? prevEma;
   final double? meanCycle;
@@ -70,6 +75,9 @@ final class PredictionContext {
   final List<DailyRecord>? dailyRecords;
   final VaultProfile? profile;
   final StatisticalModelState? statisticalState;
+  final AdaptiveModelState? adaptiveState;
+  final List<WeightLog>? weightLogs;
+  final List<CycleSignal>? cycleSignals;
   final Map<String, List<TimedSignal>>? extraSignals;
 
   const PredictionContext({
@@ -78,11 +86,14 @@ final class PredictionContext {
     this.dailyRecords,
     this.profile,
     this.statisticalState,
+    this.adaptiveState,
+    this.weightLogs,
+    this.cycleSignals,
     this.extraSignals,
   });
 
-  /// Returns `true` if any cycle, daily observation, or extra signal contains
-  /// information dated strictly after [referenceDate].
+  /// Returns `true` if any cycle, daily observation, weight log, cycle signal,
+  /// or extra signal contains information dated strictly after [referenceDate].
   bool get hasFutureLeakage {
     final cycleList = cycles;
     if (cycleList != null) {
@@ -103,6 +114,24 @@ final class PredictionContext {
     if (recordList != null) {
       for (final record in recordList) {
         if (record.recordDate > referenceDate) {
+          return true;
+        }
+      }
+    }
+
+    final weightList = weightLogs;
+    if (weightList != null) {
+      for (final log in weightList) {
+        if (log.recordedDate > referenceDate) {
+          return true;
+        }
+      }
+    }
+
+    final signalList = cycleSignals;
+    if (signalList != null) {
+      for (final signal in signalList) {
+        if (signal.recordedDate > referenceDate) {
           return true;
         }
       }
@@ -131,8 +160,9 @@ final class PredictionContext {
   /// - Remaining cycles whose `periodStart + roundHalfEven(cycleLength)` exceeds
   ///   [referenceDate] have `cycleLength` cleared to `null` and `isAnomalous`
   ///   reset to `false`.
-  /// - Daily records and extra signals with dates after [referenceDate] are
-  ///   excluded; signal map keys that become empty after filtering are omitted.
+  /// - Daily records, weight logs, cycle signals, and extra signals with dates
+  ///   after [referenceDate] are excluded; signal map keys that become empty
+  ///   after filtering are omitted.
   PredictionContext asOfReferenceDate() {
     List<Cycle>? safeCycles;
     if (cycles != null) {
@@ -169,6 +199,24 @@ final class PredictionContext {
       );
     }
 
+    List<WeightLog>? safeWeightLogs;
+    if (weightLogs != null) {
+      safeWeightLogs = List<WeightLog>.unmodifiable(
+        weightLogs!.where(
+          (WeightLog log) => log.recordedDate <= referenceDate,
+        ),
+      );
+    }
+
+    List<CycleSignal>? safeCycleSignals;
+    if (cycleSignals != null) {
+      safeCycleSignals = List<CycleSignal>.unmodifiable(
+        cycleSignals!.where(
+          (CycleSignal signal) => signal.recordedDate <= referenceDate,
+        ),
+      );
+    }
+
     Map<String, List<TimedSignal>>? safeSignals;
     if (extraSignals != null) {
       final filteredMap = <String, List<TimedSignal>>{};
@@ -189,6 +237,9 @@ final class PredictionContext {
       dailyRecords: safeDailyRecords,
       profile: profile,
       statisticalState: statisticalState,
+      adaptiveState: adaptiveState,
+      weightLogs: safeWeightLogs,
+      cycleSignals: safeCycleSignals,
       extraSignals: safeSignals,
     );
   }

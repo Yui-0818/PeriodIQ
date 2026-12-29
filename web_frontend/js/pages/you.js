@@ -267,7 +267,7 @@ function boot_you(core, PG) {
     morphT = setTimeout(() => {
       stage.classList.remove('morphing');
       srDirty = true;
-    }, 760);
+    }, 980);
   };
   const fadeOut = el => {
     const s = sats.find(t => t.el === el);
@@ -285,7 +285,7 @@ function boot_you(core, PG) {
           t.fz = false;
           t.bd.style.transform = '';
         }),
-      380
+      700
     );
   };
   const setState = (i, text) => {
@@ -368,18 +368,18 @@ function boot_you(core, PG) {
     _lay.h = 52;
     return _lay;
   }
-  const MOB_OPEN_DUR = 540,
-    MOB_CLOSE_DUR = 420,
-    MOB_SWITCH_OUT_DUR = 180,
-    MOB_SWITCH_IN_DELAY = 80,
-    MOB_SWITCH_IN_DUR = 460,
-    MOB_SWITCH_DOCK_DUR = 240,
-    MOB_OPEN_BEZ = [0.32, 0.72, 0.24, 1],
-    MOB_CLOSE_BEZ = [0.34, 0.08, 0.24, 1],
-    MOB_DOCK_IN_BEZ = [0.25, 0.85, 0.32, 1],
-    MOB_OPEN_EASE = 'cubic-bezier(.32,.72,.24,1)',
-    MOB_CLOSE_EASE = 'cubic-bezier(.34,.08,.24,1)',
-    MOB_DOCK_IN_EASE = 'cubic-bezier(.25,.85,.32,1)',
+  const MOB_OPEN_DUR = 780,
+    MOB_CLOSE_DUR = 660,
+    MOB_SWITCH_OUT_DUR = 360,
+    MOB_SWITCH_IN_DELAY = 120,
+    MOB_SWITCH_IN_DUR = 720,
+    MOB_SWITCH_DOCK_DUR = 420,
+    MOB_OPEN_BEZ = [0.18, 0.92, 0.26, 1],
+    MOB_CLOSE_BEZ = [0.22, 0.72, 0.24, 1],
+    MOB_DOCK_IN_BEZ = [0.18, 0.92, 0.26, 1],
+    MOB_OPEN_EASE = 'cubic-bezier(.18,.92,.26,1)',
+    MOB_CLOSE_EASE = 'cubic-bezier(.22,.72,.24,1)',
+    MOB_DOCK_IN_EASE = 'cubic-bezier(.18,.92,.26,1)',
     MOB_MORPH_CADENCE_MS = 32;
   const sampleBezier = (x1, y1, x2, y2, u) => {
     if (u <= 0) return 0;
@@ -1358,6 +1358,7 @@ function boot_you(core, PG) {
     if (oi === i) return;
     const prevIdx = oi;
     const prev = oi >= 0 ? sats[oi].el : null;
+    if (prevIdx === 0 && state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
     if (isMob) {
       const nowMs = performance.now();
       if (mobMorph.active) snapshotMobLive(nowMs);
@@ -1464,6 +1465,7 @@ function boot_you(core, PG) {
   }
   function closeZ() {
     if (oi < 0) return;
+    if (oi === 0 && state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
     const s = sats[oi];
     if (isMob) {
       const nowMs = performance.now();
@@ -1573,7 +1575,7 @@ function boot_you(core, PG) {
       }
       setTimeout(() => {
         if (editOpen) nin.focus({ preventScroll: true });
-      }, isMob ? 180 : 520);
+      }, isMob ? 260 : 520);
     } else {
       if (isMob) {
         clearTimeout(stHT);
@@ -1585,7 +1587,7 @@ function boot_you(core, PG) {
             stage.style.height = stageH + 'px';
             _stH = stageH + 'px';
           }
-        }, 320);
+        }, 760);
       }
       try {
         nin.blur();
@@ -1684,7 +1686,15 @@ function boot_you(core, PG) {
         ok: t('you.confirmEmptyOk'),
         no: t('ui.cancel'),
         K: { title: 'you.confirmEmptyTitle', text: 'you.confirmEmptyText', ok: 'you.confirmEmptyOk', no: 'ui.cancel' },
-        onOk: () => ({ ok: true, after: () => doSave({ nickname: '', birthday: birthdayVal, weightKg: weightVal }) })
+        onOk: () => ({
+          ok: true,
+          after: () =>
+            doSave({
+              nickname: '',
+              birthday: birthdayVal,
+              weightKg: weightVal
+            })
+        })
       });
       return;
     }
@@ -1692,7 +1702,11 @@ function boot_you(core, PG) {
       flick(ncnt, t('you.nickPh'));
       return;
     }
-    await doSave({ nickname: name, birthday: birthdayVal, weightKg: weightVal });
+    await doSave({
+      nickname: name,
+      birthday: birthdayVal,
+      weightKg: weightVal
+    });
   };
   av.onclick = () => {
     const r = av.getBoundingClientRect();
@@ -1748,7 +1762,8 @@ function boot_you(core, PG) {
     avlab = $('#avlab');
   function paintVersion() {
     const pv = core.platform && typeof core.platform.versionName === 'function' ? core.platform.versionName() : '';
-    const v = pv || (typeof core.api._version === 'string' && core.api._version ? core.api._version : '');
+    const raw = pv || (typeof core.api._version === 'string' && core.api._version ? core.api._version : '');
+    const v = String(raw || '').split('+')[0].trim();
     aver.textContent = v || '—';
     avlab.textContent = v ? t('you.version') : t('you.versionNA');
   }
@@ -2207,9 +2222,17 @@ function boot_you(core, PG) {
     nmDirty = true;
     skyOnce = true;
   }
+  const cpRect = r =>
+      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
+    shiftRect = (r, dy) => {
+      if (r) {
+        r.top += dy;
+        r.bottom += dy;
+      }
+    };
   function syncStageRects() {
-    state.sr = stage.getBoundingClientRect();
-    for (let i = 0; i < otherRects.length; i++) otherRects[i].r = otherRects[i].el.getBoundingClientRect();
+    state.sr = cpRect(stage.getBoundingClientRect());
+    for (let i = 0; i < otherRects.length; i++) otherRects[i].r = cpRect(otherRects[i].el.getBoundingClientRect());
     srDirty = false;
     lastEmSync = state.now;
   }
@@ -2310,7 +2333,7 @@ function boot_you(core, PG) {
     } else {
       state.pm += ((oi >= 0 ? 1 : 0) - state.pm) * k1;
     }
-    em += ((editOpen ? 1 : 0) - em) * (1 - Math.exp(-rdt * 7));
+    em += ((editOpen ? 1 : 0) - em) * (1 - Math.exp(-rdt * (editOpen ? 5.2 : 4.8)));
     ex = em * edPush;
     const hubY = isMob ? hubY0 : lerp(hubY0, hubEditY, em);
     if (!isMob) {
@@ -2737,44 +2760,54 @@ function boot_you(core, PG) {
         ob = ot + os.h;
       }
       const activeSat = oi >= 0 ? oi : lastActiveSat;
-      for (let i = 0; i < sats.length; i++) {
-        if (mobExpanding) continue;
-        const s = sats[i],
-          glThr = oi >= 0 && i === oi ? 0.003 : 0.008;
-        if (isMob && Math.abs(state.spx - (s._glPx ?? -9)) < glThr && Math.abs(state.spy - (s._glPy ?? -9)) < glThr) continue;
-        const l = sr.left + s.cx - s.w / 2,
-          tp = sr.top + s.cy - s.h / 2;
-        if (tp + s.h < 0 || tp > state.SH) continue;
-        if (fullyOpen && i !== oi) {
-          const scx = sr.left + s.cx,
-            scy = sr.top + s.cy;
-          if (scx >= ol && scx <= or2 && scy >= ot && scy <= ob) continue;
+      const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+      const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
+      if (!inTrans) {
+        for (let i = 0; i < sats.length; i++) {
+          if (mobExpanding) continue;
+          const s = sats[i],
+            glThr = oi >= 0 && i === oi ? 0.003 : 0.008;
+          if (isMob && Math.abs(state.spx - (s._glPx ?? -9)) < glThr && Math.abs(state.spy - (s._glPy ?? -9)) < glThr) continue;
+          const l = sr.left + s.cx - s.w / 2,
+            tp = sr.top + s.cy - s.h / 2;
+          if (tp + s.h < 0 || tp > state.SH) continue;
+          if (fullyOpen && i !== oi) {
+            const scx = sr.left + s.cx,
+              scy = sr.top + s.cy;
+            if (scx >= ol && scx <= or2 && scy >= ot && scy <= ob) continue;
+          }
+          s._glPx = state.spx;
+          s._glPy = state.spy;
+          setGlassLight(s.el, gx - l, gy - tp, skipRim ? NaN : Math.atan2(gy - tp - s.h / 2, gx - l - s.w / 2) * 57.3 + 90, s.w, s.h);
         }
-        s._glPx = state.spx;
-        s._glPy = state.spy;
-        setGlassLight(s.el, gx - l, gy - tp, skipRim ? NaN : Math.atan2(gy - tp - s.h / 2, gx - l - s.w / 2) * 57.3 + 90, s.w, s.h);
-      }
-      for (let i = 0; i < otherRects.length; i++) {
-        const oRec = otherRects[i],
-          { el, r } = oRec;
-        if (isMob && Math.abs(state.spx - (oRec._glPx ?? -9)) < 0.008 && Math.abs(state.spy - (oRec._glPy ?? -9)) < 0.008) continue;
-        const isMobAv = isMob && el === av,
-          rl = isMobAv ? sr.left + state.avCX - state.avS / 2 : r ? r.left : 0,
-          rt = isMobAv ? sr.top + state.avCY - state.avS / 2 : r ? r.top : 0,
-          rw = isMobAv ? state.avS : r ? r.width : 0,
-          rh = isMobAv ? state.avS : r ? r.height : 0;
-        if ((!isMobAv && !r) || rt + rh < 0 || rt > state.SH) continue;
-        if (fullyOpen) {
-          const rcx = rl + rw * 0.5,
-            rcy = rt + rh * 0.5;
-          if (rcx >= ol && rcx <= or2 && rcy >= ot && rcy <= ob) continue;
+        for (let i = 0; i < otherRects.length; i++) {
+          const oRec = otherRects[i],
+            { el, r } = oRec;
+          if (isMob && Math.abs(state.spx - (oRec._glPx ?? -9)) < 0.008 && Math.abs(state.spy - (oRec._glPy ?? -9)) < 0.008) continue;
+          const isMobAv = isMob && el === av,
+            rl = isMobAv ? sr.left + state.avCX - state.avS / 2 : r ? r.left : 0,
+            rt = isMobAv ? sr.top + state.avCY - state.avS / 2 : r ? r.top : 0,
+            rw = isMobAv ? state.avS : r ? r.width : 0,
+            rh = isMobAv ? state.avS : r ? r.height : 0;
+          if ((!isMobAv && !r) || rt + rh < 0 || rt > state.SH) continue;
+          if (fullyOpen) {
+            const rcx = rl + rw * 0.5,
+              rcy = rt + rh * 0.5;
+            if (rcx >= ol && rcx <= or2 && rcy >= ot && rcy <= ob) continue;
+          }
+          oRec._glPx = state.spx;
+          oRec._glPy = state.spy;
+          setGlassLight(el, gx - rl, gy - rt, Math.atan2(gy - rt - rh / 2, gx - rl - rw / 2) * 57.3 + 90, rw, rh);
         }
-        oRec._glPx = state.spx;
-        oRec._glPy = state.spy;
-        setGlassLight(el, gx - rl, gy - rt, Math.atan2(gy - rt - rh / 2, gx - rl - rw / 2) * 57.3 + 90, rw, rh);
       }
     }
-    if (dm && !isMob) dm.setAttribute('scale', (30 + 12 * (oi >= 0 ? 1 : 0) * state.pm + 10 * Math.min(1, Math.abs(state.imp) + state.waves.length * 0.3)).toFixed(1));
+    if (dm && !isMob && !(typeof PIQPerf !== 'undefined' && PIQPerf.isTransitioning && PIQPerf.isTransitioning())) {
+      const dmS = (30 + 12 * (oi >= 0 ? 1 : 0) * state.pm + 10 * Math.min(1, Math.abs(state.imp) + state.waves.length * 0.3)).toFixed(1);
+      if (dm._sc !== dmS) {
+        dm._sc = dmS;
+        dm.setAttribute('scale', dmS);
+      }
+    }
     if (state.holding || state.hp > 0) {
       state.hp = clamp(state.hp + (state.holding ? rdt / 1.4 : -rdt * 2.4));
       state.hb.style.setProperty('--p', state.hp.toFixed(3));
@@ -2862,6 +2895,7 @@ function boot_you(core, PG) {
 
   function resetView() {
     if (state.dS) state.dialog.closeDlg();
+    if (state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
     clearTimeout(morphT);
     clearTimeout(closeT);
     clearTimeout(stHT);
@@ -3051,8 +3085,17 @@ function boot_you(core, PG) {
     size,
     cacheInk,
     setSY: v => {
+      const prev = state.scrollY;
       state.scrollY = v;
-      srDirty = true;
+      if (!srDirty && state.sr) {
+        const dy = prev - v;
+        if (dy) {
+          shiftRect(state.sr, dy);
+          for (let i = 0; i < otherRects.length; i++) shiftRect(otherRects[i].r, dy);
+        }
+      } else {
+        srDirty = true;
+      }
     },
     wave,
     resetView,

@@ -117,7 +117,7 @@ const Map<String, String> dictEs = <String, String>{
   // ---- vault
   I18nKeys.vaultSetupTitle: 'Comienzo',
   I18nKeys.vaultSetupSub: 'Define una clave que sea solo tuya',
-  I18nKeys.vaultUnlockTitle: 'Regreso',
+  I18nKeys.vaultUnlockTitle: 'Anotar hoy',
   I18nKeys.vaultUnlockSub: 'Ingresa tu clave para abrir el cielo',
   I18nKeys.vaultNicknameLabel: 'Apodo',
   I18nKeys.vaultNicknameHint: 'Opcional · solo en este dispositivo',
@@ -561,4 +561,82 @@ const Map<String, String> dictEs = <String, String>{
   I18nKeys.youCloseTray: 'Minimizar a la bandeja',
   I18nKeys.youStateOn: 'Sí',
   I18nKeys.youStateOff: 'No',
+
+  // ---- multi-signal progressive disclosure
+  I18nKeys.s1Title: 'Referencia inicial',
+  I18nKeys.s1DaysLabel: '¿Duración habitual del ciclo (días)?',
+  I18nKeys.s1RegLabel: '¿Qué tan regular suele ser?',
+  I18nKeys.s1RegRegular: 'Regular',
+  I18nKeys.s1RegModerate: 'Moderado',
+  I18nKeys.s1RegIrregular: 'Variable',
+  I18nKeys.s1Skip: 'Omitir',
+  I18nKeys.s1PriorNote:
+      'Basado en la referencia inicial; se calibra al registrar',
+
+  I18nKeys.disruptToggle: '¿Algo inusual en este ciclo?',
+  I18nKeys.disruptIllness: 'Enfermedad o fiebre',
+  I18nKeys.disruptHormonal: 'Medicación hormonal',
+  I18nKeys.disruptTravel: 'Viaje o cambio horario',
+  I18nKeys.disruptStress: 'Estrés intenso',
+  I18nKeys.disruptMedication: 'Medicación',
+  I18nKeys.disruptOverdueCta: 'Marcar factor inusual',
+  I18nKeys.disruptInsNote:
+      'Marcado como inusual para no sesgar las estimaciones habituales',
+
+  I18nKeys.weightShiftNote:
+      'Cambio corporal reciente notable; ventana ampliada con cautela',
+
+  I18nKeys.tzBannerText:
+      'Cambio de huso horario detectado. ¿Marcar este ciclo como viaje?',
+  I18nKeys.tzMarkAction: 'Marcar',
+  I18nKeys.tzDismissAction: 'Ignorar',
+
+  I18nKeys.optinSection: 'Registros opcionales',
+  I18nKeys.optinMucusTitle: 'Observación natural diaria',
+  I18nKeys.optinMucusSub: 'Desactivado por defecto · Cifrado local',
+  I18nKeys.optinPpgTitle: 'Medición PPG matinal',
+  I18nKeys.optinPpgSub: 'Desactivado por defecto · Cámara solo al medir',
+
+  I18nKeys.mucusLabel: 'Observación',
+  I18nKeys.mucusDry: 'Seco',
+  I18nKeys.mucusSticky: 'Pegajoso',
+  I18nKeys.mucusEggwhite: 'Elástico',
+  I18nKeys.mucusInsNote:
+      'Ventana ajustada según observaciones naturales recientes',
+
+  I18nKeys.ppgTitle: 'Control de pulso matinal',
+  I18nKeys.ppgGuide: 'Cubre suavemente la cámara y el flash, quédate quieto 20–30 s',
+  I18nKeys.ppgStart: 'Iniciar',
+  I18nKeys.ppgStop: 'Detener',
+  I18nKeys.ppgRetry: 'Reintentar',
+  I18nKeys.ppgDone: 'Listo',
+  I18nKeys.ppgStatePoor: 'Señal débil; cubre la lente con calma',
+  I18nKeys.ppgStateStabilizing: 'Estabilizando señal…',
+  I18nKeys.ppgStateGood: 'Señal estable',
+  I18nKeys.ppgResultAccepted: 'Guardado en tu tendencia: {bpm} bpm',
+  I18nKeys.ppgResultRejected:
+      'Señal inestable; excluida del cálculo base. Inténtalo más tarde',
+  I18nKeys.ppgPermDenied: 'Permiso de cámara denegado; medición omitida',
+  I18nKeys.ppgThermalCutoff: 'Límite de seguridad alcanzado; flash apagado',
+  I18nKeys.ppgDisclaimer: 'Solo referencia personal, sin uso médico',
+
+  I18nKeys.insTraceStageV2: 'Multiseñal de doble régimen',
+  I18nKeys.insTraceStageHybrid: 'Calibración híbrida residual',
+  I18nKeys.insTraceStageFallback: 'Respaldo estadístico seguro',
+  I18nKeys.insTraceV2Step1Name: 'Posterior Log-NIG y deriva',
+  I18nKeys.insTraceV2Step1Desc:
+      'Media posterior {mu} d · Kish n_eff {nEff} · SkipTrack normal {pNorm}% · CUSUM {cp}',
+  I18nKeys.insTraceV2Step2Name: 'Fusión multiseñal',
+  I18nKeys.insTraceV2Step2Desc:
+      'Régimen {regime} · señales activas {signals} · estimación {val} d',
+  I18nKeys.insTraceV2Step3Name: 'Intervalo conforme CQR-r 80%',
+  I18nKeys.insTraceV2Step3Desc:
+      'Rango conforme 80% {lo}–{hi} d · ancho {width} d · desv. {std} d',
+  I18nKeys.insTraceCpStable: 'estable',
+  I18nKeys.insTraceCpMonitoring: 'en vigilancia',
+  I18nKeys.insTraceCpSoftReset: 'reinicio suave',
+  I18nKeys.insTraceRegimeL12: 'Capa bayesiana 1+2',
+  I18nKeys.insTraceRegimeHybrid: 'ML híbrido maduro',
+  I18nKeys.insTraceRegimeFallback: 'Respaldo seguro',
+  I18nKeys.insTraceSignalsNone: 'solo base de ciclos',
 };

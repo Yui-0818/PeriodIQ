@@ -9,10 +9,15 @@ import 'package:periodiq/data/repositories/sqlite_row_mappers.dart';
 import 'package:periodiq/data/repositories/sqlite_vault_repository.dart';
 import 'package:periodiq/domain/algo/algo_stats.dart';
 import 'package:periodiq/domain/algo/cycle_prediction_engine.dart';
+import 'package:periodiq/domain/algo/feature_requirement.dart';
 import 'package:periodiq/domain/algo/prediction_context.dart';
 import 'package:periodiq/domain/algo/statistical_prediction_engine.dart';
+import 'package:periodiq/domain/algo/v2/contracts_v2.dart';
 import 'package:periodiq/domain/entities/cycle.dart';
+import 'package:periodiq/domain/entities/cycle_signal.dart';
 import 'package:periodiq/domain/entities/prediction.dart';
+import 'package:periodiq/domain/entities/vault_profile.dart';
+import 'package:periodiq/domain/entities/weight_log.dart';
 import 'package:periodiq/domain/repositories/repositories.dart';
 import 'package:periodiq/domain/rules/cycle_boundary_planner.dart';
 import 'package:periodiq/domain/rules/prediction_actual_backfill.dart';
@@ -81,12 +86,14 @@ final class SqliteCycleRepository implements CycleRepository {
   Future<Cycle> addCycle({
     required CalendarDate periodStart,
     CalendarDate? periodEnd,
+    int disruptorFlags = 0,
     String? note,
     CalendarDate? today,
   }) async {
     final db = _vault.requireOpenDatabase();
     _validateDateOrder(periodStart, periodEnd);
     _validateNotFuture(periodStart, periodEnd, today);
+    _validateDisruptorFlags(disruptorFlags);
 
     return db.runInTransaction((Database raw) {
       final existing = _readAllCyclesAscSync(raw);
@@ -94,11 +101,12 @@ final class SqliteCycleRepository implements CycleRepository {
 
       final nowUtc = PyMath.formatSqliteUtc(_clock());
       raw.execute(
-        'INSERT INTO cycles (period_start, period_end, note, created_at) '
-        'VALUES (?, ?, ?, ?);',
+        'INSERT INTO cycles (period_start, period_end, disruptor_flags, note, created_at) '
+        'VALUES (?, ?, ?, ?, ?);',
         <Object?>[
           periodStart.toIso(),
           periodEnd?.toIso(),
+          disruptorFlags,
           note,
           nowUtc,
         ],
@@ -124,13 +132,13 @@ final class SqliteCycleRepository implements CycleRepository {
             <Object?>[periodStart.toIso(), errDays, predId],
           );
         }
-        _generateAndInsertPredictionSync(raw, derived, nowUtc);
+        _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       } else {
         // Historical backfill insert: run deterministic backfill first, then
         // clear remaining unverified predictions and regenerate current.
         _applyBackfillPlanSync(raw, derived, preserveExisting: false);
         raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-        _generateAndInsertPredictionSync(raw, derived, nowUtc);
+        _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       }
 
       return derived.firstWhere((Cycle c) => c.id == newId);
@@ -155,12 +163,14 @@ final class SqliteCycleRepository implements CycleRepository {
     required int id,
     required CalendarDate periodStart,
     CalendarDate? periodEnd,
+    int disruptorFlags = 0,
     String? note,
     CalendarDate? today,
   }) async {
     final db = _vault.requireOpenDatabase();
     _validateDateOrder(periodStart, periodEnd);
     _validateNotFuture(periodStart, periodEnd, today);
+    _validateDisruptorFlags(disruptorFlags);
 
     return db.runInTransaction((Database raw) {
       final currentRows = raw.select(
@@ -181,10 +191,12 @@ final class SqliteCycleRepository implements CycleRepository {
       _checkDateOverlap(others, periodStart, periodEnd);
 
       raw.execute(
-        'UPDATE cycles SET period_start = ?, period_end = ?, note = ? WHERE id = ?;',
+        'UPDATE cycles SET period_start = ?, period_end = ?, disruptor_flags = ?, note = ? '
+        'WHERE id = ?;',
         <Object?>[
           periodStart.toIso(),
           periodEnd?.toIso(),
+          disruptorFlags,
           note,
           id,
         ],
@@ -193,6 +205,7 @@ final class SqliteCycleRepository implements CycleRepository {
       final nowUtc = PyMath.formatSqliteUtc(_clock());
       final derived = _recomputeDerivedAndModelParamsSync(raw, nowUtc);
       final startChanged = existing.periodStart != periodStart;
+      final flagsChanged = existing.disruptorFlags != disruptorFlags;
 
       if (startChanged) {
         _applyBackfillPlanSync(
@@ -203,9 +216,45 @@ final class SqliteCycleRepository implements CycleRepository {
           editedNewStart: periodStart,
         );
         raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-        _generateAndInsertPredictionSync(raw, derived, nowUtc);
+        _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
+      } else if (flagsChanged) {
+        raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
+        _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       }
 
+      return derived.firstWhere((Cycle c) => c.id == id);
+    });
+  }
+
+  @override
+  Future<Cycle> setCycleDisruptors({
+    required int id,
+    required int disruptorFlags,
+    CalendarDate? today,
+  }) async {
+    final db = _vault.requireOpenDatabase();
+    _validateDisruptorFlags(disruptorFlags);
+
+    return db.runInTransaction((Database raw) {
+      final currentRows = raw.select(
+        'SELECT * FROM cycles WHERE id = ?;',
+        <Object?>[id],
+      );
+      if (currentRows.isEmpty) {
+        throw DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'Cycle $id not found.',
+          field: 'id',
+        );
+      }
+      raw.execute(
+        'UPDATE cycles SET disruptor_flags = ? WHERE id = ?;',
+        <Object?>[disruptorFlags, id],
+      );
+      final nowUtc = PyMath.formatSqliteUtc(_clock());
+      final derived = _recomputeDerivedAndModelParamsSync(raw, nowUtc);
+      raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
+      _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       return derived.firstWhere((Cycle c) => c.id == id);
     });
   }
@@ -370,11 +419,11 @@ final class SqliteCycleRepository implements CycleRepository {
                 <Object?>[latestStart.toIso(), errDays, predId],
               );
             }
-            _generateAndInsertPredictionSync(raw, derived, nowUtc);
+            _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
           } else {
             _applyBackfillPlanSync(raw, derived, preserveExisting: false);
             raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-            _generateAndInsertPredictionSync(raw, derived, nowUtc);
+            _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
           }
 
         case CycleBoundaryKind.trimHead:
@@ -388,14 +437,14 @@ final class SqliteCycleRepository implements CycleRepository {
               editedNewStart: editedNewStart,
             );
             raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
-            _generateAndInsertPredictionSync(raw, derived, nowUtc);
+            _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
           }
 
         case CycleBoundaryKind.delete:
         case CycleBoundaryKind.split:
           raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
           if (derived.isNotEmpty) {
-            _generateAndInsertPredictionSync(raw, derived, nowUtc);
+            _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
           }
 
         case CycleBoundaryKind.close:
@@ -471,8 +520,9 @@ final class SqliteCycleRepository implements CycleRepository {
   void _generateAndInsertPredictionSync(
     Database raw,
     List<Cycle> derivedAsc,
-    String nowUtc,
-  ) {
+    String nowUtc, {
+    CalendarDate? todayOverride,
+  }) {
     if (derivedAsc.isEmpty) {
       return;
     }
@@ -481,10 +531,44 @@ final class SqliteCycleRepository implements CycleRepository {
     if (latest.periodEnd != null && latest.periodEnd! > refDate) {
       refDate = latest.periodEnd!;
     }
+    if (todayOverride != null && todayOverride > refDate) {
+      refDate = todayOverride;
+    }
+    final features = _engine.requiredFeatures;
+    final refIso = refDate.toIso();
+    VaultProfile? profile;
+    if (features.contains(FeatureRequirement.profile)) {
+      final pRows = raw.select('SELECT * FROM profile WHERE id = 1;');
+      if (pRows.isNotEmpty) {
+        profile = SqliteRowMappers.profileFromRow(pRows.first);
+      }
+    }
+    List<WeightLog>? weightLogs;
+    if (features.contains(FeatureRequirement.weightLogs)) {
+      final wRows = raw.select(
+        'SELECT * FROM weight_logs WHERE recorded_date <= ? ORDER BY recorded_date ASC;',
+        <Object?>[refIso],
+      );
+      weightLogs =
+          wRows.map(SqliteRowMappers.weightLogFromRow).toList(growable: false);
+    }
+    List<CycleSignal>? cycleSignals;
+    if (features.contains(FeatureRequirement.cycleSignals)) {
+      final sRows = raw.select(
+        'SELECT * FROM cycle_signals WHERE recorded_date <= ? ORDER BY recorded_date ASC, signal_type ASC;',
+        <Object?>[refIso],
+      );
+      cycleSignals = sRows
+          .map(SqliteRowMappers.cycleSignalFromRow)
+          .toList(growable: false);
+    }
     final context = PredictionContext(
       referenceDate: refDate,
       cycles: derivedAsc,
-    );
+      profile: profile,
+      weightLogs: weightLogs,
+      cycleSignals: cycleSignals,
+    ).asOfReferenceDate();
     final result = _engine.predict(context);
     if (result != null) {
       SqliteRowMappers.insertPrediction(
@@ -547,6 +631,16 @@ final class SqliteCycleRepository implements CycleRepository {
       );
     }
     return updates.length;
+  }
+
+  static void _validateDisruptorFlags(int flags) {
+    if (flags < 0 || flags > kDisruptorAllValidMask) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'disruptorFlags must be in 0..$kDisruptorAllValidMask.',
+        field: 'disruptor_flags',
+      );
+    }
   }
 
   static void _validateDateOrder(

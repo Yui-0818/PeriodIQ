@@ -14,7 +14,8 @@
     supportsNativePicker: false,
     supportsNativeShare: false,
     supportsReminders: false,
-    supportsTiltSensor: false
+    supportsTiltSensor: false,
+    supportsPpg: false
   };
 
   let cachedInfo = Object.assign({}, DEFAULT_INFO);
@@ -61,7 +62,8 @@
       supportsNativePicker: !!raw.supportsNativePicker,
       supportsNativeShare: !!raw.supportsNativeShare,
       supportsReminders: !!raw.supportsReminders,
-      supportsTiltSensor: !!raw.supportsTiltSensor
+      supportsTiltSensor: !!raw.supportsTiltSensor,
+      supportsPpg: !!raw.supportsPpg
     };
     loaded = true;
     if (core.api && typeof core.api === 'object') {

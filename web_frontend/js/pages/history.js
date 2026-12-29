@@ -74,35 +74,20 @@ function boot_hist(core, PG) {
     pulse = null,
     sd = 0,
     con = 0;
-  const glowSp = document.createElement('canvas');
-  glowSp.width = glowSp.height = 64;
-  let gInk = '';
-  const syncGlow = () => {
-    if (gInk === ink) return;
-    gInk = ink;
-    const c = glowSp.getContext('2d'),
-      g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-    c.clearRect(0, 0, 64, 64);
-    g.addColorStop(0, `rgba(${ink},1)`);
-    g.addColorStop(1, `rgba(${ink},0)`);
-    c.fillStyle = g;
-    c.fillRect(0, 0, 64, 64);
-  };
+  let ibSolid = 'rgba(0,0,0,1)',
+    lastDTag = '',
+    lastDTagW = 0;
   const stampGlow = (c, x, y, r, a) => {
-    if (a <= 0.002 || r <= 0.01) return;
-    syncGlow();
-    c.globalAlpha = clamp(a);
-    c.drawImage(glowSp, x - r, y - r, r * 2, r * 2);
-    c.globalAlpha = 1;
+    PIQStarAtlas.drawGlow(c, ink, x, y, r, a);
   };
   const cacheInk = () => {
       const cs = getComputedStyle(root);
-      ink = cs.getPropertyValue('--ink').trim();
+      ink = cs.getPropertyValue('--ink').trim() || '255,255,255';
       bg = cs.getPropertyValue('--bg').trim() || '0,0,0';
-      syncGlow();
+      ibSolid = `rgba(${bg},1)`;
+      PIQStarAtlas.sync(ink);
     },
-    ik = a => `rgba(${ink},${clamp(a)})`,
-    ib = a => `rgba(${bg},${clamp(a)})`,
+    ik = a => PIQStarAtlas.ik(ink, a),
     wave = (x, y) => reduce || waves.push({ x, y, t: now });
   dm = core.dm();
   addEventListener('pointermove', e => {
@@ -157,7 +142,7 @@ function boot_hist(core, PG) {
 
   const lab = (o, s) => {
     if (s == 0 && (OPEN || isOngoing(o))) {
-      return `<span>${t('hist.inProgress')}</span><span>${t('hist.dayN', { n: TD + 1 })}${
+      return `<span>${t('hist.dayN', { n: TD + 1 })}${
         PRED && TD < o.segLen ? t('hist.ofSeg', { n: o.segLen }) : ''
       }</span>`;
     }
@@ -187,6 +172,10 @@ function boot_hist(core, PG) {
       prLabel
         ? `<div class="pr"><span>${prLabel}</span><span>${fs ? t('hist.flowDay') : t('hist.flowNone')}</span></div>`
         : ''
+    }${
+      (o.disruptorFlags | 0) > 0
+        ? `<i class="d-flag-dot" role="img" aria-label="${esc(t('disrupt.toggle'))}" title="${esc(t('disrupt.insNote'))}"></i>`
+        : ''
     }<div class="cy${top ? ' d' : ''}"></div><div class="cl">${lab(o, s)}</div></div>`;
   };
 
@@ -196,6 +185,26 @@ function boot_hist(core, PG) {
     `<span class="ms"><span class="mv"><b>${esc(txt)}</b></span><span class="ml">${t(lk)}</span></span>`;
 
   const ent = (o, i) => {
+    const ongoing = isOngoing(o);
+    const ms =
+      [
+        ongoing ? mvText(t('hist.inProgress'), 'hist.wPeriod') : PN[i] ? mv(PN[i], 'ui.dayW', 'hist.wPeriod') : '',
+        i == 0 && (OPEN || ongoing)
+          ? mv(TD + 1, 'ui.dayW', 'hist.wSoFar')
+          : fin(o.len)
+            ? mv(o.len, 'ui.dayW', 'hist.wCycLen')
+            : ''
+      ].join('') || mv(1, 'ui.recordW', 'hist.wLogged');
+    return `<article class="en" data-i="${i}"><button class="hd" aria-expanded="false" aria-controls="d${i}"><span class="eb">${esc(
+      o.eb
+    )}</span><span class="dn" role="img" aria-label="${esc(o.eb)}">${[...String(o.dn)]
+      .map((c, j) => `<i style="--k:${j}">${esc(c)}</i>`)
+      .join('')}</span>
+<span class="row">${ms}<span class="pl"></span></span><span class="ul"></span></button>
+<div class="dt" id="d${i}"><div class="gp glass"><div class="gi"></div></div></div></article>`;
+  };
+
+  function entDetailHtml(o, i) {
     const ongoing = isOngoing(o),
       F = PN[i] || ongoing || logged(o) ? flv(o) : [],
       lg = F.filter(v => v != null),
@@ -259,25 +268,33 @@ function boot_hist(core, PG) {
                 })
                 .join('')}</div>`
             : nil(t('hist.noneLogged'))
+        }${
+          (o.disruptorFlags | 0) > 0
+            ? `<div class="d-flag-note">${esc(
+                [
+                  [1, 'disrupt.illness'],
+                  [2, 'disrupt.hormonal'],
+                  [4, 'disrupt.travel'],
+                  [8, 'disrupt.stress'],
+                  [16, 'disrupt.medication']
+                ]
+                  .filter(pair => ((o.disruptorFlags | 0) & pair[0]) !== 0)
+                  .map(pair => t(pair[1]))
+                  .join(' · ')
+              )}</div>`
+            : ''
         }`
       );
-    const ms =
-      [
-        ongoing ? mvText(t('hist.inProgress'), 'hist.wPeriod') : PN[i] ? mv(PN[i], 'ui.dayW', 'hist.wPeriod') : '',
-        i == 0 && (OPEN || ongoing)
-          ? mv(TD + 1, 'ui.dayW', 'hist.wSoFar')
-          : fin(o.len)
-            ? mv(o.len, 'ui.dayW', 'hist.wCycLen')
-            : ''
-      ].join('') || mv(1, 'ui.recordW', 'hist.wLogged');
-    return `<article class="en" data-i="${i}"><button class="hd" aria-expanded="false" aria-controls="d${i}"><span class="eb">${esc(
-      o.eb
-    )}</span><span class="dn" role="img" aria-label="${esc(o.eb)}">${[...String(o.dn)]
-      .map((c, j) => `<i style="--k:${j}">${esc(c)}</i>`)
-      .join('')}</span>
-<span class="row">${ms}<span class="pl"></span></span><span class="ul"></span></button>
-<div class="dt" id="d${i}"><div class="gp glass"><div class="gi">${head}${fb}${pb}${mb}${sy}</div></div></div></article>`;
-  };
+    return `${head}${fb}${pb}${mb}${sy}`;
+  }
+
+  function hydrateEntryDetail(i) {
+    const en = ens[i];
+    if (!en || en._hyd === dataRev || !R[i]) return;
+    const gi = en.querySelector('.gi');
+    if (gi) gi.innerHTML = entDetailHtml(R[i], i);
+    en._hyd = dataRev;
+  }
 
   const emptyHTML = () =>
     `<div class="x-empty"><div class="eb">${t('hist.eb1')}</div><b>0</b><h2>${t('hist.eh2')}</h2><p>${t('hist.ep')}</p></div>`;
@@ -379,7 +396,7 @@ function boot_hist(core, PG) {
     glass = $$('.glass');
     cycGp = PG.querySelector('#cyp .gp');
     dataRev++;
-    hds.forEach((h, i) => (h.onclick = () => toggle(i)));
+    hds.forEach((h, i) => (h.onclick = () => { hydrateEntryDetail(i); toggle(i); }));
     ens.forEach(e => io.observe(e));
     const mn = NC ? Math.min(...DUR) : 0,
       mx = NC ? Math.max(...DUR) : 0;
@@ -427,7 +444,7 @@ function boot_hist(core, PG) {
     enDy: [],
     startTs: 0,
     startSY: 0,
-    dur: 480,
+    dur: 760,
     closing: false,
     anims: [],
     token: 0,
@@ -463,7 +480,7 @@ function boot_hist(core, PG) {
   function flipMetrics() {
     if (!histFlip.active) return null;
     const u = clamp((performance.now() - histFlip.startTs) / histFlip.dur, 0, 1);
-    const e = histFlip.closing ? sampleBezier(0.34, 0.08, 0.24, 1, u) : sampleBezier(0.28, 0.84, 0.36, 1, u);
+    const e = histFlip.closing ? sampleBezier(0.22, 0.72, 0.24, 1, u) : sampleBezier(0.18, 0.92, 0.26, 1, u);
     const syOff = -(scrollY - histFlip.startSY);
     return { e, syOff };
   }
@@ -483,7 +500,7 @@ function boot_hist(core, PG) {
       const open = openI != i;
       openI = open ? i : -1;
       rectDirty = true;
-      rectUntil = now + (reduce ? 0.05 : 0.85);
+      rectUntil = now + (reduce ? 0.05 : 1.35);
       ens.forEach((e, k) => {
         const on = open && k == i;
         e.classList.toggle('open', on);
@@ -498,7 +515,7 @@ function boot_hist(core, PG) {
         setTimeout(() => {
           const b = ens[i].getBoundingClientRect().bottom;
           if (b > innerHeight - 120) scr(b - innerHeight + 140);
-        }, reduce ? 0 : 650);
+        }, reduce ? 0 : 960);
       }
       return;
     }
@@ -542,7 +559,7 @@ function boot_hist(core, PG) {
       const oldCycTop = oldCycR && oldCycR.bottom > -200 && oldCycR.top < SH + 600 ? oldCycR.top : null;
 
       if (core.glassLightPrime && enGps[i]) core.glassLightPrime(enGps[i]);
-      if (perf && perf.beginExpand) perf.beginExpand('hist-en', 520);
+      if (perf && perf.beginExpand) perf.beginExpand('hist-en', 820);
 
       openI = i;
       ens.forEach((e, k) => {
@@ -557,8 +574,8 @@ function boot_hist(core, PG) {
       rectDirty = false;
       rectUntil = 0;
 
-      const EASE_OUT = 'cubic-bezier(.28,.84,.36,1)';
-      const dur = 480;
+      const EASE_OUT = 'cubic-bezier(.18,.92,.26,1)';
+      const dur = 760;
       const segDy = new Array(segs.length).fill(0);
       const enDy = new Array(ens.length).fill(0);
       const anims = [];
@@ -605,19 +622,20 @@ function boot_hist(core, PG) {
 
       let mainAnim = null;
       if (enGps[i]) {
+        const gpBr = getComputedStyle(enGps[i]).borderRadius || '28px';
         mainAnim = enGps[i].animate(
           [
             {
               offset: 0,
-              clipPath: 'inset(0 0 100% 0 round 28px)',
+              clipPath: 'inset(0 0 100% 0 round ' + gpBr + ')',
               opacity: 0,
-              transform: 'translate3d(0,-12px,0) scale(.972)'
+              transform: 'translate3d(0,-10px,0) scale(.978)'
             },
-            { offset: 0.22, opacity: 0.45 },
+            { offset: 0.24, opacity: 0.48 },
             { offset: 0.72, opacity: 1 },
             {
               offset: 1,
-              clipPath: 'inset(0 0 0% 0 round 28px)',
+              clipPath: 'inset(0 0 0% 0 round ' + gpBr + ')',
               opacity: 1,
               transform: 'translate3d(0,0,0) scale(1)'
             }
@@ -650,7 +668,7 @@ function boot_hist(core, PG) {
         if (tok !== histFlip.token || openI !== i) return;
         const b = ens[i].getBoundingClientRect().bottom;
         if (b > innerHeight - 120) scr(b - innerHeight + 140);
-      }, 160);
+      }, 240);
 
       const finishOpen = () => {
         if (tok !== histFlip.token) return;
@@ -667,8 +685,10 @@ function boot_hist(core, PG) {
     const dtEl = ens[i].querySelector('.dt');
     const dtH = dtEl ? dtEl.getBoundingClientRect().height : 0;
     const gpH = enGps[i] ? enGps[i].getBoundingClientRect().height : 0;
-    const dtMt = dtEl ? parseFloat(getComputedStyle(dtEl).marginTop) || 0 : 0;
-    const closeDy = (dtH > 0 ? dtH : gpH) + dtMt;
+    const dtCs = dtEl ? getComputedStyle(dtEl) : null;
+    const dtMt = dtCs ? parseFloat(dtCs.marginTop) || 0 : 0;
+    const dtMb = dtCs ? parseFloat(dtCs.marginBottom) || 0 : 0;
+    const closeDy = (dtH > 0 ? dtH : gpH) + dtMt + dtMb;
 
     openI = -1;
     hds[i].setAttribute('aria-expanded', 'false');
@@ -683,20 +703,22 @@ function boot_hist(core, PG) {
       return;
     }
 
-    if (perf && perf.beginExpand) perf.beginExpand('hist-en', 380);
+    if (perf && perf.beginExpand) perf.beginExpand('hist-en', 700);
     rectDirty = false;
     rectUntil = 0;
 
-    const EASE_IN = 'cubic-bezier(.34,.08,.24,1)';
-    const dur = 340;
+    const EASE_IN = 'cubic-bezier(.22,.72,.24,1)';
+    const dur = 640;
     const anims = [];
 
     let mainAnim = null;
     if (enGps[i]) {
+      const gpBr = getComputedStyle(enGps[i]).borderRadius || '28px';
       mainAnim = enGps[i].animate(
         [
-          { clipPath: 'inset(0 0 0% 0 round 28px)', opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
-          { clipPath: 'inset(0 0 100% 0 round 28px)', opacity: 0, transform: 'translate3d(0,-10px,0) scale(.975)' }
+          { offset: 0, clipPath: 'inset(0 0 0% 0 round ' + gpBr + ')', opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
+          { offset: 0.62, opacity: 0.14 },
+          { offset: 1, clipPath: 'inset(0 0 100% 0 round ' + gpBr + ')', opacity: 0, transform: 'translate3d(0,-8px,0) scale(.98)' }
         ],
         { duration: dur, easing: EASE_IN, fill: 'both' }
       );
@@ -845,24 +867,34 @@ function boot_hist(core, PG) {
       pgiOy = 0;
     }
   }
+  const cpRect = r =>
+      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
+    shiftRect = (r, dy) => {
+      if (r) {
+        r.top += dy;
+        r.bottom += dy;
+      }
+    };
+  function syncHistOcclusion() {
+    if (typeof PIQPerf === 'undefined') return;
+    const occEl = openI >= 0 ? enGps[openI] : cOpen ? cycGp : null,
+      or = occEl ? glassMap.get(occEl) : null;
+    if (or && or.width > 16 && or.height > 16) PIQPerf.setOcclusion('hist', or.left, or.top, or.right, or.bottom);
+    else PIQPerf.clearOcclusion('hist');
+  }
   function syncRects() {
-    mainRect = main.getBoundingClientRect();
-    segRects = segs.map(el => el.getBoundingClientRect());
-    enRects = ens.map(el => el.getBoundingClientRect());
+    mainRect = cpRect(main.getBoundingClientRect());
+    segRects = segs.map(el => cpRect(el.getBoundingClientRect()));
+    enRects = ens.map(el => cpRect(el.getBoundingClientRect()));
     glassMap.clear();
     glassRects = glass.map(el => {
-      const r = el.getBoundingClientRect();
+      const r = cpRect(el.getBoundingClientRect());
       glassMap.set(el, r);
       return { el, r };
     });
-    ciRect = ci.getBoundingClientRect();
-    csRect = cs.getBoundingClientRect();
-    if (typeof PIQPerf !== 'undefined') {
-      const occEl = openI >= 0 ? enGps[openI] : cOpen ? cycGp : null,
-        or = occEl ? glassMap.get(occEl) : null;
-      if (or && or.width > 16 && or.height > 16) PIQPerf.setOcclusion('hist', or.left, or.top, or.right, or.bottom);
-      else PIQPerf.clearOcclusion('hist');
-    }
+    ciRect = cpRect(ci.getBoundingClientRect());
+    csRect = cpRect(cs.getBoundingClientRect());
+    syncHistOcclusion();
     lastRectSync = now;
     rectDirty = false;
   }
@@ -897,8 +929,11 @@ function boot_hist(core, PG) {
       sy = reduce ? 0 : scrollY,
       perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null,
       trans = !!(perf && ((perf.isTransitioning && perf.isTransitioning()) || (perf.isExpanding && perf.isExpanding()))),
-      occ = !trans && perf ? perf.getOcclusion('hist') : null;
-    for (const s of S) {
+      occ = !trans && perf ? perf.getOcclusion('hist') : null,
+      nWaves = trans ? 0 : waves.length;
+    PIQStarAtlas.sync(ink);
+    for (let si = 0; si < S.length; si++) {
+      const s = S[si];
       const x = s.x * SW - (spx - 0.5) * 26 * s.z,
         y = (((s.y * SH - sy * (0.05 + 0.22 * s.z)) % SH) + SH) % SH - (spy - 0.5) * 26 * s.z;
       let a = (0.2 + 0.7 * s.z) * (0.55 + 0.45 * Math.sin(tw * (0.6 + s.z) + s.p)),
@@ -909,28 +944,33 @@ function boot_hist(core, PG) {
         sc.fillRect(x - sz * 0.5, y - sz * 0.5, sz, sz);
         continue;
       }
-      for (let wi = 0; wi < waves.length; wi++) {
+      for (let wi = 0; wi < nWaves; wi++) {
         const w = waves[wi],
-          age = t - w.t,
-          f = Math.max(0, 1 - Math.abs(Math.hypot(x - w.x, y - w.y) - age * 430) / 50) * Math.max(0, 1 - age / 1.5);
+          age = t - w.t;
+        if (age < 0 || age >= 1.5) continue;
+        const rad = age * 430,
+          dx = x - w.x,
+          dy = y - w.y;
+        if (Math.abs(dx) > rad + 50 || Math.abs(dy) > rad + 50) continue;
+        const f = Math.max(0, 1 - Math.abs(Math.hypot(dx, dy) - rad) / 50) * Math.max(0, 1 - age / 1.5);
         a += f * 0.9;
         b += f * 2;
       }
-      sc.fillStyle = sc.strokeStyle = ik(a);
       const l = sl * s.z;
       if (l > 1.5) {
+        sc.strokeStyle = ik(a);
         sc.lineWidth = 0.6 + s.z;
         sc.beginPath();
         sc.moveTo(x, y);
         sc.lineTo(x, y + Math.sign(sv) * l);
         sc.stroke();
-      } else if (s.k) sp(sc, x, y, 2.4 + 3.6 * s.z + b, 1);
-      else {
-        sc.beginPath();
-        sc.arc(x, y, 0.4 + s.z * 1.1 + b * 0.5, 0, 7);
-        sc.fill();
+      } else if (s.k) {
+        PIQStarAtlas.drawFlareFast(sc, x, y, 2.4 + 3.6 * s.z + b, a);
+      } else {
+        PIQStarAtlas.drawDotFast(sc, x, y, 0.4 + s.z * 1.1 + b * 0.5, a);
       }
     }
+    sc.globalAlpha = 1;
     if (!trans) {
       for (let wi = 0; wi < waves.length; wi++) {
         const w = waves[wi],
@@ -1136,11 +1176,7 @@ function boot_hist(core, PG) {
 
   function cycUI() {
     dataRev++;
-    $('.cyc .mut').textContent = NC
-      ? NC == 1
-        ? t('hist.rhythmDrag1')
-        : t('hist.rhythmDragN', { n: NC })
-      : t('hist.rhythmNone');
+    $('.cyc .mut').textContent = NC ? '' : t('hist.rhythmNone');
     curD = -1;
     sdT = home();
     sizeC();
@@ -1165,7 +1201,7 @@ function boot_hist(core, PG) {
     if (document.body.classList.contains('piq-shell')) {
       cOpen = on ? 1 : 0;
       rectDirty = true;
-      rectUntil = now + (reduce ? 0.05 : 0.85);
+      rectUntil = now + (reduce ? 0.05 : 1.35);
       cyc.classList.toggle('open', on);
       ch.setAttribute('aria-expanded', on);
       if (on) {
@@ -1182,7 +1218,7 @@ function boot_hist(core, PG) {
           sizeC();
           const b = cyc.getBoundingClientRect().bottom;
           if (b > SH - 120) scr(b - SH + 140);
-        }, reduce ? 0 : 650);
+        }, reduce ? 0 : 960);
       }
       return;
     }
@@ -1199,7 +1235,7 @@ function boot_hist(core, PG) {
 
     if (wantOpen) {
       if (core.glassLightPrime && cycGp) core.glassLightPrime(cycGp);
-      if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 520);
+      if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 820);
       cyc.classList.add('open');
       sd = 0;
       sdT = home();
@@ -1216,26 +1252,27 @@ function boot_hist(core, PG) {
         if (tok !== cycTok || !cOpen) return;
         const b = cyc.getBoundingClientRect().bottom;
         if (b > SH - 120) scr(b - SH + 140);
-      }, reduce ? 0 : 160);
+      }, reduce ? 0 : 240);
       if (!reduce && cycGp && typeof cycGp.animate === 'function') {
+        const cycBr = getComputedStyle(cycGp).borderRadius || '28px';
         cycAnim = cycGp.animate(
           [
             {
               offset: 0,
-              clipPath: 'inset(0 0 100% 0 round 28px)',
+              clipPath: 'inset(0 0 100% 0 round ' + cycBr + ')',
               opacity: 0,
-              transform: 'translate3d(0,-12px,0) scale(.972)'
+              transform: 'translate3d(0,-10px,0) scale(.978)'
             },
-            { offset: 0.22, opacity: 0.45 },
+            { offset: 0.24, opacity: 0.48 },
             { offset: 0.72, opacity: 1 },
             {
               offset: 1,
-              clipPath: 'inset(0 0 0% 0 round 28px)',
+              clipPath: 'inset(0 0 0% 0 round ' + cycBr + ')',
               opacity: 1,
               transform: 'translate3d(0,0,0) scale(1)'
             }
           ],
-          { duration: 480, easing: 'cubic-bezier(.28,.84,.36,1)', fill: 'both' }
+          { duration: 760, easing: 'cubic-bezier(.18,.92,.26,1)', fill: 'both' }
         );
         cycAnim.onfinish = () => {
           if (tok !== cycTok) return;
@@ -1249,13 +1286,15 @@ function boot_hist(core, PG) {
     } else {
       if (perf && perf.clearOcclusion) perf.clearOcclusion('hist');
       if (cyc.classList.contains('open') && !reduce && cycGp && typeof cycGp.animate === 'function' && core.isCur(PGID)) {
-        if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 380);
+        if (perf && perf.beginExpand) perf.beginExpand('hist-cyc', 700);
+        const cycBr = getComputedStyle(cycGp).borderRadius || '28px';
         cycAnim = cycGp.animate(
           [
-            { clipPath: 'inset(0 0 0% 0 round 28px)', opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
-            { clipPath: 'inset(0 0 100% 0 round 28px)', opacity: 0, transform: 'translate3d(0,-10px,0) scale(.975)' }
+            { offset: 0, clipPath: 'inset(0 0 0% 0 round ' + cycBr + ')', opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
+            { offset: 0.62, opacity: 0.14 },
+            { offset: 1, clipPath: 'inset(0 0 100% 0 round ' + cycBr + ')', opacity: 0, transform: 'translate3d(0,-8px,0) scale(.98)' }
           ],
-          { duration: 340, easing: 'cubic-bezier(.34,.08,.24,1)', fill: 'both' }
+          { duration: 640, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
         );
         cycAnim.onfinish = () => {
           if (tok !== cycTok) return;
@@ -1299,7 +1338,7 @@ function boot_hist(core, PG) {
     pulse = { s: i, t: now + 0.6 };
     setTimeout(() => {
       if (openI != i) toggle(i);
-    }, reduce ? 0 : 700);
+    }, reduce ? 0 : 880);
   }
 
   const cday = e => {
@@ -1660,7 +1699,11 @@ function boot_hist(core, PG) {
     // Lane 1 (y = 10): Active D{n} pill badge (ALWAYS visible, never hidden)
     const dTag = 'D' + activeDay;
     c.font = "800 10px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
-    const bw = c.measureText(dTag).width,
+    if (dTag !== lastDTag) {
+      lastDTag = dTag;
+      lastDTagW = c.measureText(dTag).width;
+    }
+    const bw = lastDTagW,
       pillW = Math.max(24, bw + 12),
       pillH = 16,
       dx = clamp(bx, CX0 + pillW / 2 + 2, w - pillW / 2 - 2);
@@ -1670,7 +1713,7 @@ function boot_hist(core, PG) {
     else c.rect(dx - pillW / 2, 10 - pillH / 2, pillW, pillH);
     c.fill();
     c.textAlign = 'center';
-    c.fillStyle = ib(1);
+    c.fillStyle = ibSolid;
     c.fillText(dTag, dx, 10.5);
 
     // Explicit bottom day-number axis (1..PMAX)
@@ -1698,7 +1741,7 @@ function boot_hist(core, PG) {
   }
 
   function drawCyc(t, dt) {
-    coa += (cOpen - coa) * (1 - Math.exp(-dt * 5));
+    coa += (cOpen - coa) * (1 - Math.exp(-dt * 3.4));
     iin += ((cyc.classList.contains('in') ? 1 : 0) - iin) * (1 - Math.exp(-dt * 1.1));
     con += ((hold ? 1 : 0) - con) * (1 - Math.exp(-dt * 10));
     sd = reduce ? sdT : sd + (sdT - sd) * (1 - Math.exp(-dt * (hold ? 18 : 3.2)));
@@ -1738,20 +1781,28 @@ function boot_hist(core, PG) {
     spy += (py - spy) * 0.08;
     const gx = spx * SW,
       gy = spy * SH;
-    for (let i = 0; i < glassRects.length; i++) {
-      const { el, r } = glassRects[i];
-      if (r.width < 2 || r.height < 2) continue;
-      if (r.bottom < 0 || r.top > SH) continue;
-      core.glassLight(
-        el,
-        gx - r.left,
-        gy - r.top,
-        Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
-        r.width,
-        r.height
-      );
+    if (!entering) {
+      for (let i = 0; i < glassRects.length; i++) {
+        const { el, r } = glassRects[i];
+        if (r.width < 2 || r.height < 2) continue;
+        if (r.bottom < 0 || r.top > SH) continue;
+        core.glassLight(
+          el,
+          gx - r.left,
+          gy - r.top,
+          Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
+          r.width,
+          r.height
+        );
+      }
+      if (dm) {
+        const dmS = (30 + 12 * Math.min(1, Math.abs(sv) / 900) + 8 * oa.reduce((m, v) => Math.max(m, v), 0)).toFixed(1);
+        if (dm._sc !== dmS) {
+          dm._sc = dmS;
+          dm.setAttribute('scale', dmS);
+        }
+      }
     }
-    if (dm) dm.setAttribute('scale', (30 + 12 * Math.min(1, Math.abs(sv) / 900) + 8 * oa.reduce((m, v) => Math.max(m, v), 0)).toFixed(1));
     const h = clamp(sy / 320),
       tTr = reduce ? 'none' : `translate3d(0,${(sy * 0.38).toFixed(1)}px,0) scale(${(1 - 0.14 * h).toFixed(3)})`,
       tOp = (1 - 1.1 * h).toFixed(3),
@@ -1769,18 +1820,17 @@ function boot_hist(core, PG) {
       topEl.style.filter = tFl;
     }
     const fy = SH * 0.42,
-      perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null,
-      expanding = !!(perf && perf.isExpanding && perf.isExpanding()),
-      isMobView = !document.body.classList.contains('piq-shell'),
-      fm = flipMetrics();
+      fm = flipMetrics(),
+      oaK = 1 - Math.exp(-dt * 3.2),
+      fK = reduce ? 1 : 1 - Math.exp(-dt * 5.2);
     ens.forEach((en, i) => {
-      oa[i] += ((openI == i ? 1 : 0) - oa[i]) * (1 - Math.exp(-dt * 5));
+      oa[i] += ((openI == i ? 1 : 0) - oa[i]) * oaK;
       const r = enRects[i];
       if (!r) return;
       const rTop = r.top + enFlipY(fm, i),
         rBottom = r.bottom + enFlipY(fm, i);
       if (rBottom < -200 || rTop > SH + 300) return;
-      const u = (rTop + r.height * (openI == i ? 0.2 : 0.5) - fy) / (SH * 0.55),
+      const u = (rTop + r.height * (0.5 - 0.3 * oa[i]) - fy) / (SH * 0.55),
         a = Math.abs(u),
         m = Math.min(a, 1.3);
       let s, o, bl, ty;
@@ -1797,29 +1847,18 @@ function boot_hist(core, PG) {
       }
       if (reduce || isMob) bl = 0;
       if (reduce) ty = 0;
-      if (openI == i) {
-        o = Math.max(o, 0.9);
-        bl = 0;
-      }
+      if (oa[i] > 0.01) o = Math.max(o, 0.9 * oa[i]);
+      if (openI == i) bl = 0;
       const rawF = Math.max(gauss(u, 0.5), oa[i]),
         hd = hds[i],
         hTr = `translate3d(0,${ty.toFixed(1)}px,0) scale(${s.toFixed(3)})`,
         hOp = clamp(o).toFixed(3),
         hFl = bl > 0.3 ? `blur(${bl.toFixed(1)}px)` : '';
-      if (isMobView) {
-        if (!expanding && !entering) {
-          const fq = (Math.round(rawF * 20) / 20).toFixed(2);
-          if (en._f !== fq) {
-            en._f = fq;
-            en.style.setProperty('--f', fq);
-          }
-        }
-      } else if (!entering) {
-        const f = rawF.toFixed(3);
-        if (en._f !== f) {
-          en._f = f;
-          en.style.setProperty('--f', f);
-        }
+      if (en._fCur == null) en._fCur = rawF;
+      else en._fCur += (rawF - en._fCur) * fK;
+      if (!entering && (en._fNum == null || Math.abs(en._fCur - en._fNum) >= 0.006)) {
+        en._fNum = en._fCur;
+        en.style.setProperty('--f', en._fCur.toFixed(3));
       }
       if (hd._tr !== hTr) {
         hd._tr = hTr;
@@ -1884,6 +1923,8 @@ function boot_hist(core, PG) {
       oa.fill(0);
       ens.forEach((e, k) => {
         e.classList.remove('open');
+        e._fCur = undefined;
+        e._fNum = undefined;
         hds[k] && hds[k].setAttribute('aria-expanded', 'false');
         segs[k] && segs[k].classList.remove('flow');
       });
@@ -1918,8 +1959,22 @@ function boot_hist(core, PG) {
     size,
     cacheInk,
     setSY: v => {
+      const prev = scrollY;
       scrollY = v;
-      rectDirty = true;
+      if (!rectDirty && !histFlip.active && mainRect) {
+        const dy = prev - v;
+        if (dy) {
+          shiftRect(mainRect, dy);
+          for (let i = 0; i < segRects.length; i++) shiftRect(segRects[i], dy);
+          for (let i = 0; i < enRects.length; i++) shiftRect(enRects[i], dy);
+          for (let i = 0; i < glassRects.length; i++) shiftRect(glassRects[i].r, dy);
+          shiftRect(ciRect, dy);
+          shiftRect(csRect, dy);
+          syncHistOcclusion();
+        }
+      } else {
+        rectDirty = true;
+      }
     },
     wave,
     resetView,

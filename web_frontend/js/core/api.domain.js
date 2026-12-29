@@ -16,6 +16,10 @@ const REAL_SETTINGS = {
 const DEFAULT_DEVICE_PREFS = {
   tiltParallaxEnabled: true,
   windowCloseAction: 'exit',
+  cervicalMucusEnabled: false,
+  ppgEnabled: false,
+  lastTzOffsetMin: null,
+  dismissedTzPromptCycleStart: null,
   reminders: {
     enabled: false,
     advanceEnabled: false,
@@ -32,6 +36,10 @@ function cloneDeviceDefaults() {
   return {
     tiltParallaxEnabled: DEFAULT_DEVICE_PREFS.tiltParallaxEnabled,
     windowCloseAction: DEFAULT_DEVICE_PREFS.windowCloseAction,
+    cervicalMucusEnabled: DEFAULT_DEVICE_PREFS.cervicalMucusEnabled,
+    ppgEnabled: DEFAULT_DEVICE_PREFS.ppgEnabled,
+    lastTzOffsetMin: DEFAULT_DEVICE_PREFS.lastTzOffsetMin,
+    dismissedTzPromptCycleStart: DEFAULT_DEVICE_PREFS.dismissedTzPromptCycleStart,
     reminders: Object.assign({}, DEFAULT_DEVICE_PREFS.reminders)
   };
 }
@@ -62,6 +70,24 @@ function applyDevicePrefs(dp) {
       dp.windowCloseAction === 'tray' || dp.windowCloseAction === 'exit'
         ? dp.windowCloseAction
         : A._devicePrefs.windowCloseAction,
+    cervicalMucusEnabled:
+      typeof dp.cervicalMucusEnabled === 'boolean'
+        ? dp.cervicalMucusEnabled
+        : !!A._devicePrefs.cervicalMucusEnabled,
+    ppgEnabled:
+      typeof dp.ppgEnabled === 'boolean' ? dp.ppgEnabled : !!A._devicePrefs.ppgEnabled,
+    lastTzOffsetMin:
+      typeof dp.lastTzOffsetMin === 'number' && isFinite(dp.lastTzOffsetMin)
+        ? Math.round(dp.lastTzOffsetMin)
+        : dp.lastTzOffsetMin === null
+          ? null
+          : A._devicePrefs.lastTzOffsetMin,
+    dismissedTzPromptCycleStart:
+      typeof dp.dismissedTzPromptCycleStart === 'string'
+        ? dp.dismissedTzPromptCycleStart
+        : dp.dismissedTzPromptCycleStart === null
+          ? null
+          : A._devicePrefs.dismissedTzPromptCycleStart,
     reminders: {
       enabled: typeof r.enabled === 'boolean' ? r.enabled : A._devicePrefs.reminders.enabled,
       advanceEnabled:
@@ -103,6 +129,18 @@ function legacyPatchToDevice(patch) {
   if (typeof p.tiltParallaxEnabled === 'boolean') out.tiltParallaxEnabled = p.tiltParallaxEnabled;
   if (p.windowCloseAction === 'exit' || p.windowCloseAction === 'tray') {
     out.windowCloseAction = p.windowCloseAction;
+  }
+  if (typeof p.cervicalMucusEnabled === 'boolean') {
+    out.cervicalMucusEnabled = p.cervicalMucusEnabled;
+  }
+  if (typeof p.ppgEnabled === 'boolean') {
+    out.ppgEnabled = p.ppgEnabled;
+  }
+  if (typeof p.lastTzOffsetMin === 'number' && isFinite(p.lastTzOffsetMin)) {
+    out.lastTzOffsetMin = Math.round(p.lastTzOffsetMin);
+  }
+  if (typeof p.dismissedTzPromptCycleStart === 'string' || p.dismissedTzPromptCycleStart === null) {
+    out.dismissedTzPromptCycleStart = p.dismissedTzPromptCycleStart;
   }
   const rem = p.reminders && typeof p.reminders === 'object' ? Object.assign({}, p.reminders) : {};
   if (Object.prototype.hasOwnProperty.call(p, 'reminder_master')) rem.enabled = !!p.reminder_master;
@@ -215,7 +253,8 @@ const installReal = function installReal() {
             id: c.id,
             period_start: core._data.iso(c.s),
             period_end: c.e == null ? null : core._data.iso(c.e),
-            period_days: c.e == null ? null : c.e - c.s + 1
+            period_days: c.e == null ? null : c.e - c.s + 1,
+            disruptorFlags: c.disruptorFlags | 0
           };
         });
     },
@@ -229,6 +268,9 @@ const installReal = function installReal() {
         periodEnd: b.periodEnd !== undefined ? b.periodEnd : b.period_end
       };
       if (b.note !== undefined) params.note = b.note;
+      if (typeof b.disruptorFlags === 'number' && isFinite(b.disruptorFlags)) {
+        params.disruptorFlags = b.disruptorFlags | 0;
+      }
       return rpc('cycles.add', params);
     },
     create: function (body) {
@@ -242,7 +284,28 @@ const installReal = function installReal() {
         periodEnd: b.periodEnd !== undefined ? b.periodEnd : b.period_end
       };
       if (b.note !== undefined) params.note = b.note;
+      if (typeof b.disruptorFlags === 'number' && isFinite(b.disruptorFlags)) {
+        params.disruptorFlags = b.disruptorFlags | 0;
+      }
       return rpc('cycles.update', params);
+    },
+    setDisruptors: function (id, disruptorFlags) {
+      return rpc('cycles.setDisruptors', {
+        id: id,
+        disruptorFlags: Number(disruptorFlags) | 0
+      }).then(function (r) {
+        if (!r || !r.ok) return r;
+        return A.hydrate().then(
+          function () {
+            core.commit('api');
+            return r;
+          },
+          function () {
+            core.commit('api');
+            return r;
+          }
+        );
+      });
     },
     delete: function (id) {
       return rpc('cycles.delete', { id: id });
@@ -304,6 +367,103 @@ const installReal = function installReal() {
         return r;
       });
     });
+  };
+
+  // ---- weights.* (3) — relative weight delta only
+  A.weights = {
+    list: function (from, to) {
+      const params = {};
+      if (from) params.from = from;
+      if (to) params.to = to;
+      return rpc('weights.list', params);
+    },
+    upsert: function (weightKg, recordedDate) {
+      const params = { weightKg: Number(weightKg) };
+      if (typeof recordedDate === 'string' && recordedDate) params.recordedDate = recordedDate;
+      return rpc('weights.upsert', params);
+    },
+    delete: function (recordedDate) {
+      return rpc('weights.delete', { recordedDate: recordedDate });
+    }
+  };
+
+  // ---- signals.* (4) — TZ offset minutes, opt-in mucus, PPG RHR
+  A.signals = {
+    list: function (signalType, from, to) {
+      const params = {};
+      if (signalType) params.signalType = signalType;
+      if (from) params.from = from;
+      if (to) params.to = to;
+      return rpc('signals.list', params);
+    },
+    upsertMucus: function (tier, recordedDate) {
+      const params = { tier: tier == null ? null : tier };
+      if (typeof recordedDate === 'string' && recordedDate) params.recordedDate = recordedDate;
+      return rpc('signals.upsertMucus', params).then(function (r) {
+        if (!r || !r.ok) return r;
+        const rd =
+          (r.data && r.data.signal && r.data.signal.recordedDate) ||
+          (typeof recordedDate === 'string' && recordedDate) ||
+          core._data.iso(core.m.TODAY);
+        const n = core._data.un(rd);
+        if (n != null && core.m && core.m.SIGNALS && core.m.SIGNALS.cervical_mucus) {
+          if (r.data && r.data.deleted) {
+            delete core.m.SIGNALS.cervical_mucus[n];
+          } else if (r.data && r.data.signal) {
+            core.m.SIGNALS.cervical_mucus[n] = {
+              n: n,
+              recordedDate: rd,
+              signalType: 'cervical_mucus',
+              valueNum: null,
+              valueText: r.data.signal.valueText || tier,
+              sqi: null,
+              accepted: true
+            };
+          }
+        }
+        return A.hydrate().then(
+          function () {
+            core.commit('api');
+            return r;
+          },
+          function () {
+            core.commit('api');
+            return r;
+          }
+        );
+      });
+    },
+    reportTimezone: function (utcOffsetMinutes) {
+      const off =
+        typeof utcOffsetMinutes === 'number' && isFinite(utcOffsetMinutes)
+          ? Math.round(utcOffsetMinutes)
+          : -new Date().getTimezoneOffset();
+      return rpc('signals.reportTimezone', { utcOffsetMinutes: off });
+    },
+    dismissTzPrompt: function (cycleStartToken) {
+      return rpc('signals.dismissTzPrompt', {
+        cycleStartToken: typeof cycleStartToken === 'string' ? cycleStartToken : ''
+      }).then(function (r) {
+        if (r && r.ok && core.m && core.m.v2Meta) {
+          core.m.v2Meta.tzJumpPrompt = null;
+        }
+        return r;
+      });
+    }
+  };
+
+  // ---- ppg.* (2) — opt-in Android-only camera PPG session
+  A.ppg = {
+    start: function (durationSec) {
+      const d =
+        typeof durationSec === 'number' && isFinite(durationSec)
+          ? Math.max(15, Math.min(30, Math.round(durationSec)))
+          : 25;
+      return rpc('ppg.start', { durationSec: d });
+    },
+    stop: function () {
+      return rpc('ppg.stop', {});
+    }
   };
 
   // ---- analysis.* (2)
@@ -596,8 +756,21 @@ const installReal = function installReal() {
       AUTH.vaultState = 'booting';
       AUTH.bootstrapError = null;
     },
-    setup: function (nickname, passphrase) {
-      return rpc('vault.setup', { nickname: nickname, passphrase: passphrase }).then(function (r) {
+    setup: function (nickname, passphrase, prior) {
+      const params = { nickname: nickname, passphrase: passphrase };
+      if (prior && typeof prior === 'object') {
+        if (typeof prior.typicalCycleDays === 'number' && isFinite(prior.typicalCycleDays)) {
+          params.typicalCycleDays = prior.typicalCycleDays;
+        }
+        if (
+          prior.selfRegularity === 'regular' ||
+          prior.selfRegularity === 'moderate' ||
+          prior.selfRegularity === 'irregular'
+        ) {
+          params.selfRegularity = prior.selfRegularity;
+        }
+      }
+      return rpc('vault.setup', params).then(function (r) {
         if (!r || !r.ok) return r;
         applyVaultStatus(r.data, { alwaysProfile: true });
         return completeUnlock(r);
@@ -667,8 +840,18 @@ const installReal = function installReal() {
     },
     updateProfile: function (patch) {
       return rpc('vault.updateProfile', patch || {}).then(function (r) {
-        if (r && r.ok && r.data) applyVaultProfile(r.data, true);
-        return r;
+        if (!r || !r.ok) return r;
+        if (r.data) applyVaultProfile(r.data, true);
+        return A.hydrate().then(
+          function () {
+            core.commit('api');
+            return r;
+          },
+          function () {
+            core.commit('api');
+            return r;
+          }
+        );
       });
     },
     profile: function (patch) {

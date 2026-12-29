@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/i18n/app_locale.dart';
@@ -16,13 +17,19 @@ import '../app/kernel_providers.dart';
 import '../app/state/cycle_data_notifier.dart';
 import '../app/state/vault_session_notifier.dart';
 import '../core/calendar_date.dart';
+import '../core/ppg_signal_processor.dart';
+import '../data/prefs/device_prefs_store.dart';
+import '../data/repositories/sqlite_prediction_repository.dart';
 import '../domain/algo/algo_eval.dart';
+import '../domain/algo/v2/contracts_v2.dart';
 import '../domain/entities/entities.dart';
 import '../domain/reminder/reminder_models.dart';
 import '../domain/repositories/repositories.dart';
 import '../domain/rules/cycle_boundary_planner.dart';
 import '../domain/vault/vault_models.dart';
+import '../platform/app_info/app_info_provider.dart';
 import '../platform/file_io/file_io_service.dart';
+import '../platform/ppg/ppg_capture_service.dart';
 import '../platform/window/window_controller.dart';
 import 'bridge_protocol.dart';
 import 'bridge_serializers.dart';
@@ -85,6 +92,25 @@ final class BridgeDispatcher {
   StreamSubscription<bool>? _trayHiddenSub;
   StreamSubscription<void>? _trayLockSub;
   StreamSubscription<bool>? _maximizedSub;
+  StreamSubscription<PpgRawSample>? _ppgSub;
+  final List<double> _ppgRedSamples = <double>[];
+  final List<double> _ppgGreenSamples = <double>[];
+  final List<int> _ppgTimestampsMs = <int>[];
+  final List<double> _ppgWaveSamples = <double>[];
+  int _ppgTargetDurationMs = 25000;
+  int _ppgLastPushMs = -1000;
+  int _ppgLastLumaPushMs = -1000;
+  String? _ppgPendingLumaFrame;
+  int _ppgPendingLumaSize = 0;
+  int _ppgSessionId = 0;
+  bool _ppgFinalizing = false;
+  bool _ppgAligned = false;
+  int? _ppgStableSinceMs;
+  int? _ppgMeasureStartMs;
+  int? _ppgLostFingerSinceMs;
+  double? _ppgLastLiveBpm;
+  double _ppgLastLiveSqi = 0.0;
+  int _ppgLastDspEvalMs = -1000;
   bool _disposed = false;
 
   /// Broadcast stream of asynchronous kernel/window events (`vault:locked`,
@@ -108,6 +134,7 @@ final class BridgeDispatcher {
         notifier.onAppResumed();
         final VaultSessionState after = _container.read(vaultSessionProvider);
         if (wasUnlocked && !after.isUnlocked) {
+          _scrubPpgRamAndCancel();
           _emitVaultLocked('auto_timeout');
         }
       }
@@ -119,6 +146,7 @@ final class BridgeDispatcher {
       if (!_container.read(vaultSessionProvider).isUnlocked) {
         return;
       }
+      _scrubPpgRamAndCancel();
       await _container.read(vaultSessionProvider.notifier).lockNow();
       if (!_disposed && !_container.read(vaultSessionProvider).isUnlocked) {
         _emitVaultLocked('tray');
@@ -289,8 +317,21 @@ final class BridgeDispatcher {
       'cycles.list' => await _handleCyclesList(params),
       'cycles.add' => await _handleCyclesAdd(params),
       'cycles.update' => await _handleCyclesUpdate(params),
+      'cycles.setDisruptors' => await _handleCyclesSetDisruptors(params),
       'cycles.delete' => await _handleCyclesDelete(params),
       'cycles.applyBoundary' => await _handleCyclesApplyBoundary(params),
+      // weights.*
+      'weights.list' => await _handleWeightsList(params),
+      'weights.upsert' => await _handleWeightsUpsert(params),
+      'weights.delete' => await _handleWeightsDelete(params),
+      // signals.*
+      'signals.list' => await _handleSignalsList(params),
+      'signals.upsertMucus' => await _handleSignalsUpsertMucus(params),
+      'signals.reportTimezone' => await _handleSignalsReportTimezone(params),
+      'signals.dismissTzPrompt' => await _handleSignalsDismissTzPrompt(params),
+      // ppg.*
+      'ppg.start' => await _handlePpgStart(params),
+      'ppg.stop' => await _handlePpgStop(),
       // daily.*
       'daily.list' => await _handleDailyList(params),
       'daily.get' => await _handleDailyGet(params),
@@ -402,6 +443,22 @@ final class BridgeDispatcher {
 
     final String nickname = _requireString(params, 'nickname');
     final String passphrase = _requirePassphrase(params, 'passphrase');
+    final double? typicalCycleDays = _optionalFiniteDouble(
+      params,
+      'typicalCycleDays',
+      min: VaultProfile.minTypicalCycleDays,
+      max: VaultProfile.maxTypicalCycleDays,
+    );
+    final String? selfRegularity = _optionalString(params, 'selfRegularity');
+    if (selfRegularity != null &&
+        !VaultProfile.allowedRegularities.contains(selfRegularity)) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message:
+            "selfRegularity must be 'regular', 'moderate', 'irregular', or null.",
+        field: 'self_regularity',
+      );
+    }
     if (nickname.trim().isEmpty) {
       throw const DomainError(
         code: DomainErrorCode.validationError,
@@ -412,7 +469,12 @@ final class BridgeDispatcher {
 
     final bool ok = await _container
         .read(vaultSessionProvider.notifier)
-        .setupVault(nickname: nickname, passphrase: passphrase);
+        .setupVault(
+          nickname: nickname,
+          passphrase: passphrase,
+          typicalCycleDays: typicalCycleDays,
+          selfRegularity: selfRegularity,
+        );
     if (!ok) {
       final DomainErrorCode code =
           _container.read(vaultSessionProvider).errorCode ??
@@ -456,6 +518,7 @@ final class BridgeDispatcher {
         'alreadyLocked': true,
       };
     }
+    _scrubPpgRamAndCancel();
     await _container.read(vaultSessionProvider.notifier).lockNow();
     _emitVaultLocked('manual');
     return const <String, Object?>{
@@ -488,6 +551,7 @@ final class BridgeDispatcher {
       }
     }
 
+    _scrubPpgRamAndCancel();
     await _container
         .read(vaultSessionProvider.notifier)
         .emergencyWipeWhenLocked();
@@ -568,6 +632,7 @@ final class BridgeDispatcher {
     _container.read(vaultSessionProvider.notifier).onAppResumed();
     final VaultSessionState after = _container.read(vaultSessionProvider);
     if (wasUnlocked && !after.isUnlocked) {
+      _scrubPpgRamAndCancel();
       _emitVaultLocked('auto_timeout');
     }
     return <String, Object?>{
@@ -655,6 +720,7 @@ final class BridgeDispatcher {
         field: 'currentPassphrase',
       );
     }
+    _scrubPpgRamAndCancel();
     _emitVaultLocked('wipe');
     return <String, Object?>{
       'wiped': true,
@@ -706,12 +772,15 @@ final class BridgeDispatcher {
         parseRequiredCalendarDate(params['periodStart'], 'period_start');
     final CalendarDate? periodEnd =
         parseOptionalCalendarDate(params['periodEnd'], 'period_end');
+    final int disruptorFlags =
+        _optionalDisruptorFlags(params) ?? kDisruptorNone;
     final String? note = _optionalString(params, 'note');
 
     final Cycle created =
         await _container.read(cycleDataProvider.notifier).addCycle(
               periodStart: periodStart,
               periodEnd: periodEnd,
+              disruptorFlags: disruptorFlags,
               note: note,
             );
     return <String, Object?>{'cycle': serializeCycle(created)};
@@ -725,6 +794,15 @@ final class BridgeDispatcher {
         parseRequiredCalendarDate(params['periodStart'], 'period_start');
     final CalendarDate? periodEnd =
         parseOptionalCalendarDate(params['periodEnd'], 'period_end');
+    final int? explicitFlags = _optionalDisruptorFlags(params);
+    final int disruptorFlags;
+    if (explicitFlags != null) {
+      disruptorFlags = explicitFlags;
+    } else {
+      final Cycle? existing =
+          await _container.read(cycleRepositoryProvider).getCycleById(id);
+      disruptorFlags = existing?.disruptorFlags ?? kDisruptorNone;
+    }
     final String? note = _optionalString(params, 'note');
 
     final Cycle updated =
@@ -732,9 +810,707 @@ final class BridgeDispatcher {
               id: id,
               periodStart: periodStart,
               periodEnd: periodEnd,
+              disruptorFlags: disruptorFlags,
               note: note,
             );
     return <String, Object?>{'cycle': serializeCycle(updated)};
+  }
+
+  Future<Map<String, Object?>> _handleCyclesSetDisruptors(
+    Map<String, Object?> params,
+  ) async {
+    final int id = _requireInt(params, 'id');
+    final int disruptorFlags = _requireInt(params, 'disruptorFlags');
+    if (disruptorFlags < 0 || disruptorFlags > kDisruptorAllValidMask) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'disruptorFlags must be in 0..$kDisruptorAllValidMask.',
+        field: 'disruptor_flags',
+      );
+    }
+    final Cycle updated =
+        await _container.read(cycleDataProvider.notifier).setCycleDisruptors(
+              id: id,
+              disruptorFlags: disruptorFlags,
+            );
+    return <String, Object?>{'cycle': serializeCycle(updated)};
+  }
+
+  // ---------------------------------------------------------------------------
+  // weights.*
+  // ---------------------------------------------------------------------------
+
+  Future<Map<String, Object?>> _handleWeightsList(
+    Map<String, Object?> params,
+  ) async {
+    final CalendarDate? from =
+        parseOptionalCalendarDate(params['from'], 'from');
+    final CalendarDate? to = parseOptionalCalendarDate(params['to'], 'to');
+    final List<WeightLog> logs = await _container
+        .read(weightLogRepositoryProvider)
+        .listWeightLogs(from: from, to: to);
+    return <String, Object?>{
+      'logs': logs.map(serializeWeightLog).toList(growable: false),
+    };
+  }
+
+  Future<Map<String, Object?>> _handleWeightsUpsert(
+    Map<String, Object?> params,
+  ) async {
+    final CalendarDate recordedDate = params['recordedDate'] == null
+        ? _today()
+        : parseRequiredCalendarDate(params['recordedDate'], 'recordedDate');
+    final double weightKg = _requireFiniteDouble(
+      params,
+      'weightKg',
+      min: WeightLog.minWeightKg,
+      max: WeightLog.maxWeightKg,
+    );
+    final WeightLog saved =
+        await _container.read(cycleDataProvider.notifier).upsertWeightLog(
+              recordedDate: recordedDate,
+              weightKg: weightKg,
+            );
+    return <String, Object?>{'log': serializeWeightLog(saved)};
+  }
+
+  Future<Map<String, Object?>> _handleWeightsDelete(
+    Map<String, Object?> params,
+  ) async {
+    final CalendarDate recordedDate =
+        parseRequiredCalendarDate(params['recordedDate'], 'recordedDate');
+    final bool deleted = await _container
+        .read(cycleDataProvider.notifier)
+        .deleteWeightLog(recordedDate);
+    return <String, Object?>{
+      'deleted': deleted,
+      'recordedDate': recordedDate.toIso(),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // signals.*
+  // ---------------------------------------------------------------------------
+
+  Future<Map<String, Object?>> _handleSignalsList(
+    Map<String, Object?> params,
+  ) async {
+    final String? signalType = _optionalString(params, 'signalType');
+    if (signalType != null &&
+        !CycleSignal.allowedSignalTypes.contains(signalType)) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Invalid signalType.',
+        field: 'signalType',
+      );
+    }
+    final CalendarDate? from =
+        parseOptionalCalendarDate(params['from'], 'from');
+    final CalendarDate? to = parseOptionalCalendarDate(params['to'], 'to');
+    final List<CycleSignal> signals = await _container
+        .read(cycleSignalRepositoryProvider)
+        .listSignals(signalType: signalType, from: from, to: to);
+    return <String, Object?>{
+      'signals': signals.map(serializeCycleSignal).toList(growable: false),
+    };
+  }
+
+  Future<Map<String, Object?>> _handleSignalsUpsertMucus(
+    Map<String, Object?> params,
+  ) async {
+    final CalendarDate today = _today();
+    final CalendarDate recordedDate = params['recordedDate'] == null
+        ? today
+        : parseRequiredCalendarDate(params['recordedDate'], 'recordedDate');
+    if (recordedDate != today) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Cervical mucus observation can only be recorded for today.',
+        field: 'recordedDate',
+      );
+    }
+    final Object? rawTier = params['tier'];
+    final String? tier;
+    if (rawTier == null) {
+      tier = null;
+    } else if (rawTier is String &&
+        CycleSignal.allowedMucusTiers.contains(rawTier)) {
+      tier = rawTier;
+    } else {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: "tier must be 'dry', 'sticky', 'eggwhite', or null.",
+        field: 'tier',
+      );
+    }
+    final CycleSignal? saved =
+        await _container.read(cycleDataProvider.notifier).upsertMucus(
+              recordedDate: recordedDate,
+              tier: tier,
+            );
+    return <String, Object?>{
+      'signal': saved == null ? null : serializeCycleSignal(saved),
+      'deleted': saved == null,
+    };
+  }
+
+  Future<Map<String, Object?>> _handleSignalsReportTimezone(
+    Map<String, Object?> params,
+  ) async {
+    final int utcOffsetMinutes = _requireInt(params, 'utcOffsetMinutes');
+    final res = await _container
+        .read(cycleDataProvider.notifier)
+        .reportTimezoneOffset(utcOffsetMinutes);
+    return <String, Object?>{
+      'jumpDetected': res.jumpDetected,
+      'deltaHours': res.deltaHours,
+      'promptPending': res.promptPending,
+      'cycleStartToken': res.cycleStartToken,
+    };
+  }
+
+  Future<Map<String, Object?>> _handleSignalsDismissTzPrompt(
+    Map<String, Object?> params,
+  ) async {
+    final String token = _requireString(params, 'cycleStartToken');
+    await _container.read(cycleDataProvider.notifier).dismissTzPrompt(token);
+    return const <String, Object?>{'dismissed': true};
+  }
+
+  // ---------------------------------------------------------------------------
+  // ppg.* (Android Camera2 scalar stream -> pure-Dart PpgSignalProcessor)
+  // ---------------------------------------------------------------------------
+
+  Future<Map<String, Object?>> _handlePpgStart(
+    Map<String, Object?> params,
+  ) async {
+    final int rawDuration = _optionalInt(params, 'durationSec') ?? 25;
+    if (rawDuration < 15 || rawDuration > 30) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'durationSec must be between 15 and 30.',
+        field: 'durationSec',
+      );
+    }
+    final PpgCaptureService service = _container.read(ppgCaptureServiceProvider);
+    final bool available =
+        service.isAvailable && await service.checkAvailability();
+    if (!available) {
+      _emitEvent('ppg:error', const <String, Object?>{
+        'code': 'UNAVAILABLE',
+        'message': 'PPG capture is not available on this device.',
+      });
+      return const <String, Object?>{
+        'started': false,
+        'permissionGranted': false,
+        'available': false,
+      };
+    }
+
+    final PpgPermissionStatus perm = await service.requestPermission();
+    if (perm != PpgPermissionStatus.granted) {
+      final String errCode =
+          perm == PpgPermissionStatus.denied ? 'PERMISSION_DENIED' : 'UNAVAILABLE';
+      _emitEvent('ppg:error', <String, Object?>{
+        'code': errCode,
+        'message': perm == PpgPermissionStatus.denied
+            ? 'Camera permission denied.'
+            : 'PPG camera is unavailable.',
+      });
+      return <String, Object?>{
+        'started': false,
+        'permissionGranted': false,
+        'available': perm != PpgPermissionStatus.unavailable,
+      };
+    }
+
+    if (_disposed || !_container.read(vaultSessionProvider).isUnlocked) {
+      return const <String, Object?>{
+        'started': false,
+        'permissionGranted': true,
+        'available': true,
+      };
+    }
+
+    _scrubPpgRamAndCancel();
+    final int sessionId = _ppgSessionId;
+    _ppgTargetDurationMs = rawDuration * 1000;
+    _ppgLastPushMs = -1000;
+    _ppgLastLumaPushMs = -1000;
+    _ppgPendingLumaFrame = null;
+    _ppgPendingLumaSize = 0;
+    _ppgFinalizing = false;
+    _ppgAligned = false;
+    _ppgStableSinceMs = null;
+    _ppgMeasureStartMs = null;
+    _ppgLostFingerSinceMs = null;
+    _ppgLastLiveBpm = null;
+    _ppgLastLiveSqi = 0.0;
+    _ppgLastDspEvalMs = -1000;
+
+    final Stream<PpgRawSample> stream =
+        service.startCapture(maxDurationSec: 35);
+    _ppgSub = stream.listen(
+      (PpgRawSample sample) {
+        if (_disposed ||
+            sessionId != _ppgSessionId ||
+            _ppgFinalizing ||
+            !_container.read(vaultSessionProvider).isUnlocked) {
+          return;
+        }
+        final bool fingerDetected = _isPpgFingerDetected(sample);
+        if (!fingerDetected) {
+          _ppgWaveSamples.clear();
+        } else {
+          _ppgWaveSamples.add(sample.redMean);
+          if (_ppgWaveSamples.length > 48) {
+            _ppgWaveSamples.removeRange(0, _ppgWaveSamples.length - 48);
+          }
+        }
+        if (sample.lumaFrame != null && sample.lumaSize > 0) {
+          _ppgPendingLumaFrame = sample.lumaFrame;
+          _ppgPendingLumaSize = sample.lumaSize;
+        }
+
+        bool stageTransitioned = false;
+        if (!_ppgAligned) {
+          if (!fingerDetected) {
+            _ppgStableSinceMs = null;
+            _ppgRedSamples.clear();
+            _ppgGreenSamples.clear();
+            _ppgTimestampsMs.clear();
+          } else {
+            _ppgStableSinceMs ??= sample.elapsedMs;
+            final int stableMs = sample.elapsedMs - _ppgStableSinceMs!;
+            final bool readyToLock = stableMs >= 450 &&
+                (sample.fingerCovered == null ||
+                    sample.aeLocked ||
+                    (sample.saturatedRatio <= 0.08 && stableMs >= 900));
+            if (readyToLock) {
+              _ppgAligned = true;
+              _ppgMeasureStartMs = sample.elapsedMs;
+              _ppgLostFingerSinceMs = null;
+              _ppgLastLiveBpm = null;
+              _ppgLastLiveSqi = 0.0;
+              _ppgLastDspEvalMs = -1000;
+              _ppgRedSamples.clear();
+              _ppgGreenSamples.clear();
+              _ppgTimestampsMs.clear();
+              _ppgRedSamples.add(sample.redMean);
+              if (sample.greenMean != null) {
+                _ppgGreenSamples.add(sample.greenMean!);
+              }
+              _ppgTimestampsMs.add(sample.timestampMs);
+              stageTransitioned = true;
+            }
+          }
+        } else {
+          if (!fingerDetected) {
+            _ppgLostFingerSinceMs ??= sample.elapsedMs;
+            final int lostMs = sample.elapsedMs - _ppgLostFingerSinceMs!;
+            final int measureElapsedMs =
+                (sample.elapsedMs - (_ppgMeasureStartMs ?? sample.elapsedMs))
+                    .clamp(0, _ppgTargetDurationMs);
+            if (lostMs > 2000 && measureElapsedMs < 8000) {
+              _ppgAligned = false;
+              _ppgStableSinceMs = null;
+              _ppgMeasureStartMs = null;
+              _ppgLostFingerSinceMs = null;
+              _ppgLastLiveBpm = null;
+              _ppgLastLiveSqi = 0.0;
+              _ppgLastDspEvalMs = -1000;
+              _ppgRedSamples.clear();
+              _ppgGreenSamples.clear();
+              _ppgTimestampsMs.clear();
+              _ppgWaveSamples.clear();
+              stageTransitioned = true;
+            } else {
+              _ppgRedSamples.add(sample.redMean);
+              if (sample.greenMean != null) {
+                _ppgGreenSamples.add(sample.greenMean!);
+              }
+              _ppgTimestampsMs.add(sample.timestampMs);
+            }
+          } else {
+            _ppgLostFingerSinceMs = null;
+            _ppgRedSamples.add(sample.redMean);
+            if (sample.greenMean != null) {
+              _ppgGreenSamples.add(sample.greenMean!);
+            }
+            _ppgTimestampsMs.add(sample.timestampMs);
+          }
+        }
+
+        final int effectiveElapsedMs = _effectivePpgElapsedMs(sample.elapsedMs);
+        final bool reachedTarget =
+            _ppgAligned && effectiveElapsedMs >= _ppgTargetDurationMs;
+        final bool reachedSafetyCutoff = sample.elapsedMs >= 32500;
+
+        if (stageTransitioned ||
+            sample.elapsedMs - _ppgLastPushMs >= 85 ||
+            reachedTarget ||
+            reachedSafetyCutoff) {
+          _ppgLastPushMs = sample.elapsedMs;
+          _emitPpgLiveSample(sample, fingerDetected: fingerDetected);
+        }
+
+        if (reachedTarget || reachedSafetyCutoff) {
+          unawaited(_finalizePpgCapture(sessionId));
+        }
+      },
+      onError: (Object error) {
+        if (_disposed || sessionId != _ppgSessionId || _ppgFinalizing) {
+          return;
+        }
+        final String code;
+        final String message;
+        if (error is PlatformException) {
+          code = switch (error.code) {
+            'THERMAL_CUTOFF' ||
+            'CAMERA_ERROR' ||
+            'PERMISSION_DENIED' ||
+            'UNAVAILABLE' ||
+            'CANCELLED' =>
+              error.code,
+            _ => 'CAMERA_ERROR',
+          };
+          message = error.message ?? 'PPG capture error.';
+        } else {
+          code = 'CAMERA_ERROR';
+          message = 'PPG capture error.';
+        }
+        _scrubPpgRamAndCancel();
+        _emitEvent('ppg:error', <String, Object?>{
+          'code': code,
+          'message': message,
+        });
+      },
+      onDone: () {
+        if (_disposed || sessionId != _ppgSessionId || _ppgFinalizing) {
+          return;
+        }
+        if (_ppgRedSamples.isNotEmpty) {
+          unawaited(_finalizePpgCapture(sessionId));
+        }
+      },
+      cancelOnError: true,
+    );
+
+    return const <String, Object?>{
+      'started': true,
+      'permissionGranted': true,
+      'available': true,
+    };
+  }
+
+  Future<Map<String, Object?>> _handlePpgStop() async {
+    _scrubPpgRamAndCancel();
+    return const <String, Object?>{'stopped': true};
+  }
+
+  static bool _isPpgFingerDetected(PpgRawSample sample) {
+    if (sample.fingerCovered != null) {
+      return sample.fingerCovered!;
+    }
+    return sample.redMean >= 60.0 && sample.saturatedRatio < 0.90;
+  }
+
+  int _effectivePpgElapsedMs(int rawElapsedMs) {
+    if (!_ppgAligned) {
+      return 0;
+    }
+    final int measureStart = _ppgMeasureStartMs ?? 0;
+    if (measureStart <= 600) {
+      return rawElapsedMs;
+    }
+    return (rawElapsedMs - measureStart).clamp(0, _ppgTargetDurationMs);
+  }
+
+  void _emitPpgLiveSample(
+    PpgRawSample sample, {
+    required bool fingerDetected,
+  }) {
+    double liveSqi = 0.0;
+    if (!fingerDetected) {
+      liveSqi = 0.0;
+      _ppgLastLiveSqi = 0.0;
+      _ppgLastLiveBpm = null;
+      _ppgLastDspEvalMs = -1000;
+    } else if (!_ppgAligned) {
+      liveSqi = (1.0 - sample.saturatedRatio).clamp(0.0, 0.45);
+      _ppgLastLiveSqi = liveSqi;
+    } else if (_ppgRedSamples.length >= 120) {
+      if (_ppgLastDspEvalMs < 0 ||
+          sample.elapsedMs - _ppgLastDspEvalMs >= 450) {
+        _ppgLastDspEvalMs = sample.elapsedMs;
+        final double fs = _estimateFsHz(_ppgTimestampsMs);
+        const int maxWin = 270;
+        final int start =
+            _ppgRedSamples.length > maxWin ? _ppgRedSamples.length - maxWin : 0;
+        final List<double> redSlice = _ppgRedSamples.sublist(start);
+        final List<double>? greenSlice =
+            _ppgGreenSamples.length == _ppgRedSamples.length
+                ? _ppgGreenSamples.sublist(start)
+                : null;
+        final PpgProcessResult res = PpgSignalProcessor.processLiveCapture(
+          redSlice,
+          greenSamples: greenSlice,
+          fsHz: fs,
+        );
+        _ppgLastLiveSqi = res.sqi;
+        if (res.bpm != null &&
+            res.bpm!.isFinite &&
+            res.bpm! >= CycleSignal.ppgBpmMinAccepted &&
+            res.bpm! <= CycleSignal.ppgBpmMaxAccepted &&
+            res.sqi >= 0.55) {
+          _ppgLastLiveBpm = (res.bpm! * 10.0).round() / 10.0;
+        }
+      }
+      liveSqi = _ppgLastLiveSqi;
+    } else {
+      liveSqi = (1.0 - sample.saturatedRatio).clamp(0.0, 0.55);
+      _ppgLastLiveSqi = liveSqi;
+    }
+    final String sqiState = liveSqi >= 0.75
+        ? 'good'
+        : (liveSqi >= 0.40 ? 'stabilizing' : 'poor');
+    final int effectiveElapsedMs = _effectivePpgElapsedMs(sample.elapsedMs);
+    final double progress = _ppgAligned
+        ? (effectiveElapsedMs / _ppgTargetDurationMs).clamp(0.0, 1.0)
+        : 0.0;
+    final List<double> wave = _buildLiveWave(
+      _ppgWaveSamples,
+      fingerDetected: fingerDetected,
+    );
+    final Map<String, Object?> payload = <String, Object?>{
+      'stage': _ppgAligned ? 'measuring' : 'aligning',
+      'elapsedMs': effectiveElapsedMs,
+      'durationMs': _ppgTargetDurationMs,
+      'progress': progress,
+      'liveSqi': liveSqi,
+      'sqiState': sqiState,
+      'liveBpm': _ppgAligned ? _ppgLastLiveBpm : null,
+      'saturatedRatio': sample.saturatedRatio,
+      'fingerDetected': fingerDetected,
+      'aeLocked': sample.aeLocked,
+      'redMean': sample.redMean,
+      'wave': wave,
+    };
+    final String? candidateLuma = sample.lumaFrame ?? _ppgPendingLumaFrame;
+    final int candidateLumaSize =
+        sample.lumaFrame != null ? sample.lumaSize : _ppgPendingLumaSize;
+    _ppgPendingLumaFrame = null;
+    _ppgPendingLumaSize = 0;
+    if (candidateLuma != null && candidateLumaSize > 0) {
+      final bool shouldForwardLuma = !fingerDetected ||
+          !_ppgAligned ||
+          sqiState != 'good' ||
+          (sample.elapsedMs - _ppgLastLumaPushMs >= 300);
+      if (shouldForwardLuma) {
+        _ppgLastLumaPushMs = sample.elapsedMs;
+        payload['lumaFrame'] = candidateLuma;
+        payload['lumaSize'] = candidateLumaSize;
+      }
+    }
+    _emitEvent('ppg:sample', payload);
+  }
+
+  static List<double> _buildLiveWave(
+    List<double> samples, {
+    required bool fingerDetected,
+  }) {
+    if (!fingerDetected || samples.length < 4) {
+      return const <double>[];
+    }
+    const int maxPoints = 48;
+    const int halfWin = 7;
+    final int count = samples.length > maxPoints ? maxPoints : samples.length;
+    final int start = samples.length - count;
+
+    final List<double> prefix = List<double>.filled(count + 1, 0.0);
+    for (int i = 0; i < count; i++) {
+      final double v = samples[start + i];
+      prefix[i + 1] = prefix[i] + (v.isFinite ? v : 0.0);
+    }
+
+    final List<double> detrended = List<double>.filled(count, 0.0);
+    double minVal = double.infinity;
+    double maxVal = double.negativeInfinity;
+    for (int i = 0; i < count; i++) {
+      final int lo = i > halfWin ? i - halfWin : 0;
+      final int hi = (i + halfWin + 1) < count ? (i + halfWin + 1) : count;
+      final double localMean = (prefix[hi] - prefix[lo]) / (hi - lo);
+      final double raw = samples[start + i];
+      final double d = (raw.isFinite ? raw : localMean) - localMean;
+      detrended[i] = d;
+      if (d < minVal) minVal = d;
+      if (d > maxVal) maxVal = d;
+    }
+
+    final double span = maxVal - minVal;
+    if (!span.isFinite || span <= 1e-6) {
+      return List<double>.filled(count, 0.0, growable: false);
+    }
+    final double mid = 0.5 * (maxVal + minVal);
+    final double halfSpan = 0.5 * span;
+    final List<double> wave = List<double>.filled(count, 0.0, growable: false);
+    for (int i = 0; i < count; i++) {
+      final double norm = ((detrended[i] - mid) / halfSpan).clamp(-1.0, 1.0);
+      final double rounded = (norm * 1000.0).round() / 1000.0;
+      wave[i] = rounded == 0.0 ? 0.0 : rounded;
+    }
+    return wave;
+  }
+
+  Future<void> _finalizePpgCapture(int sessionId) async {
+    if (_ppgFinalizing || sessionId != _ppgSessionId) {
+      return;
+    }
+    _ppgFinalizing = true;
+
+    final List<double> samplesCopy = List<double>.of(_ppgRedSamples);
+    final List<double> greenCopy = List<double>.of(_ppgGreenSamples);
+    final List<int> tsCopy = List<int>.of(_ppgTimestampsMs);
+    _ppgRedSamples.clear();
+    _ppgGreenSamples.clear();
+    _ppgTimestampsMs.clear();
+    _ppgWaveSamples.clear();
+    _ppgPendingLumaFrame = null;
+    _ppgPendingLumaSize = 0;
+    _ppgAligned = false;
+    _ppgStableSinceMs = null;
+    _ppgMeasureStartMs = null;
+    _ppgLostFingerSinceMs = null;
+    _ppgLastLiveBpm = null;
+    _ppgLastLiveSqi = 0.0;
+    _ppgLastDspEvalMs = -1000;
+
+    final StreamSubscription<PpgRawSample>? sub = _ppgSub;
+    _ppgSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
+    unawaited(_container.read(ppgCaptureServiceProvider).stopCapture());
+
+    if (_disposed || !_container.read(vaultSessionProvider).isUnlocked) {
+      _ppgFinalizing = false;
+      return;
+    }
+
+    final double fs = _estimateFsHz(tsCopy);
+    final PpgProcessResult processed = PpgSignalProcessor.processLiveCapture(
+      samplesCopy,
+      greenSamples: greenCopy.length == samplesCopy.length ? greenCopy : null,
+      fsHz: fs,
+    );
+    samplesCopy.clear();
+    greenCopy.clear();
+    tsCopy.clear();
+
+    final CalendarDate today = _today();
+    final double? safeBpm =
+        (processed.bpm != null && processed.bpm!.isFinite)
+            ? processed.bpm
+            : null;
+    final double safeSqi = processed.sqi.isFinite
+        ? processed.sqi.clamp(0.0, 1.0)
+        : 0.0;
+    final bool accepted = processed.accepted &&
+        safeSqi >= CycleSignal.ppgSqiMinAccepted &&
+        safeBpm != null &&
+        safeBpm >= CycleSignal.ppgBpmMinAccepted &&
+        safeBpm <= CycleSignal.ppgBpmMaxAccepted;
+
+    CycleSignal? persisted;
+    try {
+      persisted = await _container.read(cycleSignalRepositoryProvider).upsertSignal(
+            CycleSignal(
+              recordedDate: today,
+              signalType: CycleSignal.typePpgRhr,
+              valueNum: safeBpm,
+              sqi: safeSqi,
+              accepted: accepted,
+            ),
+          );
+      if (accepted && _container.read(vaultSessionProvider).isUnlocked) {
+        final PredictionRepository predRepo =
+            _container.read(predictionRepositoryProvider);
+        if (predRepo is SqlitePredictionRepository) {
+          await predRepo.refreshUnverifiedPrediction(
+            today: today,
+            engine: _container.read(cyclePredictionEngineProvider),
+          );
+        }
+        await _container.read(cycleDataProvider.notifier).refreshAll();
+      }
+    } catch (_) {
+      // Never leak raw waveform or crash on DB error during finalization.
+    }
+
+    if (!_disposed && sessionId == _ppgSessionId) {
+      _emitEvent('ppg:result', <String, Object?>{
+        'recordedDate': today.toIso(),
+        'bpm': safeBpm,
+        'sqi': safeSqi,
+        'accepted': accepted,
+        'rejectReason': accepted ? null : (processed.rejectReason ?? 'low_sqi'),
+        'signal': persisted == null ? null : serializeCycleSignal(persisted),
+      });
+    }
+    _ppgFinalizing = false;
+  }
+
+  void _scrubPpgRamAndCancel() {
+    _ppgSessionId += 1;
+    _ppgFinalizing = false;
+    _ppgAligned = false;
+    _ppgStableSinceMs = null;
+    _ppgMeasureStartMs = null;
+    _ppgLostFingerSinceMs = null;
+    _ppgLastLiveBpm = null;
+    _ppgLastLiveSqi = 0.0;
+    _ppgLastDspEvalMs = -1000;
+    _ppgRedSamples.clear();
+    _ppgGreenSamples.clear();
+    _ppgTimestampsMs.clear();
+    _ppgWaveSamples.clear();
+    _ppgLastPushMs = -1000;
+    _ppgLastLumaPushMs = -1000;
+    _ppgPendingLumaFrame = null;
+    _ppgPendingLumaSize = 0;
+    final StreamSubscription<PpgRawSample>? sub = _ppgSub;
+    _ppgSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+      _safeStopPpgService();
+    }
+  }
+
+  void _safeStopPpgService() {
+    try {
+      final PpgCaptureService service =
+          _container.read(ppgCaptureServiceProvider);
+      if (service.isAvailable) {
+        unawaited(service.stopCapture());
+      }
+    } catch (_) {
+      // Fail-Closed during teardown or headless unit tests without binding.
+    }
+  }
+
+  static double _estimateFsHz(List<int> timestampsMs) {
+    if (timestampsMs.length < 2) {
+      return PpgSignalProcessor.defaultFsHz;
+    }
+    final int spanMs = timestampsMs.last - timestampsMs.first;
+    if (spanMs < 1000) {
+      return PpgSignalProcessor.defaultFsHz;
+    }
+    final double fs = (timestampsMs.length - 1) * 1000.0 / spanMs;
+    if (!fs.isFinite) {
+      return PpgSignalProcessor.defaultFsHz;
+    }
+    return fs.clamp(15.0, 60.0);
   }
 
   Future<Map<String, Object?>> _handleCyclesDelete(
@@ -903,6 +1679,7 @@ final class BridgeDispatcher {
             : TraceLocalizer.localize(
                 snapshot.predictionTrace!,
                 AppLocalizations(locale),
+                diagnostics: snapshot.traceDiagnostics,
               );
 
     return <String, Object?>{
@@ -921,7 +1698,15 @@ final class BridgeDispatcher {
           ? null
           : serializeOvulationEstimate(snapshot.ovulationEstimate!),
       'trace': localizedTrace?.toJsonMap(),
+      'traceDiagnostics': snapshot.traceDiagnostics,
       'locale': locale.code,
+      'modelVersion': snapshot.modelVersion,
+      'activeModalityMask': snapshot.activeModalityMask,
+      'suggestDisruptorPrompt': snapshot.suggestDisruptorPrompt,
+      'weightShiftWidened': snapshot.weightShiftWidened,
+      'mucusNarrowed': snapshot.mucusNarrowed,
+      'ppgShiftDetected': snapshot.ppgShiftDetected,
+      'tzJumpPrompt': snapshot.tzJumpPrompt?.toJsonMap(),
     };
   }
 
@@ -941,6 +1726,7 @@ final class BridgeDispatcher {
             : TraceLocalizer.localize(
                 snapshot.predictionTrace!,
                 AppLocalizations(locale),
+                diagnostics: snapshot.traceDiagnostics,
               );
 
     return <String, Object?>{
@@ -1238,6 +2024,57 @@ final class BridgeDispatcher {
       await notifier.setWindowCloseAction(WindowCloseAction.parse(rawAction));
     }
 
+    if (params.containsKey('cervicalMucusEnabled')) {
+      final Object? rawMucus = params['cervicalMucusEnabled'];
+      if (rawMucus is! bool) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'cervicalMucusEnabled must be a boolean.',
+          field: 'cervicalMucusEnabled',
+        );
+      }
+      await notifier.setCervicalMucusEnabled(rawMucus);
+    }
+
+    if (params.containsKey('ppgEnabled')) {
+      final Object? rawPpg = params['ppgEnabled'];
+      if (rawPpg is! bool) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'ppgEnabled must be a boolean.',
+          field: 'ppgEnabled',
+        );
+      }
+      await notifier.setPpgEnabled(rawPpg);
+    }
+
+    if (params.containsKey('lastTzOffsetMin') &&
+        params['lastTzOffsetMin'] != null) {
+      final int offset = _requireInt(params, 'lastTzOffsetMin');
+      if (offset < -720 || offset > 840) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'lastTzOffsetMin must be in [-720, 840].',
+          field: 'lastTzOffsetMin',
+        );
+      }
+      await notifier.setLastTzOffsetMin(offset);
+    }
+
+    if (params.containsKey('dismissedTzPromptCycleStart') &&
+        params['dismissedTzPromptCycleStart'] != null) {
+      final String token =
+          _requireString(params, 'dismissedTzPromptCycleStart');
+      if (!JsonDevicePrefsRepository.isValidOpaqueTzToken(token)) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'dismissedTzPromptCycleStart must be an opaque token.',
+          field: 'dismissedTzPromptCycleStart',
+        );
+      }
+      await notifier.setDismissedTzPromptCycleStart(token);
+    }
+
     bool? reminderPermissionGranted;
     if (params.containsKey('reminders')) {
       final Object? rawReminders = params['reminders'];
@@ -1327,12 +2164,28 @@ final class BridgeDispatcher {
   // ---------------------------------------------------------------------------
 
   Future<Map<String, Object?>> _handleAppInfo() async {
-    final String? versionName =
+    final String? rawVersionName =
         await _container.read(appInfoProvider).getVersionName();
+    final String? versionName;
+    if (rawVersionName == null) {
+      versionName = null;
+    } else {
+      final String cleaned = stripBuildMetadata(rawVersionName);
+      versionName = cleaned.isEmpty ? null : cleaned;
+    }
     final WindowController win = _container.read(windowControllerProvider);
     final FileIoService fileIo = _container.read(fileIoServiceProvider);
     final reminder = _container.read(reminderServiceProvider);
     final tilt = _container.read(tiltSensorServiceProvider);
+    final PpgCaptureService ppg = _container.read(ppgCaptureServiceProvider);
+    bool supportsPpg = false;
+    if (ppg.isAvailable) {
+      try {
+        supportsPpg = await ppg.checkAvailability();
+      } catch (_) {
+        supportsPpg = false;
+      }
+    }
 
     return <String, Object?>{
       'versionName': versionName,
@@ -1343,6 +2196,7 @@ final class BridgeDispatcher {
       'supportsNativeShare': fileIo.supportsNativeShare,
       'supportsReminders': reminder.isSupported,
       'supportsTiltSensor': tilt.isSupported,
+      'supportsPpg': supportsPpg,
     };
   }
 
@@ -1445,6 +2299,51 @@ final class BridgeDispatcher {
       );
     }
     return raw;
+  }
+
+  static int? _optionalDisruptorFlags(Map<String, Object?> params) {
+    if (!params.containsKey('disruptorFlags') ||
+        params['disruptorFlags'] == null) {
+      return null;
+    }
+    final Object? raw = params['disruptorFlags'];
+    if (raw is! int || raw < 0 || raw > kDisruptorAllValidMask) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'disruptorFlags must be an integer in 0..$kDisruptorAllValidMask.',
+        field: 'disruptor_flags',
+      );
+    }
+    return raw;
+  }
+
+  static double _requireFiniteDouble(
+    Map<String, Object?> params,
+    String key, {
+    required double min,
+    required double max,
+  }) {
+    final Object? raw = params[key];
+    if (raw is! num || !raw.isFinite || raw < min || raw > max) {
+      throw DomainError(
+        code: DomainErrorCode.validationError,
+        message: '$key must be a finite number in [$min, $max].',
+        field: key,
+      );
+    }
+    return raw.toDouble();
+  }
+
+  static double? _optionalFiniteDouble(
+    Map<String, Object?> params,
+    String key, {
+    required double min,
+    required double max,
+  }) {
+    if (!params.containsKey(key) || params[key] == null) {
+      return null;
+    }
+    return _requireFiniteDouble(params, key, min: min, max: max);
   }
 
   static int? _optionalInt(Map<String, Object?> params, String key) {
@@ -1602,6 +2501,9 @@ final class BridgeDispatcher {
       return;
     }
     _disposed = true;
+    _scrubPpgRamAndCancel();
+    await _ppgSub?.cancel();
+    _ppgSub = null;
     await _trayHiddenSub?.cancel();
     await _trayLockSub?.cancel();
     await _maximizedSub?.cancel();

@@ -20,18 +20,29 @@
 <section class="page" id="pg-today">
 <canvas id="sky"></canvas>
 <div class="pgi"><main>
-<header><div class="brand"><b>PeriodIQ</b><small id="hsub"></small></div>
-</header>
+<header><div class="brand"><b>PeriodIQ</b><small id="hsub"></small></div></header>
 <h1 id="ttl" class="rl"></h1><div id="sub" class="rl"></div>
 <div id="stage"><canvas id="back"></canvas><div id="nw" class="rl"></div><canvas id="front"></canvas>
 <button id="tap" data-i18n-attr="aria-label:today.tapAria" aria-label="Switch between cycle day and days until next period"></button>
 <button id="home" class="chip glass" tabindex="-1" aria-hidden="true" data-i18n="today.back">Back to today</button></div>
 <button id="sw" class="sw glass" data-i18n-attr="aria-label:today.swAria" aria-label="Switch between cycle day and days until period"><i class="thumb"></i><span data-i18n="today.lblCycle">Cycle day</span><span data-i18n="today.until">Until period</span></button>
-<div class="chips" id="chips" role="group" data-i18n-attr="aria-label:today.chipsAria" aria-label="Highlight a segment on the ring"></div>
+<div class="comp-arc" id="comp-arc">
+<svg class="comp-arc-svg" viewBox="0 0 360 36" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="comp-arc-fade" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="currentColor" stop-opacity="0"/><stop offset="16%" stop-color="currentColor" stop-opacity="1"/><stop offset="84%" stop-color="currentColor" stop-opacity="1"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path class="comp-arc-line" d="M 10 6 Q 180 30 350 6"/><path class="comp-arc-sub" d="M 68 15 Q 180 32 292 15"/><line class="comp-arc-mer" x1="180" y1="15" x2="180" y2="23"/></svg>
+<div class="chips" id="chips" role="group" data-i18n-attr="aria-label:today.chipsAria" aria-label="Highlight a segment on the ring"><i class="arc-cursor" id="arc-cursor" aria-hidden="true"></i></div>
+<div class="comp-sats" id="comp-sats">
+<button type="button" class="sat-micro log-micro" id="today-log-btn" data-logged="false" data-i18n-attr="aria-label:cal.logToday" aria-label="Log today"><svg class="sat-ico sat-star" viewBox="-12 -12 24 24" width="15" height="15" aria-hidden="true"><path class="sat-star-p" d="M0-10Q0.55-0.55 10 0 0.55 0.55 0 10-0.55 0.55-10 0-0.55-0.55 0-10Z"/></svg><span class="sat-num" id="today-log-num" data-i18n="cal.logToday">Log today</span></button>
+<div class="ppg-entry-wrap" id="ppg-entry-wrap" hidden><button type="button" class="sat-micro ppg-micro" id="ppg-trigger" hidden data-measured="false" data-i18n-attr="aria-label:ppg.title" aria-label="Heart rate"><svg class="sat-ico sat-heart" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path class="sat-heart-o" d="M12 20.1C11.6 19.7 4.4 14.5 3.4 9.5 2.8 6.4 5.1 4 8 4c1.8 0 3.2.9 4 2.3.8-1.4 2.2-2.3 4-2.3 2.9 0 5.2 2.4 4.6 5.5-1 5-8.2 10.2-8.6 10.6Z"/><path class="sat-ecg" d="M4.6 12.1h3.2l1.4-3.1 2.1 5.3 1.8-3.4 1.1 1.2h5.2"/></svg><span class="sat-num" id="ppg-bpm-num" data-i18n="ppg.entryPill">Heart rate</span></button></div>
+<button type="button" class="sat-micro drift-micro" id="drift-trigger" hidden aria-expanded="false" aria-controls="tz-banner" data-i18n-attr="aria-label:today.driftAria" aria-label="Orbit drift note"><svg class="sat-ico sat-dia" viewBox="0 0 22 22" width="15" height="15" aria-hidden="true"><path class="sat-dia-o" d="M11 2.5L19.5 11 11 19.5 2.5 11Z"/><circle class="sat-dia-c" cx="11" cy="11" r="1.6"/></svg><span class="sat-num" id="drift-lbl" data-i18n="today.driftShort">Drift</span></button>
+</div>
+<div id="tz-banner" class="tz-banner piq-callout" hidden role="status">
+<div class="tz-row" id="tz-row" hidden><p class="tz-txt" data-i18n="tz.bannerText">A timezone shift was noticed. Mark travel for this cycle?</p><div class="tz-acts"><button type="button" class="tz-btn solid" id="tz-mark" data-i18n="tz.markAction">Mark travel</button><button type="button" class="tz-btn" id="tz-dismiss" data-i18n="tz.dismissAction">Dismiss</button></div></div>
+<div class="overdue-row" id="overdue-row" hidden><p class="tz-txt" id="overdue-txt" data-i18n="today.driftOverdue">This cycle is past its estimated window. Note any unusual factor to keep future estimates steady.</p><div class="tz-acts"><button type="button" class="tz-btn" id="k1-overdue-cta" hidden data-i18n="disrupt.overdueCta">Note unusual factor</button></div></div>
+</div>
+</div>
 <section class="grid">
-<article class="card glass" id="k1" data-u><div class="card-hd"><h2 id="c1t"></h2><button type="button" class="info-btn" data-info="k1" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c1s"></div><div class="ticks" id="tk"></div><div class="tl"><span data-i18n="today.todayMark">Today</span><span id="c1e"></span></div><div class="src-pop glass" hidden data-i18n="today.src1">One tick = one day · statistical interval from local records</div></article>
-<article class="card glass" id="k2" data-d><div class="card-hd"><h2 id="c2t"></h2><button type="button" class="info-btn" data-info="k2" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c2s"></div><div class="fw" id="fw"></div><div class="ov-det" id="k2-ov" hidden><div class="ov-grid"><div class="ov-cell"><span class="ov-k" data-i18n="today.ovSpanLbl">Estimated window</span><b class="ov-v" id="k2-ov-span">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovPeakLbl">Peak day</span><b class="ov-v" id="k2-ov-peak">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovSpreadLbl">Spread</span><b class="ov-v" id="k2-ov-sigma">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovConfLbl">Confidence</span><b class="ov-v" id="k2-ov-conf">—</b></div></div><p class="ov-note" id="k2-ov-note" data-i18n="today.ovStatNote">Estimated statistically from your local cycle history; timing shifts naturally.</p></div><div class="src-pop glass" hidden data-i18n="today.src2">Filled = elapsed · dashed = projected · ring = ovulation</div></article>
-<article class="card glass" id="k3"><div class="card-hd"><h2 id="c3t"></h2><button type="button" class="info-btn" data-info="k3" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c3s"></div><div id="hist"></div><div class="src-pop glass" hidden data-i18n="today.src3">Start date · length in days · * projected · + ongoing</div></article>
+<article class="card glass" id="k1" data-u><div class="card-hd"><h2 id="c1t"></h2><button type="button" class="info-btn" data-info="k1" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c1s"></div><div class="ticks" id="tk"></div><div class="tl"><span data-i18n="today.todayMark">Today</span><span id="c1e"></span></div><div class="src-pop piq-callout" hidden><span data-i18n="today.src1">One tick = one day · statistical interval from local records</span><p class="k1-prior" id="k1-prior-note" hidden data-i18n="s1.priorNote">Using initial reference; refines automatically with records</p></div></article>
+<article class="card glass" id="k2" data-d><div class="card-hd"><h2 id="c2t"></h2><button type="button" class="info-btn" data-info="k2" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c2s"></div><div class="fw" id="fw"></div><div class="ov-det" id="k2-ov" hidden><div class="ov-grid"><div class="ov-cell"><span class="ov-k" data-i18n="today.ovSpanLbl">Estimated window</span><b class="ov-v" id="k2-ov-span">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovPeakLbl">Peak day</span><b class="ov-v" id="k2-ov-peak">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovSpreadLbl">Spread</span><b class="ov-v" id="k2-ov-sigma">—</b></div><div class="ov-cell"><span class="ov-k" data-i18n="today.ovConfLbl">Confidence</span><b class="ov-v" id="k2-ov-conf">—</b></div></div><p class="ov-note" id="k2-ov-note" data-i18n="today.ovStatNote">Estimated statistically from your local cycle history; timing shifts naturally.</p></div><div class="src-pop piq-callout" hidden data-i18n="today.src2">Filled = elapsed · dashed = projected · ring = ovulation</div></article>
+<article class="card glass" id="k3"><div class="card-hd"><h2 id="c3t"></h2><button type="button" class="info-btn" data-info="k3" aria-expanded="false" data-i18n-attr="aria-label:today.infoAria" aria-label="Statistical interval note">&#9432;</button></div><div class="s" id="c3s"></div><div id="hist"></div><div class="src-pop piq-callout" hidden data-i18n="today.src3">Start date · length in days · * projected · + ongoing</div></article>
 </section></main>
 
 </div></section>
@@ -42,7 +53,22 @@
 <button class="gh jrn" id="jrn" type="button" data-i18n="journal.title">Journal</button>
 </header>
 <div id="mh"><div class="mtop">
-<div class="nv"><button class="tdy glass hide" id="tdy" data-i18n="ui.today">Today</button><button class="ib glass" id="pv" data-i18n-attr="aria-label:cal.prevAria" aria-label="Previous month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6l-6 6 6 6"/></svg></button><button class="ib glass" id="nx" data-i18n-attr="aria-label:cal.nextAria" aria-label="Next month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6l6 6-6 6"/></svg></button></div></div><h1 id="mt" class="rl"></h1></div>
+<div class="nv"><button class="ib glass" id="pv" data-i18n-attr="aria-label:cal.prevAria" aria-label="Previous month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6l-6 6 6 6"/></svg></button><button class="ib glass" id="nx" data-i18n-attr="aria-label:cal.nextAria" aria-label="Next month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6l6 6-6 6"/></svg></button></div>
+<div class="orb-cal" id="orb-cal"><button type="button" class="orb-cal-pill" id="orb-cal-btn" aria-expanded="false" aria-controls="orb-cal-panel"><svg class="orb-cal-ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><ellipse cx="10" cy="10" rx="8" ry="4.4" transform="rotate(-24 10 10)"/><circle cx="10" cy="10" r="1.7" fill="currentColor" stroke="none"/><circle cx="15.4" cy="7.2" r="1.15" fill="currentColor" stroke="none"/></svg><span class="orb-cal-lbl" id="orb-cal-lbl" data-i18n="orb.calTitle">Orbit calibration</span><i class="orb-cal-chev" aria-hidden="true"></i></button></div>
+</div>
+<div class="orb-cal-panel glass" id="orb-cal-panel" hidden>
+<div class="orb-cal-sec orb-cal-dial"><div class="orb-cal-row"><span class="eb" data-i18n="s1.daysLabel">Typical cycle days</span><div class="orb-cal-rgrp"><div class="orb-cal-readout"><b id="orb-days-val">—</b><small id="orb-days-unit" data-i18n="ui.dayW.other">days</small></div><button type="button" class="orb-cal-reset" id="orb-cal-reset" hidden data-i18n="orb.calReset">Clear</button></div></div>
+<div class="orb-arc-wrap"><button type="button" class="orb-step" id="orb-days-dec" data-i18n-attr="aria-label:orb.calDecAria" aria-label="Decrease typical cycle days">−</button><div class="orb-arc-track" id="orb-arc-track" role="slider" tabindex="0" aria-valuemin="18" aria-valuemax="60" aria-valuenow="28" data-i18n-attr="aria-label:s1.daysLabel" aria-label="Typical cycle days"><svg class="orb-arc-svg" viewBox="0 -5 240 73" aria-hidden="true"><g class="orb-arc-bg"><circle cx="34" cy="14" r=".9"/><circle cx="76" cy="9" r="1.1"/><circle cx="168" cy="10" r=".85"/><circle cx="206" cy="16" r="1"/><line class="orb-arc-mer" x1="120" y1="8" x2="120" y2="17"/><path class="orb-arc-aux" d="M 24 49 Q 120 15 216 49"/></g><path class="orb-arc-base" d="M 16 44 Q 120 6 224 44"/><path class="orb-arc-lit" id="orb-arc-lit" d="M 16 44 Q 120 6 224 44"/><g class="orb-arc-ticks" id="orb-arc-ticks"></g><circle class="orb-arc-halo" id="orb-arc-halo" cx="120" cy="25" r="8.5"/><circle class="orb-arc-node" id="orb-arc-node" cx="120" cy="25" r="4.2"/></svg></div><button type="button" class="orb-step" id="orb-days-inc" data-i18n-attr="aria-label:orb.calIncAria" aria-label="Increase typical cycle days">+</button></div>
+<div class="orb-notches" role="group" data-i18n-attr="aria-label:s1.daysLabel" aria-label="Typical cycle days"><button type="button" class="orb-notch" data-s1-days="26" aria-pressed="false"><i class="orb-notch-pip" aria-hidden="true"></i><span>26</span></button><button type="button" class="orb-notch" data-s1-days="28" aria-pressed="false"><i class="orb-notch-pip" aria-hidden="true"></i><span>28</span></button><button type="button" class="orb-notch" data-s1-days="30" aria-pressed="false"><i class="orb-notch-pip" aria-hidden="true"></i><span>30</span></button><button type="button" class="orb-notch" data-s1-days="32" aria-pressed="false"><i class="orb-notch-pip" aria-hidden="true"></i><span>32</span></button></div></div>
+<div class="orb-cal-sec orb-cal-cad"><span class="eb" data-i18n="s1.regLabel">How regular is it?</span>
+<div class="orb-waves" role="group" data-i18n-attr="aria-label:s1.regLabel" aria-label="How regular is it?">
+<button type="button" class="orb-wave" data-s1-reg="regular" aria-pressed="false"><svg class="orb-beat" viewBox="0 0 64 20" width="60" height="20" fill="none" stroke="currentColor" aria-hidden="true"><line class="bt-ax" x1="4" y1="10" x2="60" y2="10"/><circle class="bt-ring" cx="32" cy="10" r="4.5"/><circle class="bt-dot" cx="8" cy="10" r="1.9"/><circle class="bt-dot" cx="20" cy="10" r="1.9"/><circle class="bt-dot" cx="32" cy="10" r="2.2"/><circle class="bt-dot" cx="44" cy="10" r="1.9"/><circle class="bt-dot" cx="56" cy="10" r="1.9"/></svg><span data-i18n="s1.regRegular">Steady</span><i class="orb-wave-pip" aria-hidden="true"></i></button>
+<button type="button" class="orb-wave" data-s1-reg="moderate" aria-pressed="false"><svg class="orb-beat" viewBox="0 0 64 20" width="60" height="20" fill="none" stroke="currentColor" aria-hidden="true"><path class="bt-arc" d="M4 11Q18 4.8 32 10T60 9.4"/><circle class="bt-dot" cx="8" cy="9.9" r="1.9"/><circle class="bt-dot" cx="21" cy="7.6" r="2.1"/><circle class="bt-hol" cx="32" cy="10" r="2.2"/><circle class="bt-dot" cx="45" cy="12.2" r="2"/><circle class="bt-dot" cx="56" cy="9.7" r="1.8"/></svg><span data-i18n="s1.regModerate">Some shifts</span><i class="orb-wave-pip" aria-hidden="true"></i></button>
+<button type="button" class="orb-wave" data-s1-reg="irregular" aria-pressed="false"><svg class="orb-beat" viewBox="0 0 64 20" width="60" height="20" fill="none" stroke="currentColor" aria-hidden="true"><line class="bt-ax bt-dash" x1="4" y1="10" x2="60" y2="10"/><path class="bt-link" d="M8 13.8L17 6.2M31 14.4L48 5.6"/><circle class="bt-dot" cx="8" cy="13.8" r="2.1"/><circle class="bt-hol" cx="17" cy="6.2" r="2.2"/><circle class="bt-dot" cx="31" cy="14.4" r="1.8"/><circle class="bt-dot" cx="48" cy="5.6" r="2.2"/><circle class="bt-hol" cx="57" cy="12.2" r="1.9"/></svg><span data-i18n="s1.regIrregular">Variable</span><i class="orb-wave-pip" aria-hidden="true"></i></button>
+</div></div>
+<div class="orb-cal-ppg" id="ppg-optin-row" hidden><div class="orb-ppg-row"><div class="orb-ppg-hd"><b id="s-ppg-lbl" data-i18n="optin.ppgTitle">Morning heart rate</b><button type="button" class="info-btn" id="ppg-optin-info-btn" aria-expanded="false" aria-controls="ppg-optin-info-pop" data-i18n-attr="aria-label:optin.ppgInfoAria" aria-label="Morning heart rate note">&#9432;</button></div><button type="button" class="orb-ppg-sw" id="s-ppg" role="switch" aria-checked="false" aria-labelledby="s-ppg-lbl"><span class="orb-ppg-tk" aria-hidden="true"><i></i></span></button></div><div class="orb-ppg-pop piq-callout" id="ppg-optin-info-pop" hidden data-i18n="optin.ppgSub">Off by default · local-only scalar math, zero frames saved</div></div>
+</div>
+<h1 id="mt" class="rl"></h1></div>
 <div id="wk"><span data-i18n="cal.dow0">S</span><span data-i18n="cal.dow1">M</span><span data-i18n="cal.dow2">T</span><span data-i18n="cal.dow3">W</span><span data-i18n="cal.dow4">T</span><span data-i18n="cal.dow5">F</span><span data-i18n="cal.dow6">S</span></div>
 <div id="cal" data-i18n-attr="aria-label:cal.gridAria" aria-label="Month calendar. Swipe left or right to change month."></div>
 <div class="lgd" id="lgd"><span data-k="p"><i class="mk p"></i><span data-i18n="cal.lgPeriod">Period</span></span><span data-k="d"><i class="mk d"></i><span data-i18n="cal.lgPred">Predicted</span></span><span data-k="o"><i class="mk o"></i><span data-i18n="cal.lgOv">Ovulation</span></span><span data-k="ow"><i class="mk ow"></i><span data-i18n="cal.lgOvWin">Ovulation window</span></span><span data-k="l"><i class="mk l"></i><span data-i18n="cal.lgLc">Less certain</span></span><button class="ql glass" id="ql" data-i18n="cal.logToday">Log today</button></div>
@@ -51,20 +77,32 @@
 <div class="dh"><div style="min-width:0"><span class="eb" id="dd"></span><h2 id="dt" class="rl"></h2><div class="dsub rl" id="ds"></div></div><button class="x" id="dx" data-i18n-attr="aria-label:cal.closeAria" aria-label="Close details"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div class="druler" id="druler" role="group" data-i18n-attr="aria-label:cal.rulerAria" aria-label="Seven-day orbit ruler"></div>
 <div class="sts"><div class="s"><div class="rl" id="s1"></div></div><div class="s"><div class="rl" id="s2"></div></div><div class="s"><div class="rl" id="s3"></div></div></div>
-<div class="cal-ov-row" id="cal-ov-row" hidden><span class="eb" data-i18n="cal.ovInfoLbl">Estimate note</span><button type="button" class="info-btn" id="cal-ov-btn" aria-expanded="false" data-i18n-attr="aria-label:cal.ovInfoAria" aria-label="Statistical estimate note">&#9432;</button></div><div class="cal-ov-pop" id="cal-ov-pop" hidden data-i18n="cal.ovStatTip">Statistically estimated from local cycle records; windows shift naturally.</div>
+<div class="cal-ov-row" id="cal-ov-row" hidden><span class="eb" data-i18n="cal.ovInfoLbl">Estimate note</span><button type="button" class="info-btn" id="cal-ov-btn" aria-expanded="false" data-i18n-attr="aria-label:cal.ovInfoAria" aria-label="Statistical estimate note">&#9432;</button></div><div class="cal-ov-pop piq-callout" id="cal-ov-pop" hidden data-i18n="cal.ovStatTip">Statistically estimated from local cycle records; windows shift naturally.</div>
 <div class="gx on" id="bxw"><div class="gxi"><div class="lq" id="lq"><div class="dth"><span class="eb" data-i18n="cal.boundary">Period boundary</span></div><div class="q" id="lqt"></div>
 <div class="rowb"><button class="pb" id="bs" aria-pressed="false" data-i18n="cal.markStart">Mark start</button><button class="pb" id="be" aria-pressed="false" data-i18n="cal.markEnd">Mark end</button><button class="pb" id="bc" data-i18n="cal.clearDay">Clear day</button></div>
-<div class="bxs" id="bxs"></div><button class="tx" id="brm" data-i18n="cal.removePeriod">Remove this whole period</button><div class="say" id="bxm"></div></div></div></div>
+<div class="bxs" id="bxs"></div><button class="tx" id="brm" data-i18n="cal.removePeriod">Remove this whole period</button><div class="say" id="bxm"></div>
+<div class="disrupt-box" id="disrupt-box" hidden>
+<button type="button" class="disrupt-toggle" id="disrupt-toggle" aria-expanded="false" aria-controls="disrupt-panel"><span data-i18n="disrupt.toggle">Anything unusual this cycle?</span><i class="disrupt-chev" aria-hidden="true"></i></button>
+<div class="disrupt-panel" id="disrupt-panel" hidden role="group" data-i18n-attr="aria-label:disrupt.toggle" aria-label="Anything unusual this cycle?">
+<button type="button" class="d-pill d-glyph" data-flag="1" aria-pressed="false"><span class="dg-node" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M18 6l-1.6 1.6M7.6 16.4L6 18"/></svg></span><span class="dg-lbl" data-i18n="disrupt.illness">Illness or fever</span></button>
+<button type="button" class="d-pill d-glyph" data-flag="2" aria-pressed="false"><span class="dg-node" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5L14.2 9.8 20.5 12 14.2 14.2 12 20.5 9.8 14.2 3.5 12 9.8 9.8Z"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></span><span class="dg-lbl" data-i18n="disrupt.hormonal">Emergency medication</span></button>
+<button type="button" class="d-pill d-glyph" data-flag="4" aria-pressed="false"><span class="dg-node" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"/><ellipse cx="12" cy="12" rx="3.4" ry="7.5"/><path d="M4.8 12h14.4"/></svg></span><span class="dg-lbl" data-i18n="disrupt.travel">Timezone travel</span></button>
+<button type="button" class="d-pill d-glyph" data-flag="8" aria-pressed="false"><span class="dg-node" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3.5l2.2-6 3.1 12 2.8-8.5 1.9 2.5H21"/></svg></span><span class="dg-lbl" data-i18n="disrupt.stress">High stress</span></button>
+<button type="button" class="d-pill d-glyph" data-flag="16" aria-pressed="false"><span class="dg-node" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="9.2" width="11" height="5.6" rx="2.8" transform="rotate(-38 12 12)"/><path d="M10.2 10.2l3.6 3.6"/></svg></span><span class="dg-lbl" data-i18n="disrupt.medication">Medication</span></button>
+</div></div></div></div></div>
 <div class="dtl" id="dtl"><div class="dth"><span class="eb" data-i18n="cal.daily">Daily details</span><span class="eb gc" id="gcode"></span></div>
 <div class="gx" id="gate"><div class="gxi"><div class="gw"><canvas id="gt" aria-hidden="true"></canvas><div class="gtx"><b id="gh"></b><span id="gs"></span></div></div></div></div>
 <div class="gx" id="rg"><div class="gxi">
-<div class="rd"><div class="eb" data-i18n="cal.flowLbl">Flow</div><div class="rh"><b id="fv" data-i18n="cal.tier3">Medium</b><small id="fc">4 of 10</small></div><canvas id="rf" role="slider" tabindex="0" aria-orientation="horizontal" data-i18n-attr="aria-label:cal.flowAria" aria-label="Flow level, 1 to 10. Drag or use the arrow keys to set." aria-valuemin="1" aria-valuemax="10" aria-valuenow="4" aria-valuetext="Flow 4 of 10"></canvas></div>
-<div class="rd"><div class="prow"><div><div class="eb" data-i18n="cal.painLbl">Pain</div><div class="rh"><b id="pn">–</b><small id="pc" data-i18n="cal.noPain">No pain</small></div></div><button class="pb" id="pt" aria-pressed="false" data-i18n="cal.hasPain">Has pain</button></div>
+<div class="rd rd-per"><div class="eb" data-i18n="cal.flowLbl">Flow</div><div class="rh"><b id="fv" data-i18n="cal.tier3">Medium</b><small id="fc">4 of 10</small></div><canvas id="rf" role="slider" tabindex="0" aria-orientation="horizontal" data-i18n-attr="aria-label:cal.flowAria" aria-label="Flow level, 1 to 10. Drag or use the arrow keys to set." aria-valuemin="1" aria-valuemax="10" aria-valuenow="4" aria-valuetext="Flow 4 of 10"></canvas></div>
+<div class="rd rd-per"><div class="prow"><div><div class="eb" data-i18n="cal.painLbl">Pain</div><div class="rh"><b id="pn">–</b><small id="pc" data-i18n="cal.noPain">No pain</small></div></div><button class="pb" id="pt" aria-pressed="false" data-i18n="cal.hasPain">Has pain</button></div>
 <div class="gx" id="pgx"><div class="gxi"><canvas id="rp" role="slider" tabindex="-1" aria-orientation="horizontal" data-i18n-attr="aria-label:cal.painAria" aria-label="Pain level, 1 to 10. Drag or use the arrow keys to set." aria-valuemin="1" aria-valuemax="10" aria-valuenow="5" aria-valuetext="No pain"></canvas></div></div></div>
-<div class="rd"><div class="eb" data-i18n="cal.moodLbl">Mood</div><div class="rh"><b id="mv">—</b><small id="mc" data-i18n="cal.notSet">Not set yet</small></div><canvas id="rm" role="slider" tabindex="0" aria-orientation="horizontal" data-i18n-attr="aria-label:cal.moodAria" aria-label="Mood level, 1 to 10, higher is brighter. Drag or use the arrow keys to set." aria-valuemin="1" aria-valuemax="10" aria-valuenow="5" aria-valuetext="Mood not set yet"></canvas></div>
-<div class="rd"><div class="eb" data-i18n="cal.tagsLbl">Tags</div><div class="mtags" id="mtags" role="group" data-i18n-attr="aria-label:cal.tagsAria" aria-label="Mood and body tags"></div></div>
-<div class="rd"><div class="dth"><span class="eb" data-i18n="cal.noteLbl">Today's private journal</span><button type="button" class="lock-btn" id="nt-lock" aria-expanded="false" data-i18n-attr="aria-label:cal.noteLockAria" aria-label="Local isolation details"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button></div><div class="lock-tip" id="nt-tip" hidden data-i18n="cal.noteLockTip">Local-only · writable today only · never exported</div><div class="nt" id="ntw"><textarea id="nt" data-limit="1000" rows="3" data-i18n-attr="placeholder:cal.notePh;aria-label:cal.noteAria" placeholder="A few words about today…" aria-label="Private journal entry, up to 1,000 characters"></textarea><canvas id="nc" aria-hidden="true"></canvas></div></div>
-<div class="say" id="sv" data-i18n="cal.pickMood">Pick a mood to save this day.</div></div></div>
+<div class="rd rd-per"><div class="eb" data-i18n="cal.moodLbl">Mood</div><div class="rh"><b id="mv">—</b><small id="mc" data-i18n="cal.notSet">Not set yet</small></div><canvas id="rm" role="slider" tabindex="0" aria-orientation="horizontal" data-i18n-attr="aria-label:cal.moodAria" aria-label="Mood level, 1 to 10, higher is brighter. Drag or use the arrow keys to set." aria-valuemin="1" aria-valuemax="10" aria-valuenow="5" aria-valuetext="Mood not set yet"></canvas></div>
+<div class="rd rd-per"><div class="eb" data-i18n="cal.tagsLbl">Tags</div><div class="mtags" id="mtags" role="group" data-i18n-attr="aria-label:cal.tagsAria" aria-label="Mood and body tags"></div></div>
+<div class="rd mucus-box" id="mucus-box" hidden><div class="prow"><div><div class="mucus-hd"><span class="eb" data-i18n="mucus.label">Body observation</span><button type="button" class="info-btn" id="mucus-info-btn" aria-expanded="false" aria-controls="mucus-info-pop" data-i18n-attr="aria-label:mucus.infoAria" aria-label="Body observation guide">&#9432;</button></div><div class="rh"><b id="mucus-val">—</b><small id="mucus-sub" data-i18n="mucus.none">Not logged</small></div></div><button type="button" class="pb" id="mucus-tog" aria-pressed="false" data-i18n="mucus.toggle">Log observation</button></div>
+<div class="mucus-pop piq-callout" id="mucus-info-pop" hidden data-i18n="mucus.infoTip">Simple daily check — Dry: little or no moisture; Sticky: thicker or slightly tacky; Clear &amp; stretchy: smooth, transparent, and elastic. Optional and writable today only.</div>
+<div class="gx" id="mucus-gx"><div class="gxi"><div class="mucus-cap" role="group" data-i18n-attr="aria-label:mucus.label" aria-label="Body observation"><button type="button" class="mucus-seg" data-mucus="dry" aria-pressed="false"><i class="mc-node mc-dry" aria-hidden="true"></i><span class="mc-lbl" data-i18n="mucus.dry">Dry</span></button><button type="button" class="mucus-seg" data-mucus="sticky" aria-pressed="false"><i class="mc-node mc-sticky" aria-hidden="true"></i><span class="mc-lbl" data-i18n="mucus.sticky">Sticky</span></button><button type="button" class="mucus-seg" data-mucus="eggwhite" aria-pressed="false"><i class="mc-node mc-egg" aria-hidden="true"><svg viewBox="-12 -14 24 28" width="14" height="16"><path fill="currentColor" d="M0-13Q1.1-1.1 10 0 1.1 1.1 0 13-1.1 1.1-10 0-1.1-1.1 0-13Z"/></svg></i><span class="mc-lbl" data-i18n="mucus.eggwhite">Clear &amp; stretchy</span></button></div></div></div></div>
+<div class="rd" id="nt-rd"><div class="dth"><span class="eb" data-i18n="cal.noteLbl">Today's private journal</span><button type="button" class="lock-btn" id="nt-lock" aria-expanded="false" data-i18n-attr="aria-label:cal.noteLockAria" aria-label="Local isolation details"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button></div><div class="lock-tip piq-callout" id="nt-tip" hidden data-i18n="cal.noteLockTip">Local-only · writable today only · never exported</div><div class="nt" id="ntw"><textarea id="nt" data-limit="1000" rows="3" data-i18n-attr="placeholder:cal.notePh;aria-label:cal.noteAria" placeholder="A few words about today…" aria-label="Private journal entry, up to 1,000 characters"></textarea><canvas id="nc" aria-hidden="true"></canvas></div></div>
+<div class="say" id="sv" role="status" aria-live="polite"></div></div></div>
 </div>
 </div></section></div>
 </main>
@@ -105,38 +143,39 @@
 <p class="key rv" id="h1k" style="--d:.2s"></p>
 </section>
 
-<section><div class="eb rv" data-i18n="ins.sixEb">Six readings</div><h2 class="rv" data-i18n="ins.sixH">What the sky has recorded</h2>
+<section><div class="eb rv" id="six-eb" data-i18n="ins.constEb">Constellation readings</div><h2 class="rv" data-i18n="ins.sixH">What the sky has recorded</h2>
 <div id="six"><svg aria-hidden="true"><path class="base" id="p0"/><path class="prog" id="p1"/><circle id="hd" r="3.6"/></svg></div></section>
 
-<section><div class="eb rv" id="cet"></div><h2 class="rv" id="cht"></h2>
-<p class="lede rv" style="--d:.1s" data-i18n="ins.ledeDrag">Drag across the sky to observe each cycle.</p>
-<div id="cw" class="glass"><canvas id="chart" role="img" aria-label="Cycle length trend, one point per closed cycle"></canvas>
-<div id="tip" class="glass tip"><div class="t1 rl" id="t1"></div><div class="t2 rl" id="t2"></div></div></div>
-<div id="cap" class="rl" aria-live="polite"></div></section>
+<section id="ins-obs-sec"><div class="eb rv" id="cet"></div><h2 class="rv" id="cht"></h2>
+<p class="lede rv" id="obs-lede" style="--d:.1s" data-i18n="ins.ledeDrag">Drag across to observe each cycle</p>
+<div class="obs-sw" id="obs-sw" role="tablist" hidden data-i18n-attr="aria-label:ins.obsSwAria" aria-label="Switch observatory view"><button type="button" class="obs-tab" id="obs-tab-cyc" role="tab" aria-selected="true" data-mode="cycle" data-i18n="ins.obsCyc">Cycle trajectory</button><button type="button" class="obs-tab" id="obs-tab-rhr" role="tab" aria-selected="false" data-mode="rhr" data-i18n="ins.obsRhr">Resting heart rate</button><i class="obs-ind" id="obs-ind" aria-hidden="true"></i></div>
+<div id="cw" class="glass" data-lens="cycle">
+<i class="obs-beam" id="obs-beam" aria-hidden="true"></i>
+<div class="obs-lens is-cyc" aria-hidden="false"><canvas id="chart" role="img" aria-label="Cycle length trend, one point per closed cycle"></canvas><div id="tip" class="glass tip"><div class="t1 rl" id="t1"></div><div class="t2 rl" id="t2"></div></div></div>
+<div class="obs-lens is-rhr" aria-hidden="true"><canvas id="rhr-chart" role="img" tabindex="-1" data-i18n-attr="aria-label:ins.rhrAria" aria-label="Resting heart rate trend over the last 30 days, interactive with pointer or arrow keys"></canvas><div id="rhr-tip" class="glass tip x-off"><div class="t1 rl" id="rhr-t1"></div><div class="t2 rl" id="rhr-t2"></div></div></div>
+</div>
+<div class="obs-fold" id="cap-fold"><div class="obs-fold-in"><div id="cap" class="rl" aria-live="polite"></div></div></div>
+<div id="ins-rhr-sec" class="rhr-band" hidden>
+<div class="rhr-band-row"><button type="button" class="rhr-pulse-btn" id="rhr-pulse-btn" aria-pressed="false" data-i18n-attr="aria-label:ins.rhrPulseAria" aria-label="Toggle full resting heart rate curve"><span class="rhr-pulse-meta"><i class="rhr-pulse-star" aria-hidden="true"></i><span class="rhr-pulse-k" data-i18n="ins.rhrEb">Resting heart rate</span><span class="rhr-pulse-sep" aria-hidden="true">·</span><b class="rhr-pulse-v" id="rhr-ht"></b></span><canvas id="rhr-mini" class="rhr-mini" aria-hidden="true"></canvas></button><button type="button" class="info-btn" id="rhr-info-btn" aria-expanded="false" aria-controls="rhr-info-pop" data-i18n-attr="aria-label:ins.rhrInfoAria" aria-label="Resting heart rate note">&#9432;</button></div>
+<div class="rhr-pop piq-callout" id="rhr-info-pop" hidden><div class="rhr-strip" id="rhr-strip"></div><p class="rhr-pop-note" data-i18n="ins.rhrSrc">Personal resting trend · dashed line = baseline · ticks = cycle markers</p></div>
+<div id="rhr-cap" class="rl sr-only" aria-live="polite"></div>
+</div></section>
 
-<section><div class="eb rv" data-i18n="ins.nextEb">Next observation</div><h2 class="rv" id="nxt"></h2>
-<p class="lede rv" id="nxl" style="--d:.1s"></p>
-<div id="ns" class="rv"><div class="mkr"><span id="mkt"></span><i></i></div><div class="tk" id="ntk"></div><div class="nl"><span id="nl1"></span><span id="nl2"></span></div></div>
-<p class="src" id="srct"></p></section>
 <section id="x-forecast" data-fc-mode="backtest" aria-labelledby="x-fc-title">
 <div class="x-fc-l">
-<p class="eb"><span data-i18n="ins.fcCheck">Forecast check · </span><b data-fc="mode">Backtest</b> · <b data-fc="scored"></b> <span data-i18n="ins.scoredSuf">scored</span></p>
+<p class="eb"><span data-i18n="ins.fcCheck">Backtest</span><b data-fc="mode" hidden>Backtest</b> · <b data-fc="scored"></b> <span data-i18n="ins.scoredSuf">scored</span></p>
 <h2 id="x-fc-title" data-i18n="ins.fcTitle">How the shape lands.</h2>
 <p class="lede" data-i18n="ins.fcLede">Every past forecast, replayed against the day that cycle actually began.</p>
 <div class="x-fc-miss"><b data-fc="median-error"></b><small data-i18n="ins.fcMedian">Median miss · days</small></div>
-<div class="x-fc-trust"><small data-i18n="ins.fcTrust">Trust in the next date</small><b data-fc="confidence"></b><span data-fc="confidence-reason"></span></div>
+<div class="x-fc-trust"><div class="x-fc-trust-hd"><small data-i18n="ins.fcTrust">Trust in the next date</small><button type="button" class="info-btn" id="ins-v2-btn" hidden aria-expanded="false" aria-controls="ins-v2-notes" data-i18n-attr="aria-label:ins.v2NotesAria" aria-label="Signal adjustment notes">&#9432;</button></div><b data-fc="confidence"></b><span data-fc="confidence-reason"></span></div>
+<div class="ins-v2-notes piq-callout" id="ins-v2-notes" hidden></div>
 </div>
 <div class="x-fc-r">
 <div class="x-fc-stage glass">
-<p class="x-fc-aim"><small data-i18n="ins.fcStart">Forecast start</small><b data-fc="next-date"></b><span data-fc="next-window"></span></p>
+<div class="x-fc-aim"><span class="x-fc-aim-hd"><small data-i18n="ins.fcStart">Forecast start</small><span class="x-fc-cd" id="nxl"></span></span><span class="sr-only" id="nxt"></span><b data-fc="next-date"></b><span data-fc="next-window"></span></div>
+<div id="ns" class="rv"><div class="mkr"><span id="mkt"></span><i></i></div><div class="tk" id="ntk"></div><div class="nl"><span id="nl1"></span><span id="nl2"></span></div></div>
 <div class="x-fc-field">
 <div class="x-fc-meridian" aria-hidden="true"><svg class="x-fc-star" viewBox="-13 -13 26 26"><path d="M0-12Q1.3-1.3 12 0 1.3 1.3 0 12-1.3 1.3-12 0-1.3-1.3 0-12Z"/></svg><i class="x-fc-ret"></i></div>
-<div class="x-fc-art" aria-hidden="true">
-<i class="x-fc-ring" data-days="7"></i><i class="x-fc-ring" data-days="5"></i><i class="x-fc-ring" data-days="3"></i><i class="x-fc-ring" data-days="1"></i>
-<i class="x-fc-axis"></i>
-<b class="x-fc-tag" data-days="1">±1</b><b class="x-fc-tag" data-days="3">±3</b><b class="x-fc-tag" data-days="5">±5</b><b class="x-fc-tag" data-days="7">±7</b>
-<div class="x-fc-errs" data-fc="errors"></div>
-</div>
 <ol class="x-fc-ladder">
 <li class="x-fc-h" data-fc="horizon" data-days="1" tabindex="0"><span class="x-fc-d" aria-hidden="true">±1</span><span class="x-fc-w">±1 day</span><span class="x-fc-track" aria-hidden="true"><i class="x-fc-span"></i><span class="x-fc-dots" data-fc="dots"></span></span><span class="x-fc-stat"><span class="x-fc-c"><b data-fc="hit"></b><i data-i18n="ins.ladderOf">of</i><span data-fc="scored"></span></span><em data-fc="status"></em></span></li>
 <li class="x-fc-h" data-fc="horizon" data-days="3" tabindex="0"><span class="x-fc-d" aria-hidden="true">±3</span><span class="x-fc-w">±3 days</span><span class="x-fc-track" aria-hidden="true"><i class="x-fc-span"></i><span class="x-fc-dots" data-fc="dots"></span></span><span class="x-fc-stat"><span class="x-fc-c"><b data-fc="hit"></b><i data-i18n="ins.ladderOf">of</i><span data-fc="scored"></span></span><em data-fc="status"></em></span></li>
@@ -148,7 +187,8 @@
 </div>
 </div>
 </div>
-<div class="x-trace"><button type="button" class="gh" id="x-trace-btn" aria-expanded="false" aria-controls="x-trace-body" data-i18n="ins.traceBtn">Calculation trace</button><div id="x-trace-body" class="x-trace-body glass" hidden></div></div>
+<div class="x-trace"><button type="button" class="gh" id="x-trace-btn" aria-expanded="false" aria-controls="x-trace-body" data-i18n="ins.traceBtn">Calculation trace</button><div id="x-trace-body" class="x-trace-body" hidden></div></div>
+<p class="src" id="srct"></p>
 </section>
 </main>
 
@@ -180,7 +220,8 @@
 <button type="button" class="x-moon" role="radio" aria-checked="false" data-lang="zh-CN"><i class="x-dot"></i><b data-i18n="lang.zh-CN">简体中文</b><span class="x-code">ZH</span></button>
 <button type="button" class="x-moon" role="radio" aria-checked="true" data-lang="en"><i class="x-dot"></i><b data-i18n="lang.en">English</b><span class="x-code">EN</span></button>
 <button type="button" class="x-moon" role="radio" aria-checked="false" data-lang="es"><i class="x-dot"></i><b data-i18n="lang.es">Español</b><span class="x-code">ES</span></button></div></div>
-<div class="blk rvl" id="tilt-row" hidden style="--k:2"><button class="orow" id="s-tilt" role="switch" aria-checked="true"><span class="lbl"><b data-i18n="you.tiltB">Celestial tilt parallax</b><small data-i18n="you.tiltS">Zero-permission motion depth for the starfield</small></span><span class="tk2"><i></i></span></button></div></div></div></div>
+<div class="blk rvl tilt-blk" id="tilt-row" hidden style="--k:2"><div class="tilt-row-hd"><div class="tilt-lbl"><b id="s-tilt-lbl" data-i18n="you.tiltB">Motion sky parallax</b><button type="button" class="info-btn" id="tilt-info-btn" aria-expanded="false" aria-controls="tilt-info-pop" data-i18n-attr="aria-label:you.tiltInfoAria" aria-label="Motion sky parallax note">&#9432;</button></div><button type="button" class="orow-sw" id="s-tilt" role="switch" aria-checked="true" aria-labelledby="s-tilt-lbl"><span class="tk2"><i></i></span></button></div><div class="tilt-pop piq-callout" id="tilt-info-pop" hidden data-i18n="you.tiltS">Tilting your phone gently shifts the starfield, 3D orbit ring, and glass light; zero permission, sleeps in background.</div></div>
+</div></div></div>
 
 <div class="sat glass" data-i="1"><button class="face" aria-expanded="false" data-i18n-attr="aria-label:you.notifications" aria-label="Reminders"><svg viewBox="0 0 24 24"><path d="M6 17h12l-1.5-2v-4a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0"/></svg><span class="tt" data-i18n="you.notifications">Reminders</span><span class="fs" data-i18n="you.remindOff">Off</span></button>
 <div class="bd" inert><div class="bh"><div><span class="eb" data-i18n="you.zone2">Zone 02</span><h2 data-i18n="you.notifications">Reminders</h2><div class="cur"><span data-i18n="you.current">Current: </span><span class="fsv">Off</span></div></div><button class="x" data-i18n-attr="aria-label:ui.close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -188,12 +229,12 @@
 <div class="say" id="nstat" role="status"></div>
 <div id="nz" class="off">
 <div class="blk rvl" style="--k:1"><div class="eb" data-i18n="you.periodRem">Cycle reminders</div>
-<button class="orow" id="s-adv" role="switch" aria-checked="false" data-k="reminder_advance"><span class="lbl"><b data-i18n="you.advB">Ahead of your cycle</b><small data-i18n="you.advS">A neutral heads-up before it arrives</small></span><span class="tk2"><i></i></span></button>
+<button class="orow" id="s-adv" role="switch" aria-checked="false" data-k="reminder_advance"><span class="lbl"><b data-i18n="you.advB">Ahead of your cycle</b></span><span class="tk2"><i></i></span></button>
 <div class="gx" id="dgx"><div class="gxi"><div class="orb5" id="orb5" role="radiogroup" data-i18n-attr="aria-label:you.daysBeforeAria" aria-label="Days before your period"><i class="pl2" aria-hidden="true"></i><button role="radio" aria-checked="false" data-d="1" data-i18n-attr="aria-label:you.d1aria" aria-label="1 day before">1</button><button role="radio" aria-checked="false" data-d="2" data-i18n-attr="aria-label:you.d2aria" aria-label="2 days before">2</button><button role="radio" aria-checked="true" data-d="3" data-i18n-attr="aria-label:you.d3aria" aria-label="3 days before">3</button><button role="radio" aria-checked="false" data-d="5" data-i18n-attr="aria-label:you.d5aria" aria-label="5 days before">5</button><button role="radio" aria-checked="false" data-d="7" data-i18n-attr="aria-label:you.d7aria" aria-label="7 days before">7</button></div><div class="cap" id="dcap" data-i18n="you.dcap">days before</div></div></div>
-<button class="orow" id="s-day" role="switch" aria-checked="false" data-k="reminder_on_day"><span class="lbl"><b data-i18n="you.onDayB">On the day</b><small data-i18n="you.onDayS">When your cycle date arrives</small></span><span class="tk2"><i></i></span></button>
-<button class="orow" id="s-over" role="switch" aria-checked="false" data-k="reminder_overdue"><span class="lbl"><b data-i18n="you.overB">Overdue reminder</b><small data-i18n="you.overS">If it has not started by then</small></span><span class="tk2"><i></i></span></button></div>
+<button class="orow" id="s-day" role="switch" aria-checked="false" data-k="reminder_on_day"><span class="lbl"><b data-i18n="you.onDayB">On the day</b></span><span class="tk2"><i></i></span></button>
+<button class="orow" id="s-over" role="switch" aria-checked="false" data-k="reminder_overdue"><span class="lbl"><b data-i18n="you.overB">Overdue reminder</b></span><span class="tk2"><i></i></span></button></div>
 <div class="blk rvl" style="--k:2"><div class="eb" data-i18n="you.dailyFill">Daily fill</div>
-<button class="orow" id="s-fill" role="switch" aria-checked="false" data-k="reminder_daily_fill"><span class="lbl"><b data-i18n="you.fillB">Daily fill</b><small data-i18n="you.fillS">A neutral nudge to log your day</small></span><span class="tk2"><i></i></span></button></div>
+<button class="orow" id="s-fill" role="switch" aria-checked="false" data-k="reminder_daily_fill"><span class="lbl"><b data-i18n="you.fillB">Daily fill</b></span><span class="tk2"><i></i></span></button></div>
 <div class="blk rvl" style="--k:3"><div class="eb" data-i18n="you.timeOfDay">Time of day</div>
 <div class="dials"><div class="dl" id="dlw1"><canvas id="dl1" role="slider" tabindex="0" data-i18n-attr="aria-label:you.dial1Aria" aria-label="Cycle reminders time" aria-valuemin="0" aria-valuemax="23" aria-valuenow="9" aria-valuetext="9:00 AM"></canvas><div class="dcap"><b data-i18n="you.periodRem">Cycle reminders</b><small id="dv1">9:00 AM</small></div></div>
 <div class="dl" id="dlw2"><canvas id="dl2" role="slider" tabindex="0" data-i18n-attr="aria-label:you.dial2Aria" aria-label="Daily fill time" aria-valuemin="0" aria-valuemax="23" aria-valuenow="21" aria-valuetext="9:00 PM"></canvas><div class="dcap"><b data-i18n="you.dailyFill">Daily fill</b><small id="dv2">9:00 PM</small></div></div></div></div></div>
@@ -230,7 +271,8 @@
 <div class="bd" inert><div class="bh"><div><span class="eb" data-i18n="you.zone5">Zone 05</span><h2 data-i18n="you.about">About</h2></div><button class="x" data-i18n-attr="aria-label:ui.close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div class="sc ab"><div class="rvl" style="--k:0"><div class="big" id="aver">—</div><div class="eb" style="margin-top:8px" id="avlab" data-i18n="you.versionNA">Version unavailable</div></div>
 <div class="blk rvl" style="--k:1"><div class="eb" data-i18n="you.licenses">Licenses</div><p data-i18n="you.licText">PeriodIQ © 2026. Set in Inter, SIL Open Font License 1.1. No third-party trackers or advertising SDKs.</p></div>
-<div class="blk rvl" style="--k:2"><div class="eb" data-i18n="you.privacy">Privacy manifesto</div><p data-i18n="you.privText">PeriodIQ is 100% offline. Your encrypted vault stays only on this device and is never uploaded or shared. Wipe it any time under Vault &amp; Security.</p></div></div></div></div>
+<div class="blk rvl" style="--k:2"><div class="eb" data-i18n="you.privacy">Privacy manifesto</div><p data-i18n="you.privText">PeriodIQ is 100% offline. Your encrypted vault stays only on this device and is never uploaded or shared. Wipe it any time under Vault &amp; Security.</p></div>
+<div class="blk rvl" style="--k:3"><div class="eb" data-i18n="you.model">On-Device Model</div><p data-i18n="you.modelText">The ML v2.0.0 engine runs 100% offline on this device (Log-NIG posterior, SkipTrack adherence, CUSUM drift monitor, CQR-r conformal interval, and PIQB v1 bundle). Zero cloud inference, zero telemetry; records stay encrypted locally with SQLCipher. Outputs are statistical references only, not medical advice.</p></div></div></div></div>
 <div class="dlg" id="dlg" inert aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="dh"><canvas id="dgc" aria-hidden="true"></canvas><div class="dgi"><span class="eb" id="dstep"></span><h3 id="dh"></h3><p id="dmsg"></p><div class="ano" id="dano"></div>
 <div class="sec" id="sec"><canvas id="secc" aria-hidden="true"></canvas><input id="secin" type="password" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" data-i18n-attr="aria-label:you.passAria" aria-label="Passphrase" aria-describedby="derr"></div><div class="hint demo" id="demo"></div><div class="say" id="derr" role="alert"></div>
 <button class="hold" id="hold" data-i18n-attr="aria-label:you.holdAria" aria-label="Hold to erase everything"><span class="a" data-i18n="you.hold">Hold to erase</span><i></i><span class="b" data-i18n="you.hold">Hold to erase</span></button>
@@ -272,12 +314,58 @@
   </div>
   <div class="auth-card glass" id="auth-card">
     <span class="eb" data-i18n="auth.sky">Your sky</span>
-    <h1 id="auth-title" data-i18n="auth.welcome">Return</h1>
+    <h1 id="auth-title" data-i18n="auth.welcome">Note today</h1>
     <p id="auth-sub"></p>
     <div id="auth-form"></div>
     <p id="auth-msg" role="alert"></p>
   </div>
 </div>
+</section>
+<section id="ppg-sheet" class="ppg-sheet" hidden inert aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ppg-title" data-open="false" data-closing="false" data-phase="idle" data-stage="idle" data-sqi="poor" data-locked="false">
+  <div class="ppg-inner glass">
+    <header class="ppg-hd">
+      <div class="brand"><b>PeriodIQ</b><small id="ppg-title" data-i18n="ppg.title">Heart rate</small></div>
+      <div class="ppg-hd-acts">
+        <button type="button" class="x ppg-info" id="ppg-info-btn" aria-expanded="false" aria-controls="ppg-info-pop" data-i18n-attr="aria-label:ppg.infoAria" aria-label="Heart rate observation guide">&#9432;</button>
+        <button type="button" class="x" id="ppg-close" data-i18n-attr="aria-label:ui.close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+    </header>
+    <div class="ppg-info-pop glass" id="ppg-info-pop" hidden>
+      <p class="ppg-guide" data-i18n="ppg.guide">Cover rear camera and flash lightly; stay still for ~18 s</p>
+      <p class="ppg-disc" data-i18n="ppg.disclaimer">Personal statistical trend reference only; not medical diagnosis.</p>
+    </div>
+    <div class="ppg-stage">
+      <div class="ppg-aperture" aria-hidden="true">
+        <canvas id="ppg-finder" class="ppg-finder"></canvas>
+        <div class="ppg-vignette"></div>
+        <svg class="ppg-reticle" viewBox="0 0 120 120">
+          <circle class="ppg-orb-base" cx="60" cy="60" r="46"/>
+          <ellipse class="ppg-orb-a" cx="58.2" cy="59.4" rx="34" ry="30.5" transform="rotate(-18 60 60)"/>
+          <ellipse class="ppg-orb-b" cx="61.8" cy="60.6" rx="28" ry="31.5" transform="rotate(24 60 60)"/>
+          <circle class="ppg-orb-core" cx="60" cy="60" r="3.2"/>
+        </svg>
+      </div>
+      <canvas id="ppg-fx" class="ppg-fx" aria-hidden="true"></canvas>
+      <svg class="ppg-svg" viewBox="0 0 200 200" aria-hidden="true">
+        <circle id="ppg-ring-corona" class="ppg-ring-corona" cx="100" cy="100" r="86"/>
+        <circle class="ppg-ring-track" cx="100" cy="100" r="86"/>
+        <circle id="ppg-ring-arc" class="ppg-ring-arc" cx="100" cy="100" r="86" stroke-dasharray="540.35" stroke-dashoffset="540.35"/>
+      </svg>
+      <div class="ppg-center">
+        <div class="ppg-readout"><b id="ppg-val">18</b><span id="ppg-sub">s</span></div>
+        <div class="ppg-live" id="ppg-live" data-on="false" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div class="ppg-status-strip">
+      <div class="ppg-cue" id="ppg-cue"><i class="ppg-cue-dot" aria-hidden="true"></i><span id="ppg-state" role="status" aria-live="polite" data-i18n="ppg.finderWait">Cover lens to start</span></div>
+    </div>
+    <div class="ppg-acts">
+      <button type="button" class="pb solid" id="ppg-start" data-i18n="ppg.start">Start</button>
+      <button type="button" class="pb" id="ppg-stop" hidden data-i18n="ppg.stop">Stop</button>
+      <button type="button" class="pb" id="ppg-retry" hidden data-i18n="ppg.retry">Retry</button>
+      <button type="button" class="pb solid" id="ppg-done" hidden data-i18n="ppg.done">Done</button>
+    </div>
+  </div>
 </section>
 <canvas id="fx"></canvas>
 <nav class="dock glass" id="dock" style="--i:0"><i class="pill"></i>
@@ -307,6 +395,7 @@
 <script src="js/core/api.auth.js"></script>
 <script src="js/core/api.domain.js"></script>
 <script src="js/core/api.surface.js"></script>
+<script src="js/core/ppg.js"></script>
 <script src="js/pages/today.ring.js"></script>
 <script src="js/pages/today.js"></script>
 <script src="js/pages/calendar.grid.js"></script>

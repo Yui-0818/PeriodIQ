@@ -14,6 +14,8 @@
 -keep class io.github.yui0818.periodiq.ReminderReceiver { *; }
 -keep class io.github.yui0818.periodiq.ExportShareProvider { *; }
 -keep class io.github.yui0818.periodiq.*Handler { *; }
+-keep class io.github.yui0818.periodiq.PpgCameraHandler { *; }
+-keep class io.github.yui0818.periodiq.PpgCameraHandler$* { *; }
 -keepclasseswithmembers class io.github.yui0818.periodiq.Pbkdf2Handler {
     native <methods>;
 }

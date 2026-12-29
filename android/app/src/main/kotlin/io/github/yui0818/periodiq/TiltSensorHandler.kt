@@ -14,8 +14,10 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
@@ -43,7 +45,8 @@ class TiltSensorHandler(
         private const val MAX_TILT_RAD = 0.35f // ~20 degrees full deflection
         private const val BASELINE_ALPHA = 0.005f
         private const val SMOOTH_ALPHA = 0.22f
-        private const val DEADZONE_DELTA = 0.006f
+        private const val DEADZONE_DELTA = 0.010f
+        private const val MIN_EMIT_INTERVAL_MS = 33L
     }
 
     private val sensorManager: SensorManager? =
@@ -69,6 +72,27 @@ class TiltSensorHandler(
     private var smoothY: Float = 0f
     private var lastSentX: Float = 0f
     private var lastSentY: Float = 0f
+    private var lastEmitElapsedMs: Long = 0L
+
+    private val dispatchPending = AtomicBoolean(false)
+    @Volatile
+    private var pendingX: Double = 0.0
+    @Volatile
+    private var pendingY: Double = 0.0
+
+    private val emitRunnable = Runnable {
+        dispatchPending.set(false)
+        if (!listenerRegistered) return@Runnable
+        val x = pendingX
+        val y = pendingY
+        val sink = eventSink
+        if (sink != null) {
+            sink.success(doubleArrayOf(x, y))
+        }
+        if (directEnabled) {
+            onTiltSample?.invoke(x, y)
+        }
+    }
 
     init {
         channel.setStreamHandler(this)
@@ -185,21 +209,21 @@ class TiltSensorHandler(
             return
         }
 
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastEmitElapsedMs < MIN_EMIT_INTERVAL_MS) {
+            return
+        }
+
+        lastEmitElapsedMs = nowMs
         lastSentX = smoothX
         lastSentY = smoothY
-        val x = smoothX.toDouble()
-        val y = smoothY.toDouble()
         val sink = eventSink
         val directCb = if (directEnabled) onTiltSample else null
         if (sink == null && directCb == null) return
-        mainHandler.post {
-            if (!listenerRegistered) return@post
-            if (sink != null && eventSink === sink) {
-                sink.success(doubleArrayOf(x, y))
-            }
-            if (directEnabled && directCb != null) {
-                directCb(x, y)
-            }
+        pendingX = smoothX.toDouble()
+        pendingY = smoothY.toDouble()
+        if (dispatchPending.compareAndSet(false, true)) {
+            mainHandler.post(emitRunnable)
         }
     }
 
@@ -226,6 +250,8 @@ class TiltSensorHandler(
     }
 
     private fun unregisterHardware() {
+        mainHandler.removeCallbacks(emitRunnable)
+        dispatchPending.set(false)
         if (listenerRegistered) {
             sensorManager?.unregisterListener(this)
             listenerRegistered = false
@@ -241,5 +267,8 @@ class TiltSensorHandler(
         smoothY = 0f
         lastSentX = 0f
         lastSentY = 0f
+        lastEmitElapsedMs = 0L
+        pendingX = 0.0
+        pendingY = 0.0
     }
 }

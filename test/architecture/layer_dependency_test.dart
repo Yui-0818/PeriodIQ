@@ -416,7 +416,7 @@ void main() {
       expect(baseCss, contains('--grain'));
     });
 
-    test('all 52 BridgeDispatcher methods and 2 host events are wired under web_frontend/js/', () {
+    test('all 62 BridgeDispatcher methods and 5 host events are wired under web_frontend/js/', () {
       final dispatcherFile = File(_join(repoRoot.path, 'lib/bridge/bridge_dispatcher.dart'));
       expect(dispatcherFile.existsSync(), isTrue);
       final dispatcherSrc = dispatcherFile.readAsStringSync();
@@ -425,8 +425,8 @@ void main() {
           .allMatches(dispatcherSrc)
           .map((Match m) => m.group(1)!)
           .toSet();
-      expect(expectedMethods.length, equals(52),
-          reason: 'Expected 52 BridgeDispatcher methods');
+      expect(expectedMethods.length, equals(62),
+          reason: 'Expected 62 BridgeDispatcher methods');
 
       final jsFiles = _listWebJsFiles(Directory(_join(webDir.path, 'js')));
       expect(jsFiles, isNotEmpty);
@@ -449,6 +449,13 @@ void main() {
           reason: 'Host event window:maximizedChanged is not subscribed under web_frontend/js/');
       expect(allJs, contains('isMaximized'),
           reason: 'window:maximizedChanged payload field isMaximized missing under web_frontend/js/');
+      for (final ev in const <String>['ppg:sample', 'ppg:result', 'ppg:error']) {
+        expect(
+          allJs.contains("'$ev'") || allJs.contains('"$ev"'),
+          isTrue,
+          reason: 'Host event $ev is not subscribed under web_frontend/js/',
+        );
+      }
     });
 
     test('U3: #pg-hist has no duplicate today-journal or backfill-period action buttons', () {
@@ -527,30 +534,24 @@ void main() {
           reason: 'Broken adjacent-sibling .x-fc-s+.x-fc-s must not reappear');
       expect(insightsCss.contains('.x-fc-s + .x-fc-s'), isFalse,
           reason: 'Broken adjacent-sibling .x-fc-s + .x-fc-s must not reappear');
-      final sharedBlockStart =
-          insightsCss.indexOf('body:is(.piq-shell,:not(.piq-shell)) #pg-ins{');
-      final desktopBlockStart =
-          insightsCss.indexOf('body.piq-shell #pg-ins #x-forecast{');
+      final sharedBlockStart = insightsCss.indexOf('#pg-ins{');
       final mobileBlockStart =
-          insightsCss.indexOf('body:not(.piq-shell) #pg-ins #x-forecast{');
+          insightsCss.indexOf('body:not(.piq-shell) #pg-ins{');
+      final desktopBlockStart =
+          insightsCss.indexOf('body.piq-shell #pg-ins{');
       expect(sharedBlockStart, greaterThan(-1),
-          reason: 'Shared Insights forecast block missing');
-      expect(desktopBlockStart, greaterThan(sharedBlockStart),
-          reason: 'Desktop Insights forecast block missing');
-      expect(mobileBlockStart, greaterThan(desktopBlockStart),
-          reason: 'Mobile Insights forecast block missing');
+          reason: 'Shared Insights block missing');
+      expect(mobileBlockStart, greaterThan(sharedBlockStart),
+          reason: 'Mobile Insights block missing');
+      expect(desktopBlockStart, greaterThan(mobileBlockStart),
+          reason: 'Desktop Insights block missing');
       final sharedBlock =
-          insightsCss.substring(sharedBlockStart, desktopBlockStart);
-      expect(
-        RegExp(r'\.x-fc-art\s*\{\s*display:\s*none\s*\}').hasMatch(sharedBlock),
-        isTrue,
-        reason: '.x-fc-art must be hidden in shared desktop+mobile rules',
-      );
+          insightsCss.substring(sharedBlockStart, mobileBlockStart);
       expect(sharedBlock.contains('.x-fc-meridian'), isTrue,
           reason: '.x-fc-meridian must be unified across desktop & mobile');
       expect(sharedBlock.contains('.x-fc-zero'), isTrue,
           reason: '.x-fc-zero must be unified across desktop & mobile');
-      for (final dead in <String>['.x-fc-ring', '.x-fc-errs', '.x-fc-err']) {
+      for (final dead in <String>['.x-fc-art', '.x-fc-ring', '.x-fc-errs', '.x-fc-err']) {
         expect(insightsCss.contains(dead), isFalse,
             reason: 'Dead scatter rule $dead must stay removed from insights.css');
       }
@@ -684,10 +685,10 @@ void main() {
           reason: 'you.js must use dockBox for circular dock morphing');
       expect(youJs.contains("'50%'"), isTrue,
           reason: "you.js must enforce border-radius '50%' on square dock");
-      expect(youJs.contains('cubic-bezier(.32,.72,.24,1)'), isTrue,
-          reason: 'you.js must use LiquidSoft MOB_OPEN_EASE curve');
-      expect(youJs.contains('cubic-bezier(.34,.08,.24,1)'), isTrue,
-          reason: 'you.js must use CloseCalm MOB_CLOSE_EASE curve');
+      expect(youJs.contains('cubic-bezier(.22,.72,.24,1)') || youJs.contains('0.22, 0.72, 0.24, 1'), isTrue,
+          reason: 'you.js must use smooth symmetric close curve');
+      expect(youJs.contains('.34,.08,.24,1'), isFalse,
+          reason: 'you.js must not use abrupt .34,.08,.24,1 close curve');
       expect(youJs.contains('MOB_SWITCH_OUT_DUR'), isTrue,
           reason:
               'you.js must define MOB_SWITCH_OUT_DUR for 2-phase mobile switch');

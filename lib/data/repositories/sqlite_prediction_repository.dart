@@ -16,10 +16,12 @@ import 'package:periodiq/domain/algo/feature_requirement.dart';
 import 'package:periodiq/domain/algo/prediction_context.dart';
 import 'package:periodiq/domain/algo/prediction_result.dart';
 import 'package:periodiq/domain/entities/cycle.dart';
+import 'package:periodiq/domain/entities/cycle_signal.dart';
 import 'package:periodiq/domain/entities/daily_record.dart';
 import 'package:periodiq/domain/entities/ovulation_window.dart';
 import 'package:periodiq/domain/entities/prediction.dart';
 import 'package:periodiq/domain/entities/vault_profile.dart';
+import 'package:periodiq/domain/entities/weight_log.dart';
 import 'package:periodiq/domain/repositories/repositories.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -125,12 +127,39 @@ final class SqlitePredictionRepository implements PredictionRepository {
       }
     }
 
+    List<WeightLog>? weightLogs;
+    if (features.contains(FeatureRequirement.weightLogs)) {
+      recorder?.call('weight_logs');
+      final rows = raw.select(
+        'SELECT * FROM weight_logs WHERE recorded_date <= ? '
+        'ORDER BY recorded_date ASC;',
+        <Object?>[refIso],
+      );
+      weightLogs =
+          rows.map(SqliteRowMappers.weightLogFromRow).toList(growable: false);
+    }
+
+    List<CycleSignal>? cycleSignals;
+    if (features.contains(FeatureRequirement.cycleSignals)) {
+      recorder?.call('cycle_signals');
+      final rows = raw.select(
+        'SELECT * FROM cycle_signals WHERE recorded_date <= ? '
+        'ORDER BY recorded_date ASC, signal_type ASC;',
+        <Object?>[refIso],
+      );
+      cycleSignals = rows
+          .map(SqliteRowMappers.cycleSignalFromRow)
+          .toList(growable: false);
+    }
+
     return PredictionContext(
       referenceDate: referenceDate,
       cycles: cycles,
       dailyRecords: dailyRecords,
       profile: profile,
       statisticalState: statisticalState,
+      weightLogs: weightLogs,
+      cycleSignals: cycleSignals,
     ).asOfReferenceDate();
   }
 
@@ -173,6 +202,67 @@ final class SqlitePredictionRepository implements PredictionRepository {
   }) async {
     final res = await getFreshPrediction(engine, today);
     return res.latestPrediction;
+  }
+
+  /// Replaces ONLY unverified prediction rows (`actual_date IS NULL`) with the
+  /// latest prediction computed at [today], strictly preserving all verified
+  /// rows (`actual_date IS NOT NULL`).
+  ///
+  /// Invoked after S1 prior, `#3` weight, `#4` timezone, `#5` mucus, or
+  /// accepted `#6` PPG updates so `getCurrentFutureWindow` /
+  /// `analysis.snapshot.currentFuturePrediction` never stay stale.
+  Future<Prediction?> refreshUnverifiedPrediction({
+    required CalendarDate today,
+    required CyclePredictionEngine engine,
+  }) async {
+    final db = _vault.requireOpenDatabase();
+    return db.runInTransaction((Database raw) {
+      final latestCycle = _readLatestCycleSync(raw);
+      if (latestCycle == null) {
+        return null;
+      }
+
+      final context = _buildPredictionContextSync(raw, engine, today);
+      final fresh = engine.predict(context);
+      if (fresh == null) {
+        return _readLatestPredictionSync(raw);
+      }
+
+      final existingRows = raw.select(
+        'SELECT * FROM predictions WHERE actual_date IS NULL '
+        'ORDER BY created_at DESC, id DESC LIMIT 1;',
+      );
+      if (existingRows.isNotEmpty) {
+        final existing = SqliteRowMappers.predictionFromRow(existingRows.first);
+        final bool unchanged = existing.predictedDate == fresh.predictedDate &&
+            existing.predictedStartLower == fresh.windowLower &&
+            existing.predictedStartUpper == fresh.windowUpper &&
+            (existing.confidence - fresh.confidence).abs() <= 1e-9 &&
+            existing.modelVersion == fresh.modelVersion &&
+            existing.modelParamsJson == fresh.modelParamsJson;
+        if (unchanged) {
+          return existing;
+        }
+      }
+
+      raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
+      final nowUtc = PyMath.formatSqliteUtc(_clock());
+      final newId = SqliteRowMappers.insertPrediction(
+        raw,
+        result: fresh,
+        createdAtUtc: nowUtc,
+      );
+      return Prediction(
+        id: newId,
+        predictedDate: fresh.predictedDate,
+        predictedStartLower: fresh.windowLower,
+        predictedStartUpper: fresh.windowUpper,
+        confidence: fresh.confidence,
+        modelVersion: fresh.modelVersion,
+        modelParamsJson: fresh.modelParamsJson,
+        createdAtUtc: nowUtc,
+      );
+    });
   }
 
   /// Ensures the latest prediction is fresh (appending a NEW row with

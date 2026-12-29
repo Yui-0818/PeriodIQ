@@ -2,6 +2,7 @@
  * You page starfield, gravitational lensing, tethers & avatar sigil renderer.
  */
 const YouScene = (core, PG, state) => {
+  const ik = a => PIQStarAtlas.ik(state.ink, a);
   function drawAv(t, dt) {
     const c = state.avx,
       S = 104;
@@ -23,7 +24,7 @@ const YouScene = (core, PG, state) => {
         sy = cy + Math.sin(a0) * 52 * 1.5;
       pts.push([state.lerp(sx, fx, f), state.lerp(sy, fy, f), state.rnd(i, state.avSeed + 11)]);
     }
-    c.strokeStyle = state.ik(0.5 * f);
+    c.strokeStyle = ik(0.5 * f);
     c.lineWidth = 0.8;
     c.beginPath();
     pts.forEach((p, i) => {
@@ -44,15 +45,10 @@ const YouScene = (core, PG, state) => {
     c.globalAlpha = 1;
     pts.forEach((p, i) => {
       const tw = 0.6 + 0.4 * Math.sin(t * 2 + i * 1.7);
-      c.fillStyle = state.ik(tw);
-      if (p[2] > 0.62) state.sp(c, p[0], p[1], 4 + 3 * p[2], 1);
-      else {
-        c.beginPath();
-        c.arc(p[0], p[1], 1.4 + p[2] * 1.6, 0, 7);
-        c.fill();
-      }
+      if (p[2] > 0.62) PIQStarAtlas.drawFlare(c, state.ink, p[0], p[1], 4 + 3 * p[2], tw);
+      else PIQStarAtlas.drawDot(c, state.ink, p[0], p[1], 1.4 + p[2] * 1.6, tw);
     });
-    c.strokeStyle = state.ik(0.18);
+    c.strokeStyle = ik(0.18);
     c.lineWidth = 0.7;
     c.setLineDash([1, 3]);
     c.beginPath();
@@ -107,6 +103,7 @@ const YouScene = (core, PG, state) => {
   const MS = Array.from({ length: 6 }, () => ({ x: 0, y: 0, r: 0 }));
 
   function drawSky(t) {
+    PIQStarAtlas.sync(state.ink);
     syncSprites();
     const sr = state.sr || state.stage.getBoundingClientRect();
     MS[0].x = sr.left + state.avCX;
@@ -145,18 +142,21 @@ const YouScene = (core, PG, state) => {
       sc.globalAlpha = 1;
       if (fo > 0.01) {
         sc.lineWidth = 0.8;
+        sc.strokeStyle = ik(0.3 * fo);
+        sc.beginPath();
         for (let k = 0; k < 12; k++) {
           const a = k * 0.5236 + t * 0.05,
             r1 = state.avS * 0.62,
-            r2 = state.avS * (0.95 + 0.55 * (0.5 + 0.5 * Math.sin(t * 0.8 + k * 1.9))) * (0.5 + 0.5 * fo);
-          sc.strokeStyle = state.ik(0.3 * fo);
-          sc.beginPath();
-          sc.moveTo(ic.x + Math.cos(a) * r1, ic.y + Math.sin(a) * r1);
-          sc.lineTo(ic.x + Math.cos(a) * r2, ic.y + Math.sin(a) * r2);
-          sc.stroke();
+            r2 = state.avS * (0.95 + 0.55 * (0.5 + 0.5 * Math.sin(t * 0.8 + k * 1.9))) * (0.5 + 0.5 * fo),
+            ca = Math.cos(a),
+            sa = Math.sin(a);
+          sc.moveTo(ic.x + ca * r1, ic.y + sa * r1);
+          sc.lineTo(ic.x + ca * r2, ic.y + sa * r2);
         }
+        sc.stroke();
       }
     }
+    const nWaves = trans || expanding ? 0 : state.waves.length;
     for (let si = 0; si < S.length; si++) {
       const s = S[si];
       let x = s.x * state.SW - (state.spx - 0.5) * 48 * s.z,
@@ -171,7 +171,7 @@ const YouScene = (core, PG, state) => {
         s.X = x;
         s.Y = y;
         const sz = (s.k ? 2.2 + 1.8 * s.z : 0.7 + s.z * 1.2) * (lt ? 1.25 : 1);
-        sc.fillStyle = state.ik(a * 0.85);
+        sc.fillStyle = ik(a * 0.85);
         sc.fillRect(x - sz * 0.5, y - sz * 0.5, sz, sz);
         continue;
       }
@@ -192,13 +192,16 @@ const YouScene = (core, PG, state) => {
           }
         }
       }
-      for (let wi = 0; wi < state.waves.length; wi++) {
+      for (let wi = 0; wi < nWaves; wi++) {
         const w = state.waves[wi],
-          age = t - w.t,
+          age = t - w.t;
+        if (age < 0 || age >= 1.5) continue;
+        const rad = age * 430,
           dx = x - w.x,
-          dy = y - w.y,
-          d = Math.hypot(dx, dy) + 1,
-          f = Math.max(0, 1 - Math.abs(d - age * 430) / 50) * Math.max(0, 1 - age / 1.5);
+          dy = y - w.y;
+        if (Math.abs(dx) > rad + 50 || Math.abs(dy) > rad + 50) continue;
+        const d = Math.hypot(dx, dy) + 1,
+          f = Math.max(0, 1 - Math.abs(d - rad) / 50) * Math.max(0, 1 - age / 1.5);
         x += (dx / d) * 16 * f;
         y += (dy / d) * 16 * f;
         a += f * 0.9;
@@ -210,21 +213,17 @@ const YouScene = (core, PG, state) => {
       }
       s.X = x;
       s.Y = y;
-      sc.fillStyle = state.ik(a);
-      if (s.k) state.sp(sc, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, 1);
-      else {
-        sc.beginPath();
-        sc.arc(x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, 0, 7);
-        sc.fill();
-      }
+      if (s.k) PIQStarAtlas.drawFlareFast(sc, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, a);
+      else PIQStarAtlas.drawDotFast(sc, x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, a);
     }
+    sc.globalAlpha = 1;
     if (!trans && !expanding) {
       sc.lineWidth = 0.6;
       for (let li = 0; li < LK.length; li++) {
         const a = LK[li][0],
           b = LK[li][1];
         if (occ && perf.isOccluded(occ, a.X, a.Y, 6) && perf.isOccluded(occ, b.X, b.Y, 6)) continue;
-        sc.strokeStyle = state.ik(0.15 * lb * (0.6 + 0.4 * Math.sin(t * 0.8 + a.p)));
+        sc.strokeStyle = ik(0.15 * lb * (0.6 + 0.4 * Math.sin(t * 0.8 + a.p)));
         sc.beginPath();
         sc.moveTo(a.X, a.Y);
         sc.lineTo(b.X, b.Y);
@@ -233,7 +232,7 @@ const YouScene = (core, PG, state) => {
       for (let wi = 0; wi < state.waves.length; wi++) {
         const w = state.waves[wi],
           age = t - w.t;
-        sc.strokeStyle = state.ik(0.22 * (1 - age / 1.5));
+        sc.strokeStyle = ik(0.22 * (1 - age / 1.5));
         sc.lineWidth = 1;
         sc.beginPath();
         sc.arc(w.x, w.y, age * 430, 0, 7);
@@ -254,7 +253,7 @@ const YouScene = (core, PG, state) => {
         k = (1 - s.m) * (1 - s.e),
         a0 = t * (0.25 + 0.05 * i) + s.ph;
       if (k < 0.02) return;
-      sc.strokeStyle = state.ik(0.34 * k);
+      sc.strokeStyle = ik(0.34 * k);
       sc.lineWidth = 0.8;
       sc.beginPath();
       sc.ellipse(x, y, rx * 1.14, ry * 1.14, 0, a0, a0 + 1.1);
@@ -265,7 +264,7 @@ const YouScene = (core, PG, state) => {
       const ga = t * (0.6 + 0.13 * i) + s.ph;
       for (let q = 0; q < 7; q++) {
         const aa = ga - q * 0.07;
-        sc.fillStyle = state.ik((0.95 - q * 0.13) * k);
+        sc.fillStyle = ik((0.95 - q * 0.13) * k);
         sc.beginPath();
         sc.arc(x + Math.cos(aa) * rx * 1.04, y + Math.sin(aa) * ry * 1.04, 2.3 - q * 0.22, 0, 7);
         sc.fill();
@@ -286,12 +285,12 @@ const YouScene = (core, PG, state) => {
           dy = y - ic.y,
           L = Math.hypot(dx, dy) || 1,
           bow = 18 * Math.sin(t * 0.6 + i * 1.3);
-        sc.strokeStyle = state.ik(al);
+        sc.strokeStyle = ik(al);
         sc.beginPath();
         sc.moveTo(ic.x, ic.y);
         sc.quadraticCurveTo(mx - (dy / L) * bow, my + (dx / L) * bow, x, y);
         sc.stroke();
-        sc.fillStyle = state.ik(al * 2.4);
+        sc.fillStyle = ik(al * 2.4);
         const qx = mx - (dy / L) * bow,
           qy = my + (dx / L) * bow;
         for (let k = 0; k < 3; k++) {

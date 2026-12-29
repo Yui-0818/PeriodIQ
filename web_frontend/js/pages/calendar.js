@@ -86,9 +86,10 @@ function boot_cal(core, PG) {
       } catch (_) {}
     },
     cacheInk = () => {
-      state.ink = getComputedStyle(root).getPropertyValue('--ink').trim();
+      state.ink = getComputedStyle(root).getPropertyValue('--ink').trim() || '255,255,255';
+      PIQStarAtlas.sync(state.ink);
     },
-    ik = a => `rgba(${state.ink},${clamp(a)})`,
+    ik = a => PIQStarAtlas.ik(state.ink, a),
     wave = (x, y, d = 0) => reduce || state.waves.push({ x, y, t: state.now + d });
 
   function roll(el, html, dir = 1) {
@@ -116,7 +117,7 @@ function boot_cal(core, PG) {
             o.remove();
           }
         },
-        du = young ? 140 : 480;
+        du = young ? 180 : 680;
       o.animate(
         [
           { transform: 'none', opacity: 1, filter: 'blur(0)' },
@@ -133,7 +134,7 @@ function boot_cal(core, PG) {
           { transform: `translateY(${dir * 34}%) scale(1.06)`, opacity: 0, filter: 'blur(12px)' },
           { transform: 'none', opacity: 1, filter: 'blur(0)' }
         ],
-        { duration: 700, easing: 'cubic-bezier(.2,.9,.1,1)' }
+        { duration: 960, easing: 'cubic-bezier(.2,.9,.1,1)' }
       );
     }
   }
@@ -164,7 +165,9 @@ function boot_cal(core, PG) {
     const lt = root.dataset.theme === 'astral_day' || root.dataset.theme === 'light',
       lb = lt ? 1.3 : 1,
       sl = clamp(Math.abs(state.warpV) * 0.03, 0, 110),
-      sg = Math.sign(state.warpV);
+      sg = Math.sign(state.warpV),
+      nWaves = trans ? 0 : state.waves.length;
+    PIQStarAtlas.sync(state.ink);
     for (let i = 0; i < S.length; i++) {
       const s = S[i],
         x = ((((s.x * state.SW + state.drift * s.z * 0.35 - (state.spx - 0.5) * 24 * s.z) % state.SW) + state.SW) % state.SW),
@@ -182,12 +185,16 @@ function boot_cal(core, PG) {
         sc.fillRect(x - sz, y - sz, sz * 2, sz * 2);
         continue;
       }
-      for (let wi = 0; wi < state.waves.length; wi++) {
+      for (let wi = 0; wi < nWaves; wi++) {
         const w = state.waves[wi],
           age = t - w.t;
-        if (age < 0) continue;
+        if (age < 0 || age >= 1.5) continue;
+        const rad = age * 430,
+          dx = x - w.x,
+          dy = y - w.y;
+        if (Math.abs(dx) > rad + 50 || Math.abs(dy) > rad + 50) continue;
         const f =
-          Math.max(0, 1 - Math.abs(Math.hypot(x - w.x, y - w.y) - age * 430) / 50) *
+          Math.max(0, 1 - Math.abs(Math.hypot(dx, dy) - rad) / 50) *
           Math.max(0, 1 - age / 1.5);
         a += f * 0.9;
         b += f * 2;
@@ -197,21 +204,21 @@ function boot_cal(core, PG) {
         a += g;
         b += g * 3;
       }
-      sc.fillStyle = sc.strokeStyle = ik(a);
       const l = sl * s.z;
       if (l > 2) {
+        sc.strokeStyle = ik(a);
         sc.lineWidth = 0.6 + s.z;
         sc.beginPath();
         sc.moveTo(x, y);
         sc.lineTo(x - sg * l, y);
         sc.stroke();
-      } else if (s.k) sp(sc, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, 1);
-      else {
-        sc.beginPath();
-        sc.arc(x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, 0, 7);
-        sc.fill();
+      } else if (s.k) {
+        PIQStarAtlas.drawFlareFast(sc, x, y, (2.4 + 3.6 * s.z) * (lt ? 1.3 : 1) + b, a);
+      } else {
+        PIQStarAtlas.drawDotFast(sc, x, y, (0.4 + s.z * 1.1) * (lt ? 1.35 : 1) + b * 0.5, a);
       }
     }
+    sc.globalAlpha = 1;
     if (!trans) {
       let ww = 0;
       for (let i = 0; i < state.waves.length; i++) {
@@ -372,6 +379,461 @@ function boot_cal(core, PG) {
   const detail = CalendarDetail(core, PG, state);
   state.detail = detail;
   let gw = 0;
+
+  // ================= Persistent Celestial「轨道校准」(S1 Cycle Baseline) + Android-only #6 PPG =================
+  const orbBtn = PG.querySelector('#orb-cal-btn'),
+    orbLbl = PG.querySelector('#orb-cal-lbl'),
+    orbPanel = PG.querySelector('#orb-cal-panel'),
+    orbReset = PG.querySelector('#orb-cal-reset'),
+    orbDaysVal = PG.querySelector('#orb-days-val'),
+    orbDaysUnit = PG.querySelector('#orb-days-unit'),
+    orbDec = PG.querySelector('#orb-days-dec'),
+    orbInc = PG.querySelector('#orb-days-inc'),
+    orbTrack = PG.querySelector('#orb-arc-track'),
+    orbArcLit = PG.querySelector('#orb-arc-lit'),
+    orbArcTicks = PG.querySelector('#orb-arc-ticks'),
+    orbArcHalo = PG.querySelector('#orb-arc-halo'),
+    orbArcNode = PG.querySelector('#orb-arc-node'),
+    orbStops = [...PG.querySelectorAll('#orb-cal-panel [data-s1-days]')],
+    orbWaves = [...PG.querySelectorAll('#orb-cal-panel [data-s1-reg]')],
+    ppgRow = PG.querySelector('#ppg-optin-row'),
+    ppgBtn = PG.querySelector('#s-ppg'),
+    ppgInfoBtn = PG.querySelector('#ppg-optin-info-btn'),
+    ppgInfoPop = PG.querySelector('#ppg-optin-info-pop');
+  const ORB_MIN = 18,
+    ORB_MAX = 60,
+    ORB_LOG_K = 7,
+    ORB_LOG_DEN = Math.log(1 + (ORB_MAX - ORB_MIN) / ORB_LOG_K);
+  let orbArcLen = 224,
+    orbDays = null,
+    orbReg = null,
+    orbSaveTm = 0,
+    orbOpen = false;
+
+  const orbDaysToFrac = d =>
+    Math.log(1 + clamp(d - ORB_MIN, 0, ORB_MAX - ORB_MIN) / ORB_LOG_K) / ORB_LOG_DEN;
+  const orbFracToDays = u =>
+    ORB_MIN + ORB_LOG_K * (Math.exp(clamp(u, 0, 1) * ORB_LOG_DEN) - 1);
+
+  const orbArcPt = frac => {
+    const u = clamp(frac, 0, 1),
+      v = 1 - u;
+    return [
+      v * v * 16 + 2 * v * u * 120 + u * u * 224,
+      v * v * 44 + 2 * v * u * 6 + u * u * 44
+    ];
+  };
+
+  if (orbArcLit && typeof orbArcLit.getTotalLength === 'function') {
+    const measured = orbArcLit.getTotalLength();
+    if (Number.isFinite(measured) && measured > 20) orbArcLen = measured;
+  }
+
+  if (orbArcTicks && !orbArcTicks.childNodes.length) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const vernierTargets = { 26: 30, 28: 90, 30: 150, 32: 210 };
+    const tickDays = [
+      18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 38, 40, 45, 50, 55, 60
+    ];
+    const majorSet = new Set([18, 21, 24, 26, 28, 30, 32, 40, 50, 60]);
+    const labelSet = new Set([18, 28, 40, 60]);
+    for (let i = 0; i < tickDays.length; i++) {
+      const d = tickDays[i],
+        f = orbDaysToFrac(d),
+        [x, y] = orbArcPt(f),
+        maj = majorSet.has(d),
+        ln = document.createElementNS(ns, 'line');
+      ln.setAttribute('x1', x.toFixed(1));
+      ln.setAttribute('y1', (y + 3).toFixed(1));
+      ln.setAttribute('x2', x.toFixed(1));
+      ln.setAttribute('y2', (y + (maj ? 9.5 : 5.8)).toFixed(1));
+      ln.setAttribute('class', maj ? 'maj' : 'min');
+      orbArcTicks.append(ln);
+      if (labelSet.has(d)) {
+        const tx = document.createElementNS(ns, 'text');
+        tx.setAttribute('x', x.toFixed(1));
+        tx.setAttribute('y', (y - 11.5).toFixed(1));
+        tx.setAttribute('class', 'lbl');
+        tx.textContent = String(d);
+        orbArcTicks.append(tx);
+      }
+      if (vernierTargets[d] != null) {
+        const vl = document.createElementNS(ns, 'line');
+        vl.setAttribute('x1', x.toFixed(1));
+        vl.setAttribute('y1', (y + 10.5).toFixed(1));
+        vl.setAttribute('x2', String(vernierTargets[d]));
+        vl.setAttribute('y2', '66');
+        vl.setAttribute('class', 'ver');
+        orbArcTicks.append(vl);
+      }
+    }
+  }
+
+  function orbSiblings() {
+    const isDesktopWide =
+      document.body.classList.contains('piq-shell') && window.innerWidth >= 880;
+    const dpwEl = PG.querySelector('#dpw');
+    const lgdEl = PG.querySelector('#lgd');
+    const base = [PG.querySelector('#mt'), PG.querySelector('#wk'), PG.querySelector('#cal')];
+    if (isDesktopWide) {
+      if (dpwEl && dpwEl.classList.contains('open') && lgdEl) base.push(lgdEl);
+      base.push(PG.querySelector('#unm'));
+      return base.filter(Boolean);
+    }
+    return base.concat([lgdEl, PG.querySelector('#unm'), dpwEl]).filter(Boolean);
+  }
+
+  function orbRegText(r) {
+    if (r === 'regular') return core.i18n.t('s1.regRegular');
+    if (r === 'moderate') return core.i18n.t('s1.regModerate');
+    if (r === 'irregular') return core.i18n.t('s1.regIrregular');
+    return '';
+  }
+
+  function paintOrbital() {
+    const prof = core.profile || {};
+    const days = orbDays != null ? orbDays : prof.typicalCycleDays != null ? Math.round(prof.typicalCycleDays) : null;
+    const reg = orbReg != null ? orbReg : prof.selfRegularity || null;
+    const hasAny = days != null || reg != null;
+    if (orbLbl) {
+      if (days != null) {
+        orbLbl.textContent = core.i18n.has('orb.calCompact')
+          ? core.i18n.t('orb.calCompact', { d: days })
+          : core.i18n.t('orb.calReadoutDays', { d: days });
+      } else if (reg) {
+        orbLbl.textContent = core.i18n.has('orb.calCompactReg')
+          ? core.i18n.t('orb.calCompactReg', { reg: orbRegText(reg) })
+          : core.i18n.t('orb.calReadoutReg', { reg: orbRegText(reg) });
+      } else {
+        orbLbl.textContent = core.i18n.t('orb.calTitle');
+      }
+    }
+    if (orbBtn) orbBtn.classList.toggle('is-set', hasAny);
+    if (orbReset) orbReset.hidden = !hasAny;
+    if (orbDaysVal) orbDaysVal.textContent = days != null ? String(days) : '—';
+    if (orbDaysUnit) {
+      orbDaysUnit.hidden = days == null;
+      if (days != null) orbDaysUnit.textContent = core.i18n.t(core.i18n.plural(days, 'ui.dayW'));
+    }
+    const shown = days != null ? clamp(days, ORB_MIN, ORB_MAX) : 28;
+    const frac = orbDaysToFrac(shown);
+    const [nx, ny] = orbArcPt(frac);
+    if (orbArcHalo) {
+      orbArcHalo.setAttribute('cx', nx.toFixed(1));
+      orbArcHalo.setAttribute('cy', ny.toFixed(1));
+      orbArcHalo.classList.toggle('is-unset', days == null);
+    }
+    if (orbArcNode) {
+      orbArcNode.setAttribute('cx', nx.toFixed(1));
+      orbArcNode.setAttribute('cy', ny.toFixed(1));
+      orbArcNode.classList.toggle('is-unset', days == null);
+    }
+    if (orbArcLit) {
+      orbArcLit.style.strokeDasharray = orbArcLen.toFixed(1);
+      orbArcLit.style.strokeDashoffset = (days == null ? orbArcLen : orbArcLen * (1 - frac)).toFixed(1);
+    }
+    if (orbTrack) {
+      orbTrack.setAttribute('aria-valuenow', String(shown));
+      orbTrack.setAttribute('aria-valuetext', days != null ? core.i18n.t(core.i18n.plural(days, 'ui.day'), { n: days }) : core.i18n.t('orb.calTitle'));
+    }
+    if (orbDec) orbDec.disabled = days != null && days <= ORB_MIN;
+    if (orbInc) orbInc.disabled = days != null && days >= ORB_MAX;
+    orbStops.forEach(b => b.setAttribute('aria-pressed', days != null && Number(b.dataset.s1Days) === days ? 'true' : 'false'));
+    orbWaves.forEach(b => b.setAttribute('aria-pressed', reg && b.dataset.s1Reg === reg ? 'true' : 'false'));
+    paintCalPpg();
+  }
+
+  function closePpgInfo(instant) {
+    if (!ppgInfoPop) return;
+    if (instant || ppgInfoPop.hidden) {
+      if (ppgInfoBtn) ppgInfoBtn.setAttribute('aria-expanded', 'false');
+      if (typeof ppgInfoPop.getAnimations === 'function') {
+        try {
+          ppgInfoPop.getAnimations().forEach(a => {
+            a.onfinish = null;
+            a.cancel();
+          });
+        } catch (_) {}
+      }
+      ppgInfoPop.hidden = true;
+      ppgInfoPop.style.clipPath = '';
+      ppgInfoPop.style.opacity = '';
+      ppgInfoPop.style.transform = '';
+      return;
+    }
+    const isShell = document.body.classList.contains('piq-shell');
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(ppgInfoPop, false, {
+        trigger: ppgInfoBtn,
+        tier: 'popover',
+        durClose: 580,
+        siblings: orbSiblings(),
+        clipParent: !isShell && orbPanel ? orbPanel : null,
+        onClose: () => {
+          rectDirty = true;
+        }
+      });
+    } else {
+      if (ppgInfoBtn) ppgInfoBtn.setAttribute('aria-expanded', 'false');
+      ppgInfoPop.hidden = true;
+    }
+  }
+
+  function paintCalPpg() {
+    const canPpg = !!(core.platform && typeof core.platform.has === 'function' && core.platform.has('supportsPpg'));
+    if (ppgRow) ppgRow.hidden = !canPpg;
+    if (!canPpg) closePpgInfo(true);
+    if (ppgBtn && canPpg && core.api && typeof core.api.devicePrefs === 'function') {
+      const dp = core.api.devicePrefs();
+      ppgBtn.setAttribute('aria-checked', dp && dp.ppgEnabled ? 'true' : 'false');
+    }
+  }
+
+  function syncOrbitalFromProfile() {
+    const prof = core.profile || {};
+    orbDays = prof.typicalCycleDays != null ? Math.round(prof.typicalCycleDays) : null;
+    orbReg = prof.selfRegularity || null;
+    paintOrbital();
+  }
+
+  function commitOrbital(immediate) {
+    clearTimeout(orbSaveTm);
+    const run = async () => {
+      if (!core.api || !core.api.auth || typeof core.api.auth.updateProfile !== 'function') return;
+      await core.api.auth.updateProfile({
+        typicalCycleDays: orbDays,
+        selfRegularity: orbReg
+      });
+    };
+    if (immediate) run();
+    else orbSaveTm = setTimeout(run, 220);
+  }
+
+  function closeOrbital(instant) {
+    if (!orbPanel || !orbBtn) return;
+    orbOpen = false;
+    clearTimeout(orbSaveTm);
+    closePpgInfo(true);
+    if (instant) {
+      orbPanel.hidden = true;
+      orbBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const isOpen = !orbPanel.hidden || orbBtn.getAttribute('aria-expanded') === 'true';
+    if (!isOpen) {
+      orbBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+      PIQMotion.disclosure(orbPanel, false, {
+        trigger: orbBtn,
+        tier: 'card',
+        durClose: 640,
+        siblings: orbSiblings(),
+        onClose: () => {
+          rectDirty = true;
+        }
+      });
+    } else {
+      orbPanel.hidden = true;
+      orbBtn.setAttribute('aria-expanded', 'false');
+    }
+    rectDirty = true;
+  }
+
+  if (orbBtn && orbPanel) {
+    orbBtn.addEventListener('click', e => {
+      const next = orbPanel.hidden || orbBtn.getAttribute('aria-expanded') !== 'true';
+      orbOpen = next;
+      if (next) syncOrbitalFromProfile();
+      else closePpgInfo(true);
+      if (next && core.glassLightPrime && !document.body.classList.contains('piq-shell')) {
+        core.glassLightPrime(orbPanel);
+      }
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        PIQMotion.disclosure(orbPanel, next, {
+          trigger: orbBtn,
+          tier: 'card',
+          durOpen: 780,
+          durClose: 640,
+          siblings: orbSiblings(),
+          onOpen: () => {
+            rectDirty = true;
+          },
+          onClose: () => {
+            rectDirty = true;
+          }
+        });
+      } else {
+        orbPanel.hidden = !next;
+        orbBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+      }
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      rectDirty = true;
+    });
+  }
+
+  if (orbDec) {
+    orbDec.addEventListener('click', e => {
+      orbDays = clamp((orbDays != null ? orbDays : 28) - 1, ORB_MIN, ORB_MAX);
+      paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(4);
+      commitOrbital(false);
+    });
+  }
+  if (orbInc) {
+    orbInc.addEventListener('click', e => {
+      orbDays = clamp((orbDays != null ? orbDays : 28) + 1, ORB_MIN, ORB_MAX);
+      paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(4);
+      commitOrbital(false);
+    });
+  }
+  if (orbTrack) {
+    const scrubArc = e => {
+      const r = orbTrack.getBoundingClientRect();
+      if (r.width <= 0) return;
+      const pad = r.width * (16 / 240);
+      const frac = clamp((e.clientX - r.left - pad) / Math.max(1, r.width - pad * 2), 0, 1);
+      const next = clamp(Math.round(orbFracToDays(frac)), ORB_MIN, ORB_MAX);
+      if (next !== orbDays) {
+        orbDays = next;
+        paintOrbital();
+        buzz(3);
+      }
+    };
+    let arcDrag = false;
+    orbTrack.addEventListener('pointerdown', e => {
+      arcDrag = true;
+      try {
+        orbTrack.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      scrubArc(e);
+    });
+    orbTrack.addEventListener('pointermove', e => {
+      if (arcDrag) scrubArc(e);
+    });
+    const endArc = () => {
+      if (!arcDrag) return;
+      arcDrag = false;
+      const r = orbTrack.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      commitOrbital(true);
+    };
+    orbTrack.addEventListener('pointerup', endArc);
+    orbTrack.addEventListener('pointercancel', endArc);
+    orbTrack.addEventListener('keydown', e => {
+      const delta = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+      let next = null;
+      if (delta != null) next = clamp((orbDays != null ? orbDays : 28) + delta, ORB_MIN, ORB_MAX);
+      else if (e.key === 'Home') next = ORB_MIN;
+      else if (e.key === 'End') next = ORB_MAX;
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      orbDays = next;
+      paintOrbital();
+      buzz(3);
+      commitOrbital(false);
+    });
+  }
+
+  orbStops.forEach(btn => {
+    btn.addEventListener('click', e => {
+      const v = Number(btn.dataset.s1Days);
+      orbDays = orbDays === v ? null : v;
+      paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      commitOrbital(true);
+    });
+  });
+
+  orbWaves.forEach(btn => {
+    btn.addEventListener('click', e => {
+      const v = btn.dataset.s1Reg;
+      orbReg = orbReg === v ? null : v;
+      paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      commitOrbital(true);
+    });
+  });
+
+  if (orbReset) {
+    orbReset.addEventListener('click', e => {
+      orbDays = null;
+      orbReg = null;
+      paintOrbital();
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      commitOrbital(true);
+    });
+  }
+
+  if (ppgInfoBtn && ppgInfoPop) {
+    ppgInfoBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      const isShell = document.body.classList.contains('piq-shell');
+      const next = ppgInfoPop.hidden || ppgInfoBtn.getAttribute('aria-expanded') !== 'true';
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.disclosure === 'function') {
+        PIQMotion.disclosure(ppgInfoPop, next, {
+          trigger: ppgInfoBtn,
+          tier: 'popover',
+          durOpen: 680,
+          durClose: 580,
+          siblings: orbSiblings(),
+          clipParent: !isShell && orbPanel ? orbPanel : null,
+          onOpen: () => {
+            rectDirty = true;
+          },
+          onClose: () => {
+            rectDirty = true;
+          }
+        });
+      } else {
+        ppgInfoPop.hidden = !next;
+        ppgInfoBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+      }
+      buzz(4);
+      rectDirty = true;
+    });
+  }
+
+  if (ppgBtn) {
+    ppgBtn.addEventListener('click', async e => {
+      if (!core.api || !core.api.prefs || typeof core.api.prefs.setDevice !== 'function') return;
+      const cur = !!(core.api.devicePrefs && core.api.devicePrefs().ppgEnabled);
+      const next = !cur;
+      ppgBtn.setAttribute('aria-checked', next ? 'true' : 'false');
+      const r = e.currentTarget.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+      buzz(6);
+      const res = await core.api.prefs.setDevice({ ppgEnabled: next });
+      if (!res || !res.ok) {
+        ppgBtn.setAttribute('aria-checked', cur ? 'true' : 'false');
+        return;
+      }
+      paintCalPpg();
+      const canPpg = !!(core.platform && core.platform.has('supportsPpg'));
+      const showPpg = canPpg && next;
+      const wrap = document.getElementById('ppg-entry-wrap');
+      if (wrap) wrap.hidden = !showPpg;
+      const trig = document.getElementById('ppg-trigger');
+      if (trig) trig.hidden = !showPpg;
+    });
+  }
 
   function legend() {
     const S = core.m.seg,
@@ -551,6 +1013,7 @@ function boot_cal(core, PG) {
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
     state.dpr = Math.min(devicePixelRatio || 1, 2);
     state.skyDpr = isMob ? 1 : state.dpr;
+    state.gridDpr = isMob ? Math.min(state.dpr, 1.5) : state.dpr;
     state.SW = innerWidth;
     state.SH = innerHeight;
     const sw = Math.round(state.SW * state.skyDpr),
@@ -566,17 +1029,22 @@ function boot_cal(core, PG) {
       state.cw = (state.W - 36) / 7;
       state.L3.forEach(state.grid.sizeLayer);
     }
-    state.detail.RF.size();
-    state.detail.RP.size();
-    state.detail.RM.size();
-    gsize();
-    state.detail.nsize();
+    state.detail.invalidateDetailSize();
+    if (state.pOpen) {
+      state.detail.ensureDetailSized(true);
+    }
     rectDirty = true;
   }
 
-  function syncCalRects() {
-    glassRects = $$('.glass').map(el => ({ el, r: el.getBoundingClientRect() }));
-    rectDirty = false;
+  const cpRect = r =>
+      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
+    shiftRect = (r, dy) => {
+      if (r) {
+        r.top += dy;
+        r.bottom += dy;
+      }
+    };
+  function syncCalOcclusion() {
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
     if (!perf) return;
     if (cfEl && !cfEl.hidden) {
@@ -591,6 +1059,13 @@ function boot_cal(core, PG) {
       }
     }
     perf.clearOcclusion('cal');
+  }
+
+  function syncCalRects() {
+    state.calRect = cpRect(state.cal.getBoundingClientRect());
+    glassRects = $$('.glass').map(el => ({ el, r: cpRect(el.getBoundingClientRect()) }));
+    rectDirty = false;
+    syncCalOcclusion();
   }
 
   let last = 0,
@@ -633,37 +1108,48 @@ function boot_cal(core, PG) {
       lastPOpen = state.pOpen;
       lastCfOpen = cfOpen;
       rectDirty = true;
-      rectUntil = t + 0.85;
+      rectUntil = t + 1.05;
       nextRectAt = 0;
     }
     const moving = state.dragging || Math.abs(state.offV) > 1;
-    if (rectDirty || (t < rectUntil && t >= nextRectAt) || (moving && t >= nextRectAt)) {
+    const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
+    const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
+    if (!inTrans && (rectDirty || (t < rectUntil && t >= nextRectAt) || (moving && t >= nextRectAt))) {
       syncCalRects();
       nextRectAt = t + 0.11;
-    } else if (rectUntil > 0 && t >= rectUntil) {
+    } else if (!inTrans && rectUntil > 0 && t >= rectUntil) {
       rectUntil = 0;
       syncCalRects();
     }
-    for (let i = 0; i < glassRects.length; i++) {
-      const { el, r } = glassRects[i];
-      if (r.width < 2 || r.height < 2) continue;
-      if (r.bottom < 0 || r.top > state.SH) continue;
-      core.glassLight(
-        el,
-        gx - r.left,
-        gy - r.top,
-        Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
-        r.width,
-        r.height
-      );
+    if (!inTrans) {
+      for (let i = 0; i < glassRects.length; i++) {
+        const { el, r } = glassRects[i];
+        if (r.width < 2 || r.height < 2) continue;
+        if (r.bottom < 0 || r.top > state.SH) continue;
+        core.glassLight(
+          el,
+          gx - r.left,
+          gy - r.top,
+          Math.atan2(gy - r.top - r.height / 2, gx - r.left - r.width / 2) * 57.3 + 90,
+          r.width,
+          r.height
+        );
+      }
     }
-    if (dm) dm.setAttribute('scale', (30 + 14 * Math.min(1, Math.abs(state.warpV) / 900)).toFixed(1));
-    state.L3.forEach(L => {
-      if (L.el.style.visibility !== 'hidden') {
+    if (dm && !inTrans) {
+      const dmScale = (30 + 14 * Math.min(1, Math.abs(state.warpV) / 900)).toFixed(1);
+      if (dm._sc !== dmScale) {
+        dm._sc = dmScale;
+        dm.setAttribute('scale', dmScale);
+      }
+    }
+    for (let li = 0; li < state.L3.length; li++) {
+      const L = state.L3[li];
+      if (L._vis !== 'hidden') {
         if (Math.abs(L.x) < state.W * 1.05) state.grid.drawLayer(L, t);
         state.grid.lens(L, dt);
       }
-    });
+    }
     if (state.pOpen) {
       const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
       const mobExpanding =
@@ -691,9 +1177,9 @@ function boot_cal(core, PG) {
   cacheInk();
   size();
   state.grid.mount();
-  size();
   state.grid.setMonthTitle(1);
   legend();
+  syncOrbitalFromProfile();
   requestAnimationFrame(loop);
   document.fonts && document.fonts.ready.then(size);
 
@@ -703,15 +1189,20 @@ function boot_cal(core, PG) {
     state.grid.setMonthTitle(0);
     legend();
     unm();
+    syncOrbitalFromProfile();
     if (state.pOpen) state.detail.fill(0);
   };
   core.on('model', e => {
     if (e && e.src === 'api' && core.isCur(PGID)) syncAll();
   });
+  core.on('profile', () => {
+    syncOrbitalFromProfile();
+  });
   core.on('lang', () => {
     state.grid.setMonthTitle(0);
-    state.L3.forEach(L => state.grid.refresh(L));
+    state.L3.forEach(L => state.grid.refresh(L, false, true));
     unm();
+    paintOrbital();
     if (state.detail && state.detail.retxt) state.detail.retxt();
   });
 
@@ -719,6 +1210,11 @@ function boot_cal(core, PG) {
     state.detail && state.detail.cancelQlTimer && state.detail.cancelQlTimer();
     syncTodayAnchor();
     if (state.pOpen) state.detail.closeP();
+    if (state.detail && state.detail.resetDetailScrub) state.detail.resetDetailScrub();
+    closeOrbital(true);
+    orbDays = null;
+    orbReg = null;
+    paintOrbital();
     const cf = $('#cf');
     if (cf && !cf.hidden) {
       cf.hidden = true;
@@ -747,8 +1243,18 @@ function boot_cal(core, PG) {
     size,
     cacheInk,
     setSY: v => {
+      const prev = scrollY;
       scrollY = v;
-      rectDirty = true;
+      if (!rectDirty && state.calRect) {
+        const dy = prev - v;
+        if (dy) {
+          shiftRect(state.calRect, dy);
+          for (let i = 0; i < glassRects.length; i++) shiftRect(glassRects[i].r, dy);
+          syncCalOcclusion();
+        }
+      } else {
+        rectDirty = true;
+      }
     },
     wave,
     refresh: syncAll,

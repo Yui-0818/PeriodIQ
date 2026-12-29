@@ -8,15 +8,41 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/calendar_date.dart';
+import '../../data/prefs/device_prefs_store.dart';
+import '../../data/repositories/sqlite_prediction_repository.dart';
 import '../../domain/algo/algo_eval.dart';
 import '../../domain/algo/cycle_prediction_engine.dart';
 import '../../domain/algo/prediction_result.dart';
+import '../../domain/algo/v2/contracts_v2.dart';
 import '../../domain/entities/entities.dart';
+import '../../domain/reminder/reminder_models.dart';
 import '../../domain/repositories/repositories.dart';
 import '../../domain/rules/cycle_boundary_planner.dart';
 import '../../domain/vault/vault_models.dart';
 import '../../platform/file_io/file_io_service.dart';
 import '../kernel_providers.dart';
+
+/// Passive local timezone jump prompt metadata (`#4`; zero GPS/location data).
+final class TzJumpPrompt {
+  const TzJumpPrompt({
+    required this.deltaHours,
+    required this.currentOffsetMin,
+    required this.previousOffsetMin,
+    required this.cycleStartToken,
+  });
+
+  final double deltaHours;
+  final int currentOffsetMin;
+  final int previousOffsetMin;
+  final String cycleStartToken;
+
+  Map<String, Object?> toJsonMap() => <String, Object?>{
+        'deltaHours': deltaHours,
+        'currentOffsetMin': currentOffsetMin,
+        'previousOffsetMin': previousOffsetMin,
+        'cycleStartToken': cycleStartToken,
+      };
+}
 
 /// Immutable in-memory projection of all decrypted vault cycle, prediction,
 /// daily-record, journal, and snapshot state.
@@ -44,6 +70,16 @@ final class CycleDataSnapshot {
     this.journalDirty = false,
     this.journalError,
     this.lastError,
+    this.weightLogs = const <WeightLog>[],
+    this.cycleSignals = const <CycleSignal>[],
+    this.modelVersion,
+    this.activeModalityMask = 0,
+    this.suggestDisruptorPrompt = false,
+    this.weightShiftWidened = false,
+    this.mucusNarrowed = false,
+    this.ppgShiftDetected = false,
+    this.tzJumpPrompt,
+    this.traceDiagnostics,
   });
 
   final bool loaded;
@@ -65,6 +101,16 @@ final class CycleDataSnapshot {
   final bool journalDirty;
   final DomainErrorCode? journalError;
   final DomainErrorCode? lastError;
+  final List<WeightLog> weightLogs;
+  final List<CycleSignal> cycleSignals;
+  final String? modelVersion;
+  final int activeModalityMask;
+  final bool suggestDisruptorPrompt;
+  final bool weightShiftWidened;
+  final bool mucusNarrowed;
+  final bool ppgShiftDetected;
+  final TzJumpPrompt? tzJumpPrompt;
+  final Map<String, Object?>? traceDiagnostics;
 
   List<Cycle> get cyclesDesc => cyclesAsc.reversed.toList(growable: false);
 
@@ -112,6 +158,19 @@ final class CycleDataSnapshot {
     bool clearJournalError = false,
     DomainErrorCode? lastError,
     bool clearLastError = false,
+    List<WeightLog>? weightLogs,
+    List<CycleSignal>? cycleSignals,
+    String? modelVersion,
+    bool clearModelVersion = false,
+    int? activeModalityMask,
+    bool? suggestDisruptorPrompt,
+    bool? weightShiftWidened,
+    bool? mucusNarrowed,
+    bool? ppgShiftDetected,
+    TzJumpPrompt? tzJumpPrompt,
+    bool clearTzJumpPrompt = false,
+    Map<String, Object?>? traceDiagnostics,
+    bool clearTraceDiagnostics = false,
   }) {
     return CycleDataSnapshot(
       loaded: loaded ?? this.loaded,
@@ -144,6 +203,21 @@ final class CycleDataSnapshot {
       journalError:
           clearJournalError ? null : (journalError ?? this.journalError),
       lastError: clearLastError ? null : (lastError ?? this.lastError),
+      weightLogs: weightLogs ?? this.weightLogs,
+      cycleSignals: cycleSignals ?? this.cycleSignals,
+      modelVersion:
+          clearModelVersion ? null : (modelVersion ?? this.modelVersion),
+      activeModalityMask: activeModalityMask ?? this.activeModalityMask,
+      suggestDisruptorPrompt:
+          suggestDisruptorPrompt ?? this.suggestDisruptorPrompt,
+      weightShiftWidened: weightShiftWidened ?? this.weightShiftWidened,
+      mucusNarrowed: mucusNarrowed ?? this.mucusNarrowed,
+      ppgShiftDetected: ppgShiftDetected ?? this.ppgShiftDetected,
+      tzJumpPrompt:
+          clearTzJumpPrompt ? null : (tzJumpPrompt ?? this.tzJumpPrompt),
+      traceDiagnostics: clearTraceDiagnostics
+          ? null
+          : (traceDiagnostics ?? this.traceDiagnostics),
     );
   }
 }
@@ -190,12 +264,18 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
       final PredictionRepository predRepo =
           ref.read(predictionRepositoryProvider);
       final DailyRepository dailyRepo = ref.read(dailyRepositoryProvider);
+      final WeightLogRepository weightRepo =
+          ref.read(weightLogRepositoryProvider);
+      final CycleSignalRepository signalRepo =
+          ref.read(cycleSignalRepositoryProvider);
       final BackupRepository backupRepo = ref.read(backupRepositoryProvider);
       final CyclePredictionEngine engine =
           ref.read(cyclePredictionEngineProvider);
 
       final VaultProfile profile = await vaultRepo.getProfile();
       final List<Cycle> cyclesAsc = await cycleRepo.listCyclesAscending();
+      final List<WeightLog> weightLogs = await weightRepo.listWeightLogs();
+      final List<CycleSignal> cycleSignals = await signalRepo.listSignals();
       await predRepo.ensureCurrentPrediction(
         today: currentToday,
         engine: engine,
@@ -251,6 +331,30 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
           ? state.pendingTodayJournalDraft
           : journalsMap[currentToday]?.note;
 
+      final Map<String, Object?> meta =
+          predResult?.metadata ?? const <String, Object?>{};
+      final int modalityMask = meta['active_modality_mask'] is int
+          ? meta['active_modality_mask']! as int
+          : 0;
+      final bool suggestDisruptor = meta['suggest_disruptor_prompt'] == true;
+      final Object? rawWeightDelta = meta['weight_delta_90d_pct'];
+      final bool weightShiftWidened = rawWeightDelta is num &&
+          rawWeightDelta.isFinite &&
+          rawWeightDelta.abs() >= 0.05;
+      final bool mucusNarrowed = meta['mucus_peak_confirmed'] == true;
+      final bool ppgShiftDetected = meta['ppg_shift_detected'] == true;
+      final Object? rawDiagnostics = meta['trace_diagnostics'];
+      final Map<String, Object?>? traceDiagnostics =
+          rawDiagnostics is Map<String, Object?>
+              ? Map<String, Object?>.unmodifiable(rawDiagnostics)
+              : null;
+
+      final TzJumpPrompt? effectiveTzPrompt = _reconcileTzJumpPrompt(
+        existing: state.tzJumpPrompt,
+        cyclesAsc: cyclesAsc,
+        devicePrefs: ref.read(devicePrefsProvider),
+      );
+
       state = CycleDataSnapshot(
         loaded: true,
         busy: false,
@@ -272,6 +376,17 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         journalSaving: state.journalSaving,
         journalDirty: state.journalDirty,
         journalError: state.journalError,
+        weightLogs: List<WeightLog>.unmodifiable(weightLogs),
+        cycleSignals: List<CycleSignal>.unmodifiable(cycleSignals),
+        modelVersion: predResult?.modelVersion ??
+            currentFuturePrediction?.modelVersion,
+        activeModalityMask: modalityMask,
+        suggestDisruptorPrompt: suggestDisruptor,
+        weightShiftWidened: weightShiftWidened,
+        mucusNarrowed: mucusNarrowed,
+        ppgShiftDetected: ppgShiftDetected,
+        tzJumpPrompt: effectiveTzPrompt,
+        traceDiagnostics: traceDiagnostics,
       );
       unawaited(ref.read(devicePrefsProvider.notifier).rescheduleReminders());
     } on DomainError catch (e) {
@@ -298,11 +413,13 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
   Future<Cycle> addCycle({
     required CalendarDate periodStart,
     CalendarDate? periodEnd,
+    int disruptorFlags = 0,
     String? note,
   }) async {
     final Cycle created = await ref.read(cycleRepositoryProvider).addCycle(
           periodStart: periodStart,
           periodEnd: periodEnd,
+          disruptorFlags: disruptorFlags,
           note: note,
           today: today,
         );
@@ -314,17 +431,228 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
     required int id,
     required CalendarDate periodStart,
     CalendarDate? periodEnd,
+    int disruptorFlags = 0,
     String? note,
   }) async {
     final Cycle updated = await ref.read(cycleRepositoryProvider).updateCycle(
           id: id,
           periodStart: periodStart,
           periodEnd: periodEnd,
+          disruptorFlags: disruptorFlags,
           note: note,
           today: today,
         );
     await refreshAll();
     return updated;
+  }
+
+  Future<Cycle> setCycleDisruptors({
+    required int id,
+    required int disruptorFlags,
+  }) async {
+    final Cycle updated =
+        await ref.read(cycleRepositoryProvider).setCycleDisruptors(
+              id: id,
+              disruptorFlags: disruptorFlags,
+              today: today,
+            );
+    await refreshAll();
+    return updated;
+  }
+
+  Future<void> _refreshPredictionForSignalChange() async {
+    final PredictionRepository predRepo =
+        ref.read(predictionRepositoryProvider);
+    if (predRepo is SqlitePredictionRepository) {
+      await predRepo.refreshUnverifiedPrediction(
+        today: today,
+        engine: ref.read(cyclePredictionEngineProvider),
+      );
+    }
+  }
+
+  Future<WeightLog> upsertWeightLog({
+    required CalendarDate recordedDate,
+    required double weightKg,
+  }) async {
+    final WeightLog saved =
+        await ref.read(weightLogRepositoryProvider).upsertWeightLog(
+              recordedDate: recordedDate,
+              weightKg: weightKg,
+            );
+    await _refreshPredictionForSignalChange();
+    await refreshAll();
+    return saved;
+  }
+
+  Future<bool> deleteWeightLog(CalendarDate recordedDate) async {
+    final bool deleted =
+        await ref.read(weightLogRepositoryProvider).deleteWeightLog(recordedDate);
+    if (deleted) {
+      await _refreshPredictionForSignalChange();
+      await refreshAll();
+    }
+    return deleted;
+  }
+
+  Future<CycleSignal?> upsertMucus({
+    required CalendarDate recordedDate,
+    required String? tier,
+  }) async {
+    if (recordedDate != today) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Cervical mucus observation can only be recorded for today.',
+        field: 'recordedDate',
+      );
+    }
+    final CycleSignalRepository repo = ref.read(cycleSignalRepositoryProvider);
+    if (tier == null) {
+      await repo.deleteSignal(
+        recordedDate: recordedDate,
+        signalType: CycleSignal.typeCervicalMucus,
+      );
+      await _refreshPredictionForSignalChange();
+      await refreshAll();
+      return null;
+    }
+    final CycleSignal saved = await repo.upsertSignal(
+      CycleSignal(
+        recordedDate: recordedDate,
+        signalType: CycleSignal.typeCervicalMucus,
+        valueText: tier,
+        accepted: true,
+      ),
+    );
+    await _refreshPredictionForSignalChange();
+    await refreshAll();
+    return saved;
+  }
+
+  /// Reports passive local UTC offset (`#4`; zero GPS/network/city info).
+  /// Detects jumps `>= 240 min` (4 h) without repeating once dismissed for the
+  /// current cycle or once travel/jet-lag disruptor flag is already set.
+  Future<({
+    bool jumpDetected,
+    double deltaHours,
+    bool promptPending,
+    String? cycleStartToken,
+  })> reportTimezoneOffset(int utcOffsetMinutes) async {
+    if (utcOffsetMinutes < -720 || utcOffsetMinutes > 840) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'utcOffsetMinutes must be in [-720, 840].',
+        field: 'utcOffsetMinutes',
+      );
+    }
+
+    final DevicePrefs prefs = ref.read(devicePrefsProvider);
+    final int? previous = prefs.lastTzOffsetMin;
+    final CalendarDate currentToday = today;
+
+    await ref.read(cycleSignalRepositoryProvider).upsertSignal(
+          CycleSignal(
+            recordedDate: currentToday,
+            signalType: CycleSignal.typeTzOffsetMin,
+            valueNum: utcOffsetMinutes.toDouble(),
+            accepted: true,
+          ),
+        );
+    await ref
+        .read(devicePrefsProvider.notifier)
+        .setLastTzOffsetMin(utcOffsetMinutes);
+
+    final int deltaMin =
+        previous == null ? 0 : (utcOffsetMinutes - previous).abs();
+    final double deltaHours = deltaMin / 60.0;
+    final bool jumpDetected = previous != null && deltaMin >= 240;
+
+    if (!state.loaded) {
+      await refreshAll();
+    }
+    final List<Cycle> cyclesAsc = state.cyclesAsc;
+    if (!jumpDetected || cyclesAsc.isEmpty) {
+      return (
+        jumpDetected: jumpDetected,
+        deltaHours: deltaHours,
+        promptPending: false,
+        cycleStartToken: null,
+      );
+    }
+
+    final Cycle latest = cyclesAsc.last;
+    final String token =
+        JsonDevicePrefsRepository.opaqueCycleStartToken(latest.periodStart);
+    final bool alreadyTravel =
+        (latest.disruptorFlags & kDisruptorTravelJetlag) != 0;
+    final bool alreadyDismissed =
+        prefs.dismissedTzPromptCycleStart == token;
+    final bool promptPending = !alreadyTravel && !alreadyDismissed;
+
+    if (_isUnlocked) {
+      if (promptPending) {
+        state = state.copyWith(
+          tzJumpPrompt: TzJumpPrompt(
+            deltaHours: deltaHours,
+            currentOffsetMin: utcOffsetMinutes,
+            previousOffsetMin: previous,
+            cycleStartToken: token,
+          ),
+        );
+      } else {
+        state = state.copyWith(clearTzJumpPrompt: true);
+      }
+    }
+
+    if (jumpDetected) {
+      await _refreshPredictionForSignalChange();
+    }
+    await refreshAll();
+    return (
+      jumpDetected: true,
+      deltaHours: deltaHours,
+      promptPending: promptPending,
+      cycleStartToken: token,
+    );
+  }
+
+  Future<void> dismissTzPrompt(String cycleStartToken) async {
+    if (!JsonDevicePrefsRepository.isValidOpaqueTzToken(cycleStartToken)) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Invalid cycleStartToken.',
+        field: 'cycleStartToken',
+      );
+    }
+    await ref
+        .read(devicePrefsProvider.notifier)
+        .setDismissedTzPromptCycleStart(cycleStartToken);
+    if (_isUnlocked && state.tzJumpPrompt?.cycleStartToken == cycleStartToken) {
+      state = state.copyWith(clearTzJumpPrompt: true);
+    }
+  }
+
+  static TzJumpPrompt? _reconcileTzJumpPrompt({
+    required TzJumpPrompt? existing,
+    required List<Cycle> cyclesAsc,
+    required DevicePrefs devicePrefs,
+  }) {
+    if (existing == null || cyclesAsc.isEmpty) {
+      return null;
+    }
+    final Cycle latest = cyclesAsc.last;
+    final String token =
+        JsonDevicePrefsRepository.opaqueCycleStartToken(latest.periodStart);
+    if (existing.cycleStartToken != token) {
+      return null;
+    }
+    if ((latest.disruptorFlags & kDisruptorTravelJetlag) != 0) {
+      return null;
+    }
+    if (devicePrefs.dismissedTzPromptCycleStart == token) {
+      return null;
+    }
+    return existing;
   }
 
   Future<void> deleteCycle(int id) async {
@@ -458,6 +786,8 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
     if (_isUnlocked) {
       state = state.copyWith(profile: updated);
       ref.read(vaultSessionProvider.notifier).syncNickname(updated.nickname);
+      await _refreshPredictionForSignalChange();
+      await refreshAll();
     }
     return updated;
   }

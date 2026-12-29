@@ -1,0 +1,92 @@
+{
+  "config": {
+    "bucket_edges": [
+      3.2,
+      6.0
+    ],
+    "alpha_lo": 0.12,
+    "alpha_hi": 0.08,
+    "min_width": 1.0,
+    "small_bucket_max_users": 35,
+    "non_shrinking_min_users": 15,
+    "subsample_repeats": 200,
+    "shrinkage_prior_users": 30.0,
+    "lambda_var": 0.2,
+    "sigma_floor_ratio": 0.55,
+    "clamp_sigma_mult": 1.5,
+    "n_low": 2.0,
+    "n_high": 7.0,
+    "seed": 42
+  },
+  "buckets": [
+    {
+      "center": 2.440820013680092,
+      "c_scale": 0.5868255412094606,
+      "q_lo": -0.0879356941466994,
+      "q_hi": -0.05284274379814047
+    },
+    {
+      "center": 3.871284296620846,
+      "c_scale": 0.5795341992009134,
+      "q_lo": -0.09233224337665981,
+      "q_hi": -0.16736382653008716
+    },
+    {
+      "center": 7.110682689459271,
+      "c_scale": 0.5,
+      "q_lo": -0.05114962727483732,
+      "q_hi": -0.0714924228583756
+    }
+  ],
+  "globals": {
+    "lambda_var": 0.2,
+    "sigma_floor_ratio": 0.55,
+    "clamp_sigma_mult": 1.5,
+    "n_low": 2.0,
+    "n_high": 7.0,
+    "z_alpha": 1.2815515655446006,
+    "gating_mode": 1.0,
+    "reserved": 0.0
+  },
+  "coldstart_cqr": {
+    "enabled": false,
+    "q_lo_cold": 0.0,
+    "q_hi_cold": 0.0,
+    "stats": null
+  },
+  "bucket_stats": [
+    {
+      "bucket": 0,
+      "n_cycles": 17440,
+      "n_users": 1170,
+      "method": "dunn_user_equal_cdf",
+      "non_shrinking_clamped": false,
+      "center": 2.440820013680092,
+      "q_lo": -0.0879356941466994,
+      "q_hi": -0.05284274379814047,
+      "c_scale": 0.5868255412094606
+    },
+    {
+      "bucket": 1,
+      "n_cycles": 7568,
+      "n_users": 663,
+      "method": "dunn_user_equal_cdf",
+      "non_shrinking_clamped": false,
+      "center": 3.871284296620846,
+      "q_lo": -0.09233224337665981,
+      "q_hi": -0.16736382653008716,
+      "c_scale": 0.5795341992009134
+    },
+    {
+      "bucket": 2,
+      "n_cycles": 1004,
+      "n_users": 84,
+      "method": "dunn_user_equal_cdf",
+      "non_shrinking_clamped": false,
+      "center": 7.110682689459271,
+      "q_lo": -0.05114962727483732,
+      "q_hi": -0.0714924228583756,
+      "c_scale": 0.5
+    }
+  ]
+}

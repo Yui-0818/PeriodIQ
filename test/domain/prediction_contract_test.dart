@@ -10,7 +10,10 @@ import 'package:periodiq/domain/algo/feature_requirement.dart';
 import 'package:periodiq/domain/algo/prediction_context.dart';
 import 'package:periodiq/domain/algo/prediction_result.dart';
 import 'package:periodiq/domain/algo/signal_value.dart';
+import 'package:periodiq/domain/algo/statistical_prediction_engine.dart';
 import 'package:periodiq/domain/entities/entities.dart';
+import 'package:periodiq/domain/reminder/reminder_models.dart';
+import 'package:periodiq/domain/rules/import_model_params_validator.dart';
 
 void main() {
   group('Domain entities', () {
@@ -405,6 +408,145 @@ void main() {
         PredictionContext(referenceDate: CalendarDate(2026, 5, 1)),
       );
       expect(empty, isNull);
+    });
+
+    test('v4.1 entity extensions: disruptorFlags, VaultProfile priors, WeightLog, CycleSignal, DevicePrefs', () {
+      final c = Cycle(periodStart: CalendarDate(2026, 5, 1), disruptorFlags: 5);
+      expect(c.disruptorFlags, 5);
+      expect(c.copyWith(disruptorFlags: 0).disruptorFlags, 0);
+      expect(
+        () => Cycle(periodStart: CalendarDate(2026, 5, 1), disruptorFlags: -1),
+        throwsArgumentError,
+      );
+
+      final derived = CycleDerivedCalculator.deriveAll(<Cycle>[
+        Cycle(periodStart: CalendarDate(2026, 4, 1), disruptorFlags: 2),
+        c,
+      ]);
+      expect(derived[0].disruptorFlags, 2);
+      expect(derived[1].disruptorFlags, 5);
+
+      const vp = VaultProfile(
+        nickname: 'Luna',
+        typicalCycleDays: 29.0,
+        selfRegularity: 'regular',
+      );
+      expect(vp.typicalCycleDays, 29.0);
+      expect(vp.selfRegularity, 'regular');
+      expect(
+        vp.copyWith(clearTypicalCycleDays: true, clearSelfRegularity: true)
+            .typicalCycleDays,
+        isNull,
+      );
+      expect(
+        () => VaultProfile.validatePrior(typicalCycleDays: 10.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => VaultProfile.validatePrior(selfRegularity: 'chaos'),
+        throwsArgumentError,
+      );
+
+      final wl = WeightLog(
+        recordedDate: CalendarDate(2026, 5, 1),
+        weightKg: 55.5,
+      );
+      expect(wl.weightKg, 55.5);
+      expect(
+        () => WeightLog(recordedDate: CalendarDate(2026, 5, 1), weightKg: 20.0),
+        throwsArgumentError,
+      );
+
+      final sigOk = CycleSignal(
+        recordedDate: CalendarDate(2026, 5, 2),
+        signalType: CycleSignal.typePpgRhr,
+        valueNum: 62.0,
+        sqi: 0.85,
+        accepted: true,
+      );
+      expect(sigOk.accepted, isTrue);
+      expect(
+        () => CycleSignal(
+          recordedDate: CalendarDate(2026, 5, 2),
+          signalType: CycleSignal.typePpgRhr,
+          valueNum: 62.0,
+          sqi: 0.60,
+          accepted: true,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => CycleSignal(
+          recordedDate: CalendarDate(2026, 5, 2),
+          signalType: CycleSignal.typePpgRhr,
+          valueNum: 120.0,
+          sqi: 0.90,
+          accepted: true,
+        ),
+        throwsArgumentError,
+      );
+      final sigRej = CycleSignal(
+        recordedDate: CalendarDate(2026, 5, 2),
+        signalType: CycleSignal.typePpgRhr,
+        valueNum: 62.0,
+        sqi: 0.60,
+        accepted: false,
+      );
+      expect(sigRej.accepted, isFalse);
+
+      const dp = DevicePrefs();
+      expect(dp.cervicalMucusEnabled, isFalse);
+      expect(dp.ppgEnabled, isFalse);
+      expect(dp.lastTzOffsetMin, isNull);
+      expect(dp.dismissedTzPromptCycleStart, isNull);
+      final dp2 = dp.copyWith(
+        cervicalMucusEnabled: true,
+        lastTzOffsetMin: 480,
+        dismissedTzPromptCycleStart: 'tz:abcd1234',
+      );
+      expect(dp2.cervicalMucusEnabled, isTrue);
+      expect(dp2.lastTzOffsetMin, 480);
+      expect(dp2.copyWith(clearLastTzOffsetMin: true).lastTzOffsetMin, isNull);
+
+      expect(
+        ImportModelParamsValidator.validateModelVersion(
+          const <String, Object?>{'model_version': 'v2_layer12_cqr'},
+          CalendarDate(2026, 5, 1),
+        ),
+        'v2_layer12_cqr',
+      );
+      expect(
+        ImportModelParamsValidator.validateModelVersion(
+          const <String, Object?>{'model_version': 'hybrid_mq_v2_signal_aware'},
+          CalendarDate(2026, 5, 1),
+        ),
+        'hybrid_mq_v2_signal_aware',
+      );
+
+      final ctx = PredictionContext(
+        referenceDate: CalendarDate(2026, 5, 15),
+        weightLogs: <WeightLog>[
+          WeightLog(recordedDate: CalendarDate(2026, 5, 15), weightKg: 55.0),
+          WeightLog(recordedDate: CalendarDate(2026, 5, 16), weightKg: 56.0),
+        ],
+        cycleSignals: <CycleSignal>[
+          CycleSignal(
+            recordedDate: CalendarDate(2026, 5, 15),
+            signalType: CycleSignal.typeCervicalMucus,
+            valueText: 'eggwhite',
+          ),
+          CycleSignal(
+            recordedDate: CalendarDate(2026, 5, 16),
+            signalType: CycleSignal.typeCervicalMucus,
+            valueText: 'dry',
+          ),
+        ],
+      );
+      expect(ctx.hasFutureLeakage, isTrue);
+      final safe = ctx.asOfReferenceDate();
+      expect(safe.hasFutureLeakage, isFalse);
+      expect(safe.weightLogs!.length, 1);
+      expect(safe.cycleSignals!.length, 1);
     });
   });
 }

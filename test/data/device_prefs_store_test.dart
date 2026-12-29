@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:periodiq/core/calendar_date.dart';
 import 'package:periodiq/data/prefs/device_prefs_store.dart';
 import 'package:periodiq/domain/reminder/reminder_models.dart';
 import 'package:periodiq/platform/storage/app_storage_paths.dart';
@@ -82,9 +83,42 @@ void main() {
           'tiltParallaxEnabled',
           'windowCloseAction',
           'reminders',
+          'cervicalMucusEnabled',
+          'ppgEnabled',
         }),
       );
       expect(await store.load(), equals(custom));
+
+      // Verify schema v1 backward compatibility & v2 opt-in + opaque TZ token.
+      prefsFile().writeAsStringSync(jsonEncode(<String, Object?>{
+        'schemaVersion': 1,
+        'tiltParallaxEnabled': true,
+        'windowCloseAction': 'exit',
+      }));
+      expect(await store.load(), equals(const DevicePrefs()));
+
+      final String opaqueToken =
+          JsonDevicePrefsRepository.opaqueCycleStartToken(
+        CalendarDate(2026, 12, 1),
+      );
+      final DevicePrefs v2 = custom.copyWith(
+        cervicalMucusEnabled: true,
+        ppgEnabled: true,
+        lastTzOffsetMin: 480,
+        dismissedTzPromptCycleStart: opaqueToken,
+      );
+      await store.save(v2);
+      final String rawText = prefsFile().readAsStringSync();
+      expect(rawText, isNot(contains('2026-12-01')));
+      expect(rawText, contains(opaqueToken));
+      expect(await store.load(), equals(v2));
+
+      // Plaintext date passed as dismissedTzPromptCycleStart is stripped before disk write.
+      await store.save(
+        v2.copyWith(dismissedTzPromptCycleStart: '2026-12-01'),
+      );
+      expect(prefsFile().readAsStringSync(), isNot(contains('2026-12-01')));
+      expect((await store.load()).dismissedTzPromptCycleStart, isNull);
 
       await store.reset();
       expect(prefsFile().existsSync(), isFalse);

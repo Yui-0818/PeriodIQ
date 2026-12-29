@@ -55,10 +55,18 @@ const iso = n => dOf(n).toISOString().slice(0, 10),
 const CYC = [],
   DAILY = {},
   JOURNAL = {},
+  SIGNALS = { tz_offset_min: {}, cervical_mucus: {}, ppg_rhr: {} },
+  WEIGHT_LOGS = [],
   PRED = [],
   P = new Set(),
   LOG = {},
-  profile = { name: '', birthday: null, weightKg: null };
+  profile = {
+    name: '',
+    birthday: null,
+    weightKg: null,
+    typicalCycleDays: null,
+    selfRegularity: null
+  };
 let uid = 1,
   duid = 1,
   juid = 1,
@@ -87,6 +95,21 @@ const m = {
   M: {},
   CYC,
   DAILY,
+  SIGNALS,
+  WEIGHT_LOGS,
+  v2Meta: {
+    modelVersion: null,
+    activeModalityMask: 0,
+    suggestDisruptorPrompt: false,
+    weightShiftWidened: false,
+    mucusNarrowed: false,
+    ppgShiftDetected: false,
+    tzJumpPrompt: null
+  },
+  mucusAt: n => {
+    const rec = SIGNALS.cervical_mucus[n];
+    return rec && typeof rec.valueText === 'string' ? rec.valueText : null;
+  },
   endOf,
   cycAt,
   tierOf,
@@ -156,11 +179,24 @@ let HP = null,
 const applyHydrate = function applyHydrate(h) {
   const c = (h && h.cycles) || [],
     d = (h && h.daily) || [],
-    j = (h && h.journal) || [];
+    j = (h && h.journal) || [],
+    sigs = (h && h.signals) || [],
+    wlogs = (h && h.weightLogs) || [];
   CYC.length = 0;
   c.slice()
     .sort((a, b) => a.s - b.s || (a.id || 0) - (b.id || 0))
-    .forEach(x => CYC.push({ id: x.id, s: x.s, e: x.e == null ? null : x.e, note: x.note || '' }));
+    .forEach(x =>
+      CYC.push({
+        id: x.id,
+        s: x.s,
+        e: x.e == null ? null : x.e,
+        note: x.note || '',
+        disruptorFlags:
+          typeof x.disruptorFlags === 'number' && isFinite(x.disruptorFlags)
+            ? x.disruptorFlags | 0
+            : 0
+      })
+    );
   for (const k in DAILY) delete DAILY[k];
   d.forEach(r => {
     if (r.n == null) return;
@@ -189,8 +225,47 @@ const applyHydrate = function applyHydrate(h) {
       record_date: typeof r.record_date === 'string' ? r.record_date : iso(n)
     };
   });
+  for (const st of ['tz_offset_min', 'cervical_mucus', 'ppg_rhr']) {
+    for (const k in SIGNALS[st]) delete SIGNALS[st][k];
+  }
+  sigs.forEach(r => {
+    if (!r || !r.signalType || !SIGNALS[r.signalType]) return;
+    const n = r.n == null ? un(r.recordedDate) : r.n;
+    if (n == null) return;
+    SIGNALS[r.signalType][n] = {
+      n,
+      recordedDate: r.recordedDate || iso(n),
+      signalType: r.signalType,
+      valueNum: typeof r.valueNum === 'number' && isFinite(r.valueNum) ? r.valueNum : null,
+      valueText: typeof r.valueText === 'string' ? r.valueText : null,
+      sqi: typeof r.sqi === 'number' && isFinite(r.sqi) ? r.sqi : null,
+      accepted: r.accepted !== false
+    };
+  });
+  WEIGHT_LOGS.length = 0;
+  wlogs.forEach(w => {
+    if (!w || typeof w !== 'object') return;
+    WEIGHT_LOGS.push(Object.assign({}, w));
+  });
   HP = (h && h.predictions) || null;
   SNAPSHOT = (h && h.snapshot) || null;
+  if (SNAPSHOT && typeof SNAPSHOT === 'object') {
+    const td = SNAPSHOT.traceDiagnostics;
+    SNAPSHOT.traceDiagnostics = td && typeof td === 'object' && !Array.isArray(td) ? td : null;
+  }
+  m.v2Meta = {
+    modelVersion: SNAPSHOT && typeof SNAPSHOT.modelVersion === 'string' ? SNAPSHOT.modelVersion : null,
+    activeModalityMask:
+      SNAPSHOT && typeof SNAPSHOT.activeModalityMask === 'number' ? SNAPSHOT.activeModalityMask | 0 : 0,
+    suggestDisruptorPrompt: !!(SNAPSHOT && SNAPSHOT.suggestDisruptorPrompt),
+    weightShiftWidened: !!(SNAPSHOT && SNAPSHOT.weightShiftWidened),
+    mucusNarrowed: !!(SNAPSHOT && SNAPSHOT.mucusNarrowed),
+    ppgShiftDetected: !!(SNAPSHOT && SNAPSHOT.ppgShiftDetected),
+    tzJumpPrompt:
+      SNAPSHOT && SNAPSHOT.tzJumpPrompt && typeof SNAPSHOT.tzJumpPrompt === 'object'
+        ? Object.assign({}, SNAPSHOT.tzJumpPrompt)
+        : null
+  };
   uid = c.reduce((mx, x) => Math.max(mx, (x.id || 0) + 1), 1);
   duid = d.reduce((mx, x) => Math.max(mx, (Number(x.id) || 0) + 1), 1);
   juid = j.reduce((mx, x) => {
@@ -413,12 +488,14 @@ const hist = () => {
     }
     const pk = pn.filter(v => v != null);
     out.push({
+      id: c.id,
       s,
       per: ongoing ? null : run,
       fl,
       pain: pk.length ? Math.max(0, ...pk) : null,
       mood: '',
       sym: [],
+      disruptorFlags: c.disruptorFlags | 0,
       first: i == 0
     });
   }
@@ -470,14 +547,33 @@ const clearAllSensitiveState = function clearAllSensitiveState() {
   CYC.length = 0;
   for (const k in DAILY) delete DAILY[k];
   for (const k in JOURNAL) delete JOURNAL[k];
+  for (const st of ['tz_offset_min', 'cervical_mucus', 'ppg_rhr']) {
+    for (const k in SIGNALS[st]) delete SIGNALS[st][k];
+  }
+  WEIGHT_LOGS.length = 0;
   PRED.length = 0;
   P.clear();
   for (const k in LOG) delete LOG[k];
   HP = null;
+  if (SNAPSHOT && typeof SNAPSHOT === 'object') {
+    SNAPSHOT.traceDiagnostics = null;
+    SNAPSHOT.trace = null;
+  }
   SNAPSHOT = null;
+  m.v2Meta = {
+    modelVersion: null,
+    activeModalityMask: 0,
+    suggestDisruptorPrompt: false,
+    weightShiftWidened: false,
+    mucusNarrowed: false,
+    ppgShiftDetected: false,
+    tzJumpPrompt: null
+  };
   profile.name = '';
   profile.birthday = null;
   profile.weightKg = null;
+  profile.typicalCycleDays = null;
+  profile.selfRegularity = null;
   uid = 1;
   duid = 1;
   juid = 1;

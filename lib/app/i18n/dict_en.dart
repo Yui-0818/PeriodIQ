@@ -116,7 +116,7 @@ const Map<String, String> dictEn = <String, String>{
   // ---- vault
   I18nKeys.vaultSetupTitle: 'Begin',
   I18nKeys.vaultSetupSub: 'Set a key that belongs only to you',
-  I18nKeys.vaultUnlockTitle: 'Return',
+  I18nKeys.vaultUnlockTitle: 'Note today',
   I18nKeys.vaultUnlockSub: 'Enter your key to open the sky',
   I18nKeys.vaultNicknameLabel: 'Nickname',
   I18nKeys.vaultNicknameHint: 'Optional · stays on this device',
@@ -550,4 +550,81 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.youCloseTray: 'Minimize to tray',
   I18nKeys.youStateOn: 'On',
   I18nKeys.youStateOff: 'Off',
+
+  // ---- multi-signal progressive disclosure
+  I18nKeys.s1Title: 'Initial reference',
+  I18nKeys.s1DaysLabel: 'Typical cycle length (days)?',
+  I18nKeys.s1RegLabel: 'How steady is your rhythm?',
+  I18nKeys.s1RegRegular: 'Steady',
+  I18nKeys.s1RegModerate: 'Moderate',
+  I18nKeys.s1RegIrregular: 'Variable',
+  I18nKeys.s1Skip: 'Skip',
+  I18nKeys.s1PriorNote: 'Based on initial reference, auto-calibrated as you log',
+
+  I18nKeys.disruptToggle: 'Anything unusual this cycle?',
+  I18nKeys.disruptIllness: 'Illness or fever',
+  I18nKeys.disruptHormonal: 'Emergency medication',
+  I18nKeys.disruptTravel: 'Travel or jet lag',
+  I18nKeys.disruptStress: 'High stress',
+  I18nKeys.disruptMedication: 'Medication',
+  I18nKeys.disruptOverdueCta: 'Mark unusual factor',
+  I18nKeys.disruptInsNote:
+      'Marked as unusual so it will not skew future baseline estimates',
+
+  I18nKeys.weightShiftNote:
+      'Recent body trend shifted notably; forecast window widened cautiously',
+
+  I18nKeys.tzBannerText:
+      'Time zone shift detected. Mark this cycle as travel or jet lag?',
+  I18nKeys.tzMarkAction: 'Mark',
+  I18nKeys.tzDismissAction: 'Dismiss',
+
+  I18nKeys.optinSection: 'Optional records',
+  I18nKeys.optinMucusTitle: 'Daily natural observation',
+  I18nKeys.optinMucusSub: 'Off by default · Stored encrypted on device',
+  I18nKeys.optinPpgTitle: 'Morning PPG check',
+  I18nKeys.optinPpgSub: 'Off by default · Camera used only while measuring',
+
+  I18nKeys.mucusLabel: 'Observation',
+  I18nKeys.mucusDry: 'Dry',
+  I18nKeys.mucusSticky: 'Sticky',
+  I18nKeys.mucusEggwhite: 'Stretchy',
+  I18nKeys.mucusInsNote:
+      'Forecast window narrowed using recent natural observations',
+
+  I18nKeys.ppgTitle: 'Morning pulse check',
+  I18nKeys.ppgGuide: 'Lightly cover rear camera and flash, stay still for 20–30 s',
+  I18nKeys.ppgStart: 'Start',
+  I18nKeys.ppgStop: 'Stop',
+  I18nKeys.ppgRetry: 'Retry',
+  I18nKeys.ppgDone: 'Done',
+  I18nKeys.ppgStatePoor: 'Signal weak; cover lens gently and hold still',
+  I18nKeys.ppgStateStabilizing: 'Stabilizing signal…',
+  I18nKeys.ppgStateGood: 'Signal steady',
+  I18nKeys.ppgResultAccepted: 'Saved to personal trend: {bpm} bpm',
+  I18nKeys.ppgResultRejected:
+      'Signal was unsteady and excluded from baseline. Try again later',
+  I18nKeys.ppgPermDenied: 'Camera permission declined; capture skipped',
+  I18nKeys.ppgThermalCutoff: 'Reached safety limit; flash turned off automatically',
+  I18nKeys.ppgDisclaimer: 'Personal trend reference only, not for medical use',
+
+  I18nKeys.insTraceStageV2: 'Dual-regime multi-signal',
+  I18nKeys.insTraceStageHybrid: 'Hybrid residual calibration',
+  I18nKeys.insTraceStageFallback: 'Safe statistical fallback',
+  I18nKeys.insTraceV2Step1Name: 'Log-NIG posterior & drift',
+  I18nKeys.insTraceV2Step1Desc:
+      'Posterior mean {mu} d · Kish n_eff {nEff} · SkipTrack normal {pNorm}% · CUSUM {cp}',
+  I18nKeys.insTraceV2Step2Name: 'Multi-signal fusion',
+  I18nKeys.insTraceV2Step2Desc:
+      'Regime {regime} · active signals {signals} · fused estimate {val} d',
+  I18nKeys.insTraceV2Step3Name: 'CQR-r 80% conformal interval',
+  I18nKeys.insTraceV2Step3Desc:
+      '80% conformal range {lo}–{hi} d · width {width} d · std {std} d',
+  I18nKeys.insTraceCpStable: 'stable',
+  I18nKeys.insTraceCpMonitoring: 'monitoring',
+  I18nKeys.insTraceCpSoftReset: 'soft reset',
+  I18nKeys.insTraceRegimeL12: 'Bayesian Layer 1+2',
+  I18nKeys.insTraceRegimeHybrid: 'Mature Hybrid ML',
+  I18nKeys.insTraceRegimeFallback: 'Safe fallback',
+  I18nKeys.insTraceSignalsNone: 'cycle baseline only',
 };
