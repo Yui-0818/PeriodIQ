@@ -327,13 +327,52 @@ packages:
       );
     });
 
-    test('M7 checkNoExternalSecureStoreDeleteAll catches deleteAll outside platform/secure_store', () {
+    test('M7 checkNoExternalSecureStoreDeleteAll allows ONLY single _executeFivePointWipe site', () {
       expect(
         checkNoExternalSecureStoreDeleteAll(
           relPath: 'lib/data/repositories/vault_repo.dart',
           dartSource: 'await _secureStore.deleteAll();',
         ),
         isNotEmpty,
+      );
+      expect(
+        checkNoExternalSecureStoreDeleteAll(
+          relPath: 'lib/data/repositories/sqlite_vault_repository.dart',
+          dartSource: '''
+Future<void> changePassphrase() async {
+  await _secureStore.deleteAll();
+}
+Future<void> _executeFivePointWipe() async {
+  final x = 1;
+}
+''',
+        ),
+        isNotEmpty,
+      );
+      expect(
+        checkNoExternalSecureStoreDeleteAll(
+          relPath: 'lib/data/repositories/sqlite_vault_repository.dart',
+          dartSource: '''
+Future<void> _executeFivePointWipe() async {
+  await _secureStore.deleteAll();
+  await _secureStore.deleteAll();
+}
+''',
+        ),
+        isNotEmpty,
+      );
+      expect(
+        checkNoExternalSecureStoreDeleteAll(
+          relPath: 'lib/data/repositories/sqlite_vault_repository.dart',
+          dartSource: '''
+Future<void> _executeFivePointWipe() async {
+  try {
+    await _secureStore.deleteAll();
+  } catch (_) {}
+}
+''',
+        ),
+        isEmpty,
       );
       expect(
         checkNoExternalSecureStoreDeleteAll(

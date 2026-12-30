@@ -32,8 +32,8 @@ const Map<String, bool> kModuleGateFlags = <String, bool>{
   'm6CssNoEnglishContentLiterals': true,
   'm7AndroidD2dXmlAndCleartext': true,
   'm7AndroidScreenPrivacyHooks': true,
-  'm7NoExternalSecureStoreDeleteAll': false,
-  'm7PpgPrivacyDocSync': false,
+  'm7NoExternalSecureStoreDeleteAll': true,
+  'm7PpgPrivacyDocSync': true,
 };
 
 /// Single-source policy loaded from `tool/ci/privacy_gate_policy.json`.
@@ -1084,8 +1084,10 @@ List<String> checkAndroidScreenPrivacyHooks(
   return violations;
 }
 
-/// M7/M4 (`SEAM1-004`): Prevents callers outside `lib/platform/secure_store/`
-/// from wiping the entire OS keystore via `_secureStore.deleteAll()`.
+/// M7/M8 (`SEAM1-004`): Prevents callers outside `lib/platform/secure_store/`
+/// from wiping the entire OS keystore via `_secureStore.deleteAll()`, except
+/// the single explicit full 5-point wipe site inside
+/// `lib/data/repositories/sqlite_vault_repository.dart::_executeFivePointWipe()`.
 List<String> checkNoExternalSecureStoreDeleteAll({
   required String relPath,
   required String dartSource,
@@ -1094,12 +1096,82 @@ List<String> checkNoExternalSecureStoreDeleteAll({
     return const <String>[];
   }
   final String cleaned = stripDartComments(dartSource);
-  if (RegExp(r'\b_?secureStore\s*\.\s*deleteAll\s*\(').hasMatch(cleaned)) {
+  final List<Match> matches =
+      RegExp(r'\b_?secureStore\s*\.\s*deleteAll\s*\(').allMatches(cleaned).toList();
+  if (matches.isEmpty) {
+    return const <String>[];
+  }
+  if (relPath == 'lib/data/repositories/sqlite_vault_repository.dart') {
+    if (matches.length == 1) {
+      final ({int start, int end})? wipeSpan =
+          _findMethodBodySpan(cleaned, '_executeFivePointWipe');
+      final int offset = matches.single.start;
+      if (wipeSpan != null && offset > wipeSpan.start && offset < wipeSpan.end) {
+        return const <String>[];
+      }
+    }
     return <String>[
-      '$relPath calls secureStore.deleteAll() directly (use scoped key deletion).',
+      '$relPath calls secureStore.deleteAll() ${matches.length} time(s) outside the single allowed _executeFivePointWipe() site.',
     ];
   }
-  return const <String>[];
+  return <String>[
+    '$relPath calls secureStore.deleteAll() directly (use scoped key deletion).',
+  ];
+}
+
+({int start, int end})? _findMethodBodySpan(String cleanedDart, String methodName) {
+  final Match? sig = RegExp(
+    '(?:^|\\n)\\s*(?:Future<[^>]+>|void)\\s+${RegExp.escape(methodName)}\\s*\\(',
+  ).firstMatch(cleanedDart);
+  if (sig == null) return null;
+  int i = sig.end - 1;
+  int parenDepth = 0;
+  while (i < cleanedDart.length) {
+    final String ch = cleanedDart[i];
+    if (ch == '(') {
+      parenDepth++;
+    } else if (ch == ')') {
+      parenDepth--;
+      if (parenDepth == 0) {
+        i++;
+        break;
+      }
+    }
+    i++;
+  }
+  while (i < cleanedDart.length && cleanedDart[i] != '{') {
+    if (cleanedDart[i] == ';') return null;
+    i++;
+  }
+  if (i >= cleanedDart.length) return null;
+  final int bodyStart = i;
+  int braceDepth = 0;
+  for (int j = bodyStart; j < cleanedDart.length; j++) {
+    final String ch = cleanedDart[j];
+    // Skip quoted string literals so regex/string braces cannot skew depth.
+    if (ch == "'" || ch == '"') {
+      final String q = ch;
+      j++;
+      while (j < cleanedDart.length) {
+        if (cleanedDart[j] == r'\') {
+          j += 2;
+          continue;
+        }
+        if (cleanedDart[j] == q) break;
+        j++;
+      }
+      continue;
+    }
+    if (ch == '{') {
+      braceDepth++;
+    } else if (ch == '}') {
+      braceDepth--;
+      if (braceDepth == 0) {
+        return (start: bodyStart, end: j);
+      }
+    }
+  }
+  return null;
 }
 
 /// M7/M8 (`TRD-004`): Ensures `PRIVACY.md` and `PpgCameraHandler.kt` disclose

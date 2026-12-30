@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner_zh.png" alt="PeriodIQ v4.1.0 Banner" width="100%" />
+<img src="assets/banner_zh.png" alt="PeriodIQ v4.1.1 Banner" width="100%" />
 
 <br />
 
@@ -9,9 +9,9 @@
 **私密、离线、全库加密。**
 一款面向 **Android** 与 **Windows** 的本地优先、零联网经期节律时计与双体制预测工具。
 
-[![Release](https://img.shields.io/badge/版本-v4.1.0-111111)](#下载与校验)
-[![Android](https://img.shields.io/badge/Android-4.1.0%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#下载与校验)
-[![Windows](https://img.shields.io/badge/Windows-4.1.0%20(x64)-0078D6?logo=windows&logoColor=white)](#下载与校验)
+[![Release](https://img.shields.io/badge/版本-v4.1.1-111111)](#下载与校验)
+[![Android](https://img.shields.io/badge/Android-4.1.1%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#下载与校验)
+[![Windows](https://img.shields.io/badge/Windows-4.1.1%20(x64)-0078D6?logo=windows&logoColor=white)](#下载与校验)
 [![Encryption](https://img.shields.io/badge/加密-SQLCipher%20v4%20(sqlite3mc)-0F766E)](#安全与架构)
 [![Network](https://img.shields.io/badge/网络-零%20INTERNET%20权限-18181B)](PRIVACY.md)
 [![License](https://img.shields.io/badge/协议-PolyForm%20Noncommercial%201.0.0-E11D48)](LICENSE)
@@ -25,7 +25,7 @@
 ## 界面预览
 
 <div align="center">
-  <img src="assets/demo_zh.gif" alt="PeriodIQ v4.1.0 升级亮点演示" width="820" />
+  <img src="assets/demo_zh.gif" alt="PeriodIQ v4.1.1 升级亮点演示" width="820" />
 </div>
 
 ### Android 端
@@ -62,13 +62,13 @@
 
 ## 为什么选择 PeriodIQ？
 
-市面上绝大多数经期工具将最私密的健康记录上传至云端服务器，夹带广告或行为追踪，并要求强制登录。**PeriodIQ v4.1.0 从底层架构确保你的数据始终加密留在自己的设备上，彻底脱离网络。**
+市面上绝大多数经期工具将最私密的健康记录上传至云端服务器，夹带广告或行为追踪，并要求强制登录。**PeriodIQ v4.1.1 从底层架构确保你的数据始终加密留在自己的设备上，彻底脱离网络。**
 
-| 隐私与安全承诺 | PeriodIQ v4.1.0 | 常见云端经期应用 |
+| 隐私与安全承诺 | PeriodIQ v4.1.1 | 常见云端经期应用 |
 |---|---|---|
-| **存储与加密** | 100% 本机 SQLite，`sqlite3mc` SQLCipher v4 全库物理加密 + 信封 DEK（`600,000` 次 PBKDF2-HMAC-SHA256） | 远程云端服务器（通常对服务商可见） |
-| **Android 联网权限** | **无**（不声明 `INTERNET`，锁定 `allowBackup="false"`，Privacy Gate v2 强制核验） | 完整联网与后台同步 |
-| **Windows 网络与端口** | **零**出站请求、**零**本地 HTTP / 回环端口监听（虚拟主机映射 + 进程内内存桥接） | 云端接口、第三方 CDN 或本地监听端口 |
+| **存储与加密** | 100% 本机 SQLite，`sqlite3mc` SQLCipher v4 全库加密 + `VaultMeta v2` AAD/HMAC + `Schema v3` 防回滚（`600,000` 次 PBKDF2-HMAC-SHA256） | 远程云端服务器（通常对服务商可见） |
+| **Android 联网权限** | **无**（不声明 `INTERNET`，`usesCleartextTraffic="false"`，`allowBackup="false"`，全域 D2D XML 排除，Privacy Gate v3 核验） | 完整联网与后台同步 |
+| **Windows 网络与端口** | **零**出站请求、**零**本地 HTTP / 回环端口监听（WebView2 InPrivate 虚拟主机 + 内存桥接，启用 PE CFG） | 云端接口、第三方 CDN 或本地监听端口 |
 | **账号 / 遥测 / 广告** | 单用户本地保险箱；零账号、零统计埋点、零广告 | 强制注册与数据追踪 SDK |
 | **数据自主权** | 兼容 v3 的 JSON/CSV 导入导出，导入前自动写入 AES-256-GCM 加密快照（滚动保留 15 份） | 平台锁定、难以迁移 |
 
@@ -99,8 +99,8 @@
   - 任何覆写导入前强制写入以当前 Vault DEK 加密的 **AES-256-GCM 快照**（滚动保留最新 **15 份**，磁盘零明文旁路）。
 - **120Hz 硬件光学合成与原生端体验**：
   - 极简黑白 **星穹·夜 / 昼** 双主题（本地打包 4 个 `Inter` woff2 子集 + 系统原生 CJK 无衬线回退），真硬件 `backdrop-filter` 液态玻璃、刻度标尺、行星系设置与三段引力波转场；页面隐藏/锁屏时立即暂停 `rAF` 并注销体感传感器。
-  - **Android 端**：零存储权限 SAF 导入导出与单 URI 只读分享、三级降级体感微视差、`AndroidKeyStore` 独立加密中性离线提醒槽位（`slots.enc` + `AlarmManager.setAndAllowWhileIdle` + 四广播重挂）、R8 压缩、`--split-per-abi` 分架构瘦身与 Android 15 **16KB 页对齐**。
-  - **Windows 端**：原生 Win32/DWM 无边框八向自由缩放纯黑白壳（零系统白线）、单实例保护、`Shell_NotifyIconW` 系统托盘常驻（`exit` / `tray` 二态关闭策略）与睡眠唤醒重算的进程内中性离线提醒。
+  - **Android 端**：零存储权限 SAF 导入导出与单 URI 只读分享、三级降级体感微视差、三层无打扰防窥护盾（API 33+ `setRecentsScreenshotEnabled(false)` + `onPause` 纯黑白遮罩 + API 26–32 动态 `FLAG_SECURE`，保留用户手动截屏）、全域 D2D 备份阻断、`AndroidKeyStore` 独立加密中性离线提醒槽位（`slots.enc` + `AlarmManager.setAndAllowWhileIdle` + 四广播重挂）、R8 压缩、`--split-per-abi` 分架构瘦身、v2+v3 签名与 Android 15 **16KB 页对齐**。
+  - **Windows 端**：原生 Win32/DWM 无边框八向自由缩放纯黑白壳（零系统白线）、WebView2 **InPrivate** 离线隔离、PE `/guard:cf` 控制流防护、单实例保护、`Shell_NotifyIconW` 系统托盘常驻（`exit` / `tray` 二态关闭策略）与睡眠唤醒重算的进程内中性离线提醒。
 - **三语即时切换（`简体中文` / `English` / `Español`）**：
   - 支持运行期热切换，并内置 6 重自动化 i18n 门禁（键集一致、占位符一致、E 层品牌词锁定、中文混排空格规范、去两性化禁词拦截及领域错误码全覆盖）。
 
@@ -112,10 +112,12 @@
 
 | 平台 | 版本 | 成品文件 | 系统要求 |
 |---|---|---|---|
-| **Android（arm64-v8a）** | `4.1.0`（`versionCode 41`） | `app-arm64-v8a-release.apk` | Android 8.0+（API 26+），64 位 ARM（推荐） |
-| **Android（armeabi-v7a）** | `4.1.0`（`versionCode 41`） | `app-armeabi-v7a-release.apk` | Android 8.0+（API 26+），32 位 ARM |
-| **Android（x86_64）** | `4.1.0`（`versionCode 41`） | `app-x86_64-release.apk` | Android 8.0+（API 26+），x86_64 / 模拟器 |
-| **Windows（x64 绿色包）** | `4.1.0` | `PeriodIQ-v4.1.0-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime |
+| **Android（armeabi-v7a）** | `4.1.1`（`versionCode 1042`） | `app-armeabi-v7a-release.apk` | Android 8.0+（API 26+），32 位 ARM |
+| **Android（arm64-v8a）** | `4.1.1`（`versionCode 2042`） | `app-arm64-v8a-release.apk` | Android 8.0+（API 26+），64 位 ARM（推荐） |
+| **Android（x86_64）** | `4.1.1`（`versionCode 4042`） | `app-x86_64-release.apk` | Android 8.0+（API 26+），x86_64 / 模拟器 |
+| **Windows（x64 绿色包）** | `4.1.1` | `PeriodIQ-v4.1.1-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 运行库 |
+
+> Android 分架构 APK 的 `versionCode` 遵循 `abiBase + pubspecBuildNumber`（`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64；例如 `v4.1.0+41` 为 `1041` / `2041` / `4041`，`v4.1.1+42` 为 `1042` / `2042` / `4042`）。
 
 ### 完整性校验
 
@@ -123,7 +125,7 @@
 
 ```powershell
 # Windows（PowerShell）
-Get-FileHash .\PeriodIQ-v4.1.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\PeriodIQ-v4.1.1-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash
@@ -132,7 +134,8 @@ sha256sum -c SHA256SUMS.txt
 ```
 
 - **Android 正式签名证书 SHA-256 指纹**：`b91d5070906b8326ed8603f84f4f55c195fd58699ae29dabd71edb265f57080a`
-- **Windows SmartScreen 提示说明**：Windows 绿色包为独立非商用分发（未购买商业代码签名证书），首次启动 `periodiq.exe` 若出现 SmartScreen 提示，核对 SHA-256 与 `SHA256SUMS.txt` 一致后再运行。加密数据位于 `%LOCALAPPDATA%`，删除或替换程序解压目录**不会丢失你的本机数据**。
+- **Windows 运行库与 SmartScreen 提示说明**：Windows 绿色包链接动态 MSVC 运行库（`MSVCP140.dll`、`VCRUNTIME140(_1).dll`），请确保系统已安装 **Microsoft Visual C++ 2015–2022 x64 Redistributable** 与 **WebView2 Runtime**。产品为独立非商用分发（未购买商业代码签名证书），首次启动 `periodiq.exe` 若出现 SmartScreen 提示，核对 SHA-256 与 `SHA256SUMS.txt` 一致后再运行。加密数据位于 `%LOCALAPPDATA%`，删除或替换程序解压目录**不会丢失你的本机数据**。
+- **第三方开源声明**：`Inter`（SIL OFL 1.1）、`sqlite3mc`（MIT）、`package:sqlite3`（MIT）与 `Microsoft.Web.WebView2` SDK 完整声明均汇总于 [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt)（随 Windows ZIP 根目录与 `LICENSE`/`NOTICE` 一同分发，Android 打入 `assets/notices/THIRD_PARTY_NOTICES.txt`，亦可在应用内 **You → Zone 05** 离线查阅）。
 
 ---
 
@@ -158,15 +161,17 @@ PeriodIQ-v4/
 │  ├─ main.dart             # Headless 内核入口
 │  ├─ core/                 # CalendarDate、对齐 Python 的数值基元、SHA-256 与纯 Dart PPG 解算器
 │  ├─ domain/               # 纯 Dart 实体、业务门禁、提醒排程与 algo/（v1 + ML v2.0.0）
-│  ├─ data/                 # SQLCipher Schema v2、信封加密、JSON/CSV 编解码、AES-GCM 快照、v3 迁移器
+│  ├─ data/                 # SQLCipher Schema v3、VaultMeta v2 AAD/HMAC、JSON/CSV 编解码、PIQ1 v2 快照、两阶段 v3 迁移器
 │  ├─ platform/             # 原生抽象层（secure_store、crypto、file_io、ppg、reminder、sensor、storage、window、app_info）
 │  ├─ app/                  # 无头 Riverpod 内核依赖、状态管理与三语本地化
-│  └─ bridge/               # 进程内 BridgeDispatcher（62 RPC 方法 / 5 事件）与 HeadlessBridgeHost
-├─ assets/models/v2.0.0/    # 离线验证的 ML v2.0.0 运行时资产（SHA-256 锁定）
-├─ android/                 # Kotlin WebViewAssetLoader 宿主、可选 Camera2 PPG（CAMERA required=false）、NDK libpiq_pbkdf2.so、SAF、提醒与 Privacy Gate v2
-├─ windows/                 # Win32/DWM 无边框壳、WebView2 虚拟主机、托盘常驻与 BCrypt FFI 通道
+│  └─ bridge/               # 进程内 BridgeDispatcher（65 RPC 方法 / 5 事件）与 HeadlessBridgeHost
+├─ assets/models/v2.0.0/    # 离线验证的 ML v2.0.0 运行时资产（SHA-256 锁定；weights_v2.piqb 休眠留存待 v4.2.0）
+├─ assets/notices/          # 随包分发的 THIRD_PARTY_NOTICES.txt（Inter OFL 1.1、sqlite3mc MIT、WebView2 SDK）
+├─ tool/ci/                 # 入库追踪的策略清单、双端 Privacy Gate v3 校验器与沙箱编排脚本
+├─ android/                 # Kotlin WebViewAssetLoader 宿主、可选 Camera2 PPG（CAMERA required=false）、NDK libpiq_pbkdf2.so、D2D XML、三层防窥与 Privacy Gate v3
+├─ windows/                 # Win32/DWM 无边框壳、WebView2 InPrivate 虚拟主机、托盘常驻、BCrypt FFI 与 CTest 纯 C++ 核心
 ├─ design/logos/            # 品牌图标母版源
-└─ test/                    # 架构、隐私、三语、Bridge、数据、平台及 71 组黄金向量测试
+└─ test/                    # 架构（17/17 全激活）、安全、Web 运行时（node --test）、三语、Bridge、数据、平台及 1,671 组黄金向量测试
 ```
 
 ---
@@ -187,6 +192,12 @@ PeriodIQ-v4/
 # 静态分析
 fvm flutter analyze
 
+# 全量 PR 质量门禁（与 GitHub Actions 1:1 同源：analyze、Gate 1 17/17、Gate 2 Dart + Node、Gate 3 黄金向量/算法/PPG/C11、Gate 4B --self-test）
+powershell -NoProfile -ExecutionPolicy Bypass -File tool/ci/run_quality_gate.ps1 -Mode PR
+
+# 独立 Privacy Gate v3 投毒夹具自测
+fvm dart run tool/ci/verify_release_artifacts.dart --self-test
+
 # 全量单测（含架构、隐私、Bridge、三语门禁与黄金向量）
 fvm flutter test -r compact
 
@@ -200,11 +211,12 @@ fvm dart run test/algo/golden_vector_cli.dart
 # Windows x64 Release AOT
 fvm flutter build windows --release
 
-# Android Release 分架构 APK（需通过 PIQ_KEYSTORE_PROPERTIES 或 -Ppiq.keystore.properties 指定正式签名；缺失即 Fail-Closed 中止）
+# Android Release 分架构 APK 与 AAB（需通过 PIQ_KEYSTORE_PROPERTIES 或 -Ppiq.keystore.properties 指定正式签名；缺失即 Fail-Closed 中止）
 fvm flutter build apk --release --split-per-abi
+fvm flutter build appbundle --release
 ```
 
-每次 Android 构建均自动执行 **Privacy Gate v2**（源码、打包资产、合并清单与 `aapt2` 二进制审查），确保零 `INTERNET` 权限、`allowBackup="false"` 且无任何数据库或备份文件混入成品。
+每次 Android 与 Windows 发布构建均受统一策略 **`tool/ci/privacy_gate_policy.json` 驱动的 Privacy Gate v3（Rules R1–R12）** 审查，确保零 `INTERNET` 权限、`usesCleartextTraffic="false"`、`allowBackup="false"`、全域 D2D XML 排除、`.aab` `bundletool` 校验、`apksigner` v2+v3 指纹锁定、`zipalign -P 16`、Windows `native_assets.json` 零本机路径、PE CFG/HEVA/ASLR/NX、零测试宏残留及 `THIRD_PARTY_NOTICES.txt` 完整随包。
 
 ---
 
@@ -225,4 +237,4 @@ PeriodIQ 采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 协议公开
 - **安全漏洞报告**：[SECURITY.md](SECURITY.md)
 - **更新日志**：[CHANGELOG.md](CHANGELOG.md)
 - **贡献指南**：[CONTRIBUTING.md](CONTRIBUTING.md)（提交 PR 前请阅读双重许可贡献条款）
-- **版权与品牌声明**：[NOTICE](NOTICE)
+- **版权、品牌与第三方声明**：[NOTICE](NOTICE) · [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)

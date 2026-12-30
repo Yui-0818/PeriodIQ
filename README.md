@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="PeriodIQ v4.1.0 Banner" width="100%" />
+<img src="assets/banner.png" alt="PeriodIQ v4.1.1 Banner" width="100%" />
 
 <br />
 
@@ -9,9 +9,9 @@
 **Private. Offline. Encrypted.**
 A local-first, zero-network cycle timepiece and dual-regime prediction app for **Android** and **Windows**.
 
-[![Release](https://img.shields.io/badge/Release-v4.1.0-111111)](#download)
-[![Android](https://img.shields.io/badge/Android-4.1.0%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#download)
-[![Windows](https://img.shields.io/badge/Windows-4.1.0%20(x64)-0078D6?logo=windows&logoColor=white)](#download)
+[![Release](https://img.shields.io/badge/Release-v4.1.1-111111)](#download)
+[![Android](https://img.shields.io/badge/Android-4.1.1%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#download)
+[![Windows](https://img.shields.io/badge/Windows-4.1.1%20(x64)-0078D6?logo=windows&logoColor=white)](#download)
 [![Encryption](https://img.shields.io/badge/Encryption-SQLCipher%20v4%20(sqlite3mc)-0F766E)](#security-and-architecture)
 [![Network](https://img.shields.io/badge/Network-Zero%20INTERNET%20Permission-18181B)](PRIVACY.md)
 [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-E11D48)](LICENSE)
@@ -25,7 +25,7 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 ## Preview
 
 <div align="center">
-  <img src="assets/demo.gif" alt="PeriodIQ v4.1.0 Showcase Demo" width="820" />
+  <img src="assets/demo.gif" alt="PeriodIQ v4.1.1 Showcase Demo" width="820" />
 </div>
 
 ### Android
@@ -62,13 +62,13 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 
 ## Why PeriodIQ?
 
-Most cycle trackers store sensitive health records on remote servers, bundle behavioral analytics, or require online accounts. **PeriodIQ v4.1.0 is engineered from the ground up so your data stays encrypted on your own device and never touches the network.**
+Most cycle trackers store sensitive health records on remote servers, bundle behavioral analytics, or require online accounts. **PeriodIQ v4.1.1 is engineered from the ground up so your data stays encrypted on your own device and never touches the network.**
 
-| Guarantee | PeriodIQ v4.1.0 | Typical Cloud Trackers |
+| Guarantee | PeriodIQ v4.1.1 | Typical Cloud Trackers |
 |---|---|---|
-| **Storage & Encryption** | 100% local SQLite encrypted at rest via `sqlite3mc` SQLCipher v4 + envelope DEK (`600,000` PBKDF2-HMAC-SHA256 rounds) | Remote cloud servers (often vendor-accessible) |
-| **Android Network Permission** | **None** (`INTERNET` omitted, `allowBackup="false"`, verified by Privacy Gate v2) | Full network & background sync |
-| **Windows Network & Ports** | **Zero** outbound requests and **zero** local HTTP / loopback ports (in-process virtual host + memory bridge) | Cloud APIs, CDNs, or local listeners |
+| **Storage & Encryption** | 100% local SQLite encrypted at rest via `sqlite3mc` SQLCipher v4 + `VaultMeta v2` AAD/HMAC + `Schema v3` anti-rollback (`600,000` PBKDF2-HMAC-SHA256 rounds) | Remote cloud servers (often vendor-accessible) |
+| **Android Network Permission** | **None** (`INTERNET` omitted, `usesCleartextTraffic="false"`, `allowBackup="false"`, full D2D XML exclusions, verified by Privacy Gate v3) | Full network & background sync |
+| **Windows Network & Ports** | **Zero** outbound requests and **zero** local HTTP / loopback ports (WebView2 InPrivate virtual host + memory bridge, PE CFG enabled) | Cloud APIs, CDNs, or local listeners |
 | **Accounts / Telemetry / Ads** | Single-user local vault; zero accounts, zero analytics, zero ads | Mandatory login & tracking SDKs |
 | **Data Ownership** | v3-compatible JSON/CSV import & export with rolling-15 AES-256-GCM pre-import snapshots | Vendor lock-in |
 
@@ -99,8 +99,8 @@ Most cycle trackers store sensitive health records on remote servers, bundle beh
   - Automatically writes a DEK-encrypted **AES-256-GCM pre-import snapshot** before replacing data (rolling retention of the latest **15 snapshots**).
 - **120Hz Optical Motion & Native Platform Integration**:
   - Strict monochrome **astral night / astral day** themes (`Inter` woff2 subsets bundled offline + native system CJK sans-serif fallback), hardware `backdrop-filter` liquid glass, calibrated rulers, planetary system settings, and 3-band gravity waves at full visible refresh rate — pausing `rAF` and unregistering tilt sensors immediately when hidden or locked (`visibilitychange`).
-  - **Android**: Zero-permission SAF import/export, single-URI read-only share, 3-tier tilt parallax fallback, `AndroidKeyStore`-encrypted neutral offline reminder slots (`slots.enc` + `AlarmManager.setAndAllowWhileIdle` + 4-broadcast rescheduling), R8 shrinking, `--split-per-abi`, and Android 15 **16KB page alignment**.
-  - **Windows**: Native Win32/DWM frameless 8-direction-resizable monochrome shell (no system border line), single-instance guard, `Shell_NotifyIconW` system tray resident (`exit` / `tray` close modes), and in-memory neutral offline reminders recalculated on wake.
+  - **Android**: Zero-permission SAF import/export, single-URI read-only share, 3-tier tilt parallax fallback, 3-layer screen privacy shield (API 33+ `setRecentsScreenshotEnabled(false)` + `onPause` monochrome curtain + API 26–32 dynamic `FLAG_SECURE` keeping manual screenshots intact), full D2D backup blocking, `AndroidKeyStore`-encrypted neutral offline reminder slots (`slots.enc` + `AlarmManager.setAndAllowWhileIdle` + 4-broadcast rescheduling), R8 shrinking, `--split-per-abi`, v2+v3 signing, and Android 15 **16KB page alignment**.
+  - **Windows**: Native Win32/DWM frameless 8-direction-resizable monochrome shell (no system border line), WebView2 **InPrivate** offline isolation, PE `/guard:cf` Control Flow Guard, single-instance guard, `Shell_NotifyIconW` system tray resident (`exit` / `tray` close modes), and in-memory neutral offline reminders recalculated on wake.
 - **Trilingual UI (`简体中文` / `English` / `Español`)**:
   - Instant runtime switching with 6 automated i18n integrity gates (key parity, placeholder parity, brand-term lock, CJK spacing, de-gendered terminology, and full domain error coverage).
 
@@ -112,10 +112,12 @@ Official pre-built binaries are distributed exclusively via **[GitHub Releases](
 
 | Platform | Version | Artifact | Requirements |
 |---|---|---|---|
-| **Android (arm64-v8a)** | `4.1.0` (`versionCode 41`) | `app-arm64-v8a-release.apk` | Android 8.0+ (API 26+), 64-bit ARM (recommended) |
-| **Android (armeabi-v7a)** | `4.1.0` (`versionCode 41`) | `app-armeabi-v7a-release.apk` | Android 8.0+ (API 26+), 32-bit ARM |
-| **Android (x86_64)** | `4.1.0` (`versionCode 41`) | `app-x86_64-release.apk` | Android 8.0+ (API 26+), x86_64 / emulators |
-| **Windows (x64 portable)** | `4.1.0` | `PeriodIQ-v4.1.0-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime |
+| **Android (armeabi-v7a)** | `4.1.1` (`versionCode 1042`) | `app-armeabi-v7a-release.apk` | Android 8.0+ (API 26+), 32-bit ARM |
+| **Android (arm64-v8a)** | `4.1.1` (`versionCode 2042`) | `app-arm64-v8a-release.apk` | Android 8.0+ (API 26+), 64-bit ARM (recommended) |
+| **Android (x86_64)** | `4.1.1` (`versionCode 4042`) | `app-x86_64-release.apk` | Android 8.0+ (API 26+), x86_64 / emulators |
+| **Windows (x64 portable)** | `4.1.1` | `PeriodIQ-v4.1.1-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 Redistributable |
+
+> Split-per-ABI Android `versionCode` follows `abiBase + pubspecBuildNumber` (`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64; e.g., `v4.1.0+41` shipped as `1041` / `2041` / `4041`, `v4.1.1+42` ships as `1042` / `2042` / `4042`).
 
 ### Verify Integrity
 
@@ -123,7 +125,7 @@ Always verify downloaded artifacts against `SHA256SUMS.txt` attached to the rele
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\PeriodIQ-v4.1.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\PeriodIQ-v4.1.1-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash
@@ -132,7 +134,8 @@ sha256sum -c SHA256SUMS.txt
 ```
 
 - **Android Release Signing Certificate SHA-256**: `b91d5070906b8326ed8603f84f4f55c195fd58699ae29dabd71edb265f57080a`
-- **Windows SmartScreen Note**: Windows builds are distributed unsigned (standard for independent noncommercial releases). Verify the SHA-256 hash against `SHA256SUMS.txt` before launching `periodiq.exe`. Your encrypted data is stored under `%LOCALAPPDATA%`, so deleting or replacing the extracted program folder **never deletes your database**.
+- **Windows Runtime & SmartScreen Note**: Windows portable builds use dynamic MSVC CRT (`MSVCP140.dll`, `VCRUNTIME140(_1).dll`) — ensure the Microsoft Visual C++ 2015–2022 x64 Redistributable and WebView2 Runtime are installed. Windows binaries are distributed unsigned (standard for independent noncommercial releases); verify the SHA-256 hash against `SHA256SUMS.txt` before launching `periodiq.exe`. Your encrypted data is stored under `%LOCALAPPDATA%`, so deleting or replacing the extracted program folder **never deletes your database**.
+- **Third-Party Open Source Notices**: Full attributions for `Inter` (SIL OFL 1.1), `sqlite3mc` (MIT), `package:sqlite3` (MIT), and `Microsoft.Web.WebView2` SDK are distributed in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) (shipped in the Windows ZIP root alongside `LICENSE` and `NOTICE`, bundled at `assets/notices/THIRD_PARTY_NOTICES.txt` in Android APK/AAB, and viewable offline in **You → Zone 05**).
 
 ---
 
@@ -158,15 +161,17 @@ PeriodIQ-v4/
 │  ├─ main.dart             # Headless kernel entrypoint
 │  ├─ core/                 # CalendarDate, Python-parity math, SHA-256 & pure-Dart PPG processor
 │  ├─ domain/               # Pure Dart entities, business gates, reminder planner & algo/ (v1 + ML v2.0.0)
-│  ├─ data/                 # SQLCipher Schema v2, envelope crypto, JSON/CSV codec, AES-GCM snapshots, v3 migrator
+│  ├─ data/                 # SQLCipher Schema v3, VaultMeta v2 AAD/HMAC, JSON/CSV codec, PIQ1 v2 snapshots, 2-phase v3 migrator
 │  ├─ platform/             # Native abstractions (secure_store, crypto, file_io, ppg, reminder, sensor, storage, window, app_info)
 │  ├─ app/                  # Headless Riverpod kernel providers, state notifiers & trilingual localizations
-│  └─ bridge/               # In-process BridgeDispatcher (62 RPC methods / 5 events) & HeadlessBridgeHost
-├─ assets/models/v2.0.0/    # Verified offline ML v2.0.0 runtime assets (SHA-256 locked)
-├─ android/                 # Kotlin WebViewAssetLoader host, Camera2 opt-in PPG (CAMERA required=false), NDK libpiq_pbkdf2.so, SAF, reminders & Privacy Gate v2
-├─ windows/                 # Win32/DWM frameless shell, WebView2 virtual host, tray resident & BCrypt FFI channels
+│  └─ bridge/               # In-process BridgeDispatcher (65 RPC methods / 5 events) & HeadlessBridgeHost
+├─ assets/models/v2.0.0/    # Verified offline ML v2.0.0 runtime assets (SHA-256 locked; weights_v2.piqb dormant pending v4.2.0)
+├─ assets/notices/          # Bundled THIRD_PARTY_NOTICES.txt (Inter OFL 1.1, sqlite3mc MIT, WebView2 SDK)
+├─ tool/ci/                 # Tracked CI policy manifest, dual-platform Privacy Gate v3 verifier & sandbox runners
+├─ android/                 # Kotlin WebViewAssetLoader host, Camera2 opt-in PPG (CAMERA required=false), NDK libpiq_pbkdf2.so, D2D XML, 3-layer shield & Privacy Gate v3
+├─ windows/                 # Win32/DWM frameless shell, WebView2 InPrivate virtual host, tray resident, BCrypt FFI & CTest core
 ├─ design/logos/            # Brand master icon assets
-└─ test/                    # Architecture, privacy, i18n, bridge, data, platform & 71 golden vector tests
+└─ test/                    # Architecture (17/17 active), security, web runtime (node --test), i18n, bridge, data, platform & 1,671 golden vector tests
 ```
 
 ---
@@ -187,6 +192,12 @@ Toolchain is pinned via **FVM** (`.fvmrc`: Flutter `3.50.2` / Dart `3.14.2`). Al
 # Static analysis
 fvm flutter analyze
 
+# Full PR quality gate (mirrors GitHub Actions: analyze, Gate 1 17/17, Gate 2 Dart + Node, Gate 3 golden/algo/PPG/C11, Gate 4B --self-test)
+powershell -NoProfile -ExecutionPolicy Bypass -File tool/ci/run_quality_gate.ps1 -Mode PR
+
+# Standalone Privacy Gate v3 poisoned-fixture self-test
+fvm dart run tool/ci/verify_release_artifacts.dart --self-test
+
 # Full unit, architecture, bridge, i18n, and golden vector suite
 fvm flutter test -r compact
 
@@ -200,11 +211,12 @@ fvm dart run test/algo/golden_vector_cli.dart
 # Windows x64 Release AOT
 fvm flutter build windows --release
 
-# Android Release split-per-abi APKs (requires PIQ_KEYSTORE_PROPERTIES or -Ppiq.keystore.properties; fails closed otherwise)
+# Android Release split-per-abi APKs & AAB (requires PIQ_KEYSTORE_PROPERTIES or -Ppiq.keystore.properties; fails closed otherwise)
 fvm flutter build apk --release --split-per-abi
+fvm flutter build appbundle --release
 ```
 
-Every Android build automatically executes **Privacy Gate v2** (source, packaged asset, merged manifest, and `aapt2` binary checks) enforcing zero `INTERNET` permission, `allowBackup="false"`, and zero leaked databases or backups.
+Every Android and Windows release build is validated by **Privacy Gate v3 (Rules R1–R12)** driven by `tool/ci/privacy_gate_policy.json`, enforcing zero `INTERNET` permission, `usesCleartextTraffic="false"`, `allowBackup="false"`, full D2D XML exclusions, `.aab` `bundletool` audit, `apksigner` v2+v3 pinned cert, `zipalign -P 16`, Windows `native_assets.json` zero absolute paths, PE CFG/HEVA/ASLR/NX, zero test-macro binary strings, and bundled `THIRD_PARTY_NOTICES.txt`.
 
 ---
 
@@ -225,4 +237,4 @@ To request a commercial license, see **[COMMERCIAL.md](COMMERCIAL.md)** or conta
 - **Security Policy**: [SECURITY.md](SECURITY.md)
 - **Changelog**: [CHANGELOG.md](CHANGELOG.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md) (please review the dual-license contributor terms before opening a PR)
-- **Notices**: [NOTICE](NOTICE)
+- **Notices**: [NOTICE](NOTICE) · [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)

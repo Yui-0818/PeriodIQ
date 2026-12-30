@@ -9,3 +9,20 @@ The name "PeriodIQ", its logo, and associated visual brand assets remain the
 exclusive property of Yui_0818. Redistribution of modified versions under
 noncommercial terms must not imply official endorsement or use the "PeriodIQ"
 brand identity without explicit written permission.
+
+Third-Party Open Source Notices:
+Full copyright notices and license texts for bundled third-party components are
+provided in `THIRD_PARTY_NOTICES.txt` (shipped in the root of the Windows
+portable distribution, bundled at `assets/notices/THIRD_PARTY_NOTICES.txt` in
+Android APKs/AABs, and viewable offline inside You -> Zone 05). Covered
+components include:
+- Inter Font Family (SIL Open Font License 1.1; Copyright 2020 The Inter
+  Project Authors / Rasmus Andersson)
+- SQLite3 Multiple Ciphers / sqlite3mc (MIT License; Copyright (c) 2019-2026
+  Ulrich Telle)
+- Dart package:sqlite3 bindings (MIT License; Copyright (c) 2020 Simon Binder)
+- Microsoft Edge WebView2 SDK (Copyright (C) Microsoft Corporation; Windows
+  distribution)
+
+Additional Flutter and transitive Dart package licenses generated at build time
+remain included inside Flutter's bundled `NOTICES.Z`.

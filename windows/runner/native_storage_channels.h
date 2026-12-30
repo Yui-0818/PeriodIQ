@@ -13,6 +13,9 @@
 #include <flutter/method_channel.h>
 
 #include <memory>
+#include <string>
+
+#include "core/modal_guard.h"
 
 // Hosts native Windows MethodChannels for application storage path resolution,
 // Win32 DPAPI-backed secret blob persistence, package version info, and COM
@@ -20,7 +23,9 @@
 class NativeStorageChannels {
  public:
   NativeStorageChannels(flutter::BinaryMessenger* messenger,
-                        HWND owner_window = nullptr);
+                        HWND owner_window = nullptr,
+                        std::shared_ptr<piq_win::ModalGuard> modal_guard = nullptr,
+                        std::wstring sandbox_root = std::wstring());
   ~NativeStorageChannels();
 
   NativeStorageChannels(const NativeStorageChannels&) = delete;
@@ -43,7 +48,14 @@ class NativeStorageChannels {
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
+  bool ResolveBaseRoots(std::wstring* out_v4_data_dir,
+                        std::wstring* out_snapshots_dir,
+                        std::wstring* out_secure_store_dir,
+                        std::wstring* out_legacy_v3_db) const;
+
   HWND owner_window_ = nullptr;
+  std::shared_ptr<piq_win::ModalGuard> modal_guard_;
+  std::wstring sandbox_root_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       storage_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>

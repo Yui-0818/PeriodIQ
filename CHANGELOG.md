@@ -1,6 +1,43 @@
 # Changelog / 更新日志
 
-## v4.1.0 (Android `versionCode 41` / Windows x64) — 2026-12-28
+## [4.1.1] - 2026-12-30 (Android split-ABI `versionCode 1042 / 2042 / 4042` · Windows x64)
+
+Comprehensive root-cause remediation release closing **217/217 unique audited findings (`2 P0 · 38 P1 · 110 P2 · 67 P3`)** across **8 sequential single-writer modules (`M1–M8`)**, upgrading CI to the **Dual-Track Critical-Chain Quality Gate (Gates 1–6)** and enforcing **Dual-Platform Privacy Gate v3 (Rules R1–R12)** while maintaining seamless backward compatibility for existing `v4.1.0` vaults and zero drift across all `1,671` golden vectors.
+
+### Summary by Remediation Module / 八大修复模块摘要
+
+- **Module 1 (`M1`) — CI Foundation, Static Gate v3 & Core Math / PPG DSP (`14 IDs`)**:
+  - Landed `.github/workflows/ci.yml` (least-privilege, zero secrets, SHA-pinned Actions, `.fvmrc` dynamic pinning), tracked `tool/ci/` policy & orchestrators (`privacy_gate_policy.json`, `run_quality_gate.{ps1,sh}`), `THIRD_PARTY_NOTICES.txt` source & bundled asset, and `test/architecture/{gate_rules,security_static_invariants_test,gate_self_test}.dart` with exact `pubspec.yaml`/`pubspec.lock` allowlist, multi-branch conditional-import parser, and repo-wide PolyForm header coverage.
+  - Hardened `SpecialMath` (`logBetainc` / Student-t / overflow), `PyMath` (`-0.0` sign & overflow), `Sha256Pure` buffer zeroing, and 5-gate `PpgSignalProcessor` (subharmonic alias rejection `>180 BPM`, raw-sample saturation ratio, non-overlapping subwindow consensus, timestamp resampling + R/G coherence, `NaN`/`Infinity` fail-closed).
+  - Added Linux `gcc -std=c11 -fsanitize=address,undefined` C11 PBKDF2 parity branch.
+- **Module 2 (`M2`) — Stat v1 & ML v2.0.0 Causality, CUSUM Unlock & Backtest Integrity (`34 IDs`)**:
+  - Fixed backward `cycleLength` clipping across `PredictionContext` and `MultiModalPredictionContext`, aligned `disruptorFlags` with the following interval (`sorted[i - 1]`), stopped `isAnomalous` from deadlocking Hawkins CUSUM drift resets, and fixed `AlgoEval` walk-forward backtest filtering of `<7` / `>90d` intervals via `actualCycleGapDays`.
+  - Adopted Council **Option A** honest calibration telemetry (`cqrBucket < 0` reports `L0-B` / `uncalibrated` / `hermiteGate = 0.0` instead of false `calibrated`); documented `weights_v2.piqb` as dormant pending `v4.2.0` recalibration; hardened `PiqbV1Reader` & `calibrator_v2.json` bounds/TOCTOU safety while preserving all `1,571` algorithm golden vectors (`+100` PPG = `1,671` total).
+  - Killed the tautological stress test assertion (`resetCount >= 0` → `>= 1` on undisrupted drift).
+- **Module 3 (`M3a`/`M3b`) — `VaultMeta v2`, `SQLCipher Schema v3`, Crash-Safe Migration & Backup Hardening (`47 IDs`)**:
+  - **P0 `DBM-001`**: Enforced default `deferCleanup` preserving multi-user legacy v3 `app.db` files (`COUNT(*) > 1`), with two-phase `pending_rename` + 128-bit `migrationMarkerId` crash recovery (`DBM-002`).
+  - Introduced dual-layer `VaultMeta v2` (KEK-AAD immutable fields + `meta_epoch`, DEK-derived HMAC-SHA256 `metaMacBase64` for mutable flags) and additive `SchemaV3` (`vault_security_state.meta_epoch` & encrypted `dismissed_tz_cycle_start`, migrating & scrubbing legacy plaintext `tz:` tokens once on unlock).
+  - Enforced atomic scoped hosted-DEK revocation on `changePassphrase()` (`SEAM4-003`), locked-only emergency wipe guard, `O_NOFOLLOW`/reparse-safe synchronous FFI zero-overwrite wiper (`CRV-007`), `System32\bcrypt.dll` full-path load, narrowed `DbCorruptionQuarantine` (busy-lock / bad hosted key never trigger `.corrupt-*`), `PIQ1 v2` AAD snapshots, 7-column CSV `dailyRecords` persistence, O(n) CSV / explicit-stack JSON parsing, and `cycle_signals` `WHERE excluded.accepted >= cycle_signals.accepted` protection.
+- **Module 4 (`M4`) — Headless Bridge FSM, Lock/Wipe Serialization & Platform Services (`20 IDs`)**:
+  - **P0 `BRG-002`**: Restricted `vault.emergencyWipe` strictly to locked state requiring exact `'WIPE VAULT'` confirmation token and awaited 5-point cleanup (share cache + reminder KeyStore alias + `.corrupt-*` / sidecars) before returning `wiped: true`.
+  - Added monotonic `_lifecycleEpoch` preventing concurrent unlock/lock races, tiered RPC payload caps (`128 KiB` locked / `1 MiB` regular / `20 MiB` backup import / `8 MiB` decoded), cold-boot-only bootstrap auto-unlock, monotonic `onAppResumed()` 300s auto-lock, 5-gate tilt hibernation (`SEAM3-002`), and 3 new RPCs (`window.setBackInterceptEnabled`, `app.licenses`, `backup.restoreSnapshot` — `65` total).
+- **Module 5 (`M5`) — Offline CSP, One-Shot Token, Cold-Boot Locale & 6-Page Lock Scrub (`23 IDs`)**:
+  - Externalized `js/core/boot.js` with zero inline `<script>` blocks under strict `<meta>` CSP (`script-src 'self'; connect-src 'none'`), immediate `delete window.__piqBridgeToken` closure capture, CSPRNG request IDs, and `30s` RPC timeout.
+  - Fixed shared Android/Windows cold-boot system locale handshake (`RTD-001` / `SEAM5-003`), defaulted `auth.js` multi-user deletion checkbox to unchecked (`WCA-003`), added unified `LOCK_EPOCH` discarding late RPC replies, implemented `registerLockScrub` across all 6 pages (preserving `#jtoday .x-td`), and landed `node --test` Gate 2C runtime contracts.
+- **Module 6 (`M6`) — Midnight Rollover, Charts, Trilingual i18n OptA & Windows CJK `400/700` (`27 IDs`)**:
+  - Added unlocked cross-midnight `hydrate()` refresh (`WCB-003`), single-source future prediction enforcement (`> TODAY`, zero local-mean fallback), `complete < 2` spread suppression (`RTD-004`), draft auto-flush + IME guard, `validIntervals` paired Hero ring filtering, and LUT / RHR axis safety guards.
+  - Applied `V4-I02` OptA `zh-CN` pure-number spacing (`共{n}次`), localized `trace_localizer.dart`, removed hardcoded CSS/Canvas English strings, clamped Windows `body.piq-shell:lang(zh)` fonts strictly to `400`/`700` via semantic `--fw-*` tokens & `core.canvasFont()`, and added offline **You → Zone 05** third-party licenses drawer.
+- **Module 7 (`M7`) — Android D2D XML, 3-Layer Screen Shield, Camera2 PPG & Gradle Gate v3 (`25 IDs`)**:
+  - Added `res/xml/data_extraction_rules.xml` & `full_backup_content.xml` excluding all backup/D2D domains (`SEAM1-001`), explicit `usesCleartextTraffic="false"` (`AND-008`), 3-layer screen privacy shield preserving manual screenshots (`AND-001`: API 33+ `setRecentsScreenshotEnabled(false)` + `onPause` monochrome curtain + API 26–32 dynamic `FLAG_SECURE`), synced `enableOnBackInvokedCallback="true"` (`RTD-006`).
+  - Hardened Camera2 PPG lock hierarchy (`lock -> frameLock -> lumaLock`), `pendingOpen` thread lifecycle, honest `lumaFrame`/`greenMean`/`blueMean` KDoc, `KeyStore` AAD upgrade with legacy fallback, `ReminderSlotCryptoStore` KeyStore alias deletion on wipe, NDK `-fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now`, `enableV3Signing = true`, explicit `useLegacyPackaging = false`, excluded `DebugProbesKt.bin` / VCS proto, and Gradle Privacy Gate v3 (APK + `.aab` via `bundletool`).
+- **Module 8 (`M8`) — Windows C++/WebView2 Isolation, Sandboxes, Compliance & Release Gate v3 (`27 IDs`)**:
+  - Hardened Windows Win32/WebView2 (`InPrivate`, offline/background flags, disabled autosave/autofill/SmartScreen, `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, `/guard:cf` CFG, `ZeroAndDeleteFile` reparse-safe bool return, `LocalBlobGuard` DPAPI entropy upgrade, modal reentrancy guard, Release removal of `MENSTRUAL_DB_PATH`), rewrote `native_assets.json` to relative `"sqlite3mc.dll"`, fixed `Runner.rc` PolyForm copyright, and added `windows/tests/` Layer-A CTest + Debug-only `%TEMP%` Layer-B sandbox smoke.
+  - Added `tool/ci/verify_release_artifacts.dart` (Dual-Platform Privacy Gate v3 R1–R12 + `SHA256SUMS.txt` `HEAD`/`tree` SHA traceability + poisoned-fixture `--self-test`) and `tool/ci/verify_windows_release.ps1`; activated **17/17 (100%) `kModuleGateFlags`** (with exact single-site `_executeFivePointWipe()` guard on `_secureStore.deleteAll()`); synchronized `NOTICE`, `PRIVACY.md`, `SECURITY.md`, `README.md`, `README_zh.md`, `DECISIONS.md`, and `AGENTS.md`.
+  - **Honest `unverified` notes**: Clean Windows VM cold launch without dev directories and physical finger-over-lens PPG re-verification remain `unverified` until executed in target environments.
+
+---
+
+## v4.1.0 (Android `versionCode 41`, split-ABI: `1041 / 2041 / 4041` / Windows x64) — 2026-12-28
 
 Multi-signal, dual-regime on-device prediction upgrade (**PeriodIQ ML v2.0.0**), holistic Astral aesthetic & unhurried motion choreography overhaul, Android Edge-to-Edge immersion, and zero-loss 120Hz fluency optimization — preserving the 3-second minimalist core flow, strict monochrome visual language, and zero-network privacy guarantees.
 

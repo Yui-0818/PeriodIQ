@@ -57,6 +57,8 @@ run_static() {
   "${FLUTTER_CMD[@]}" analyze
   echo "==> Gate 1 — architecture, security invariants, negative self-tests, i18n"
   "${FLUTTER_CMD[@]}" test test/architecture/ test/i18n/
+  echo "==> Gate 4B — Privacy Gate v3 poisoned-fixture self-test"
+  "${DART_CMD[@]}" run tool/ci/verify_release_artifacts.dart --self-test
 }
 
 run_security() {

@@ -1,3 +1,8 @@
+# Copyright (c) 2026 Yui_0818 (aaaj6719@gmail.com)
+# Licensed under the PolyForm Noncommercial License 1.0.0.
+# Commercial use is prohibited without separate written authorization.
+# See LICENSE and COMMERCIAL.md in the repository root.
+
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
 project(periodiq LANGUAGES CXX)
@@ -9,6 +14,11 @@ set(BINARY_NAME "periodiq")
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
 cmake_policy(VERSION 3.14...3.25)
+
+# Debug-only isolated %TEMP% smoke sandbox option (NEVER allowed in Release/Profile).
+option(PIQ_ENABLE_TEST_ISOLATION
+  "Enable Debug-only PERIODIQ_TEST_ISOLATION sandbox (NEVER for Release/Profile)"
+  OFF)
 
 # Define build configuration option.
 get_property(IS_MULTICONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -22,7 +32,12 @@ else()
     set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
       "Debug" "Profile" "Release")
   endif()
+  if(PIQ_ENABLE_TEST_ISOLATION AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    message(FATAL_ERROR
+      "PIQ_ENABLE_TEST_ISOLATION is strictly Debug-only (got '${CMAKE_BUILD_TYPE}').")
+  endif()
 endif()
+
 # Define settings for the Profile build mode.
 set(CMAKE_EXE_LINKER_FLAGS_PROFILE "${CMAKE_EXE_LINKER_FLAGS_RELEASE}")
 set(CMAKE_SHARED_LINKER_FLAGS_PROFILE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE}")
@@ -33,10 +48,6 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 add_definitions(-DUNICODE -D_UNICODE)
 
 # Compilation settings that should be applied to most targets.
-#
-# Be cautious about adding new options here, as plugins use this function by
-# default. In most cases, you should add new options to specific targets instead
-# of modifying this function.
 function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_features(${TARGET} PUBLIC cxx_std_17)
   target_compile_options(${TARGET} PRIVATE /W4 /WX /wd4100)
@@ -52,18 +63,12 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
-
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
-
 # === Installation ===
-# Support files are copied into place next to the executable, so that it can
-# run in place. This is done instead of making a separate bundle (as on Linux)
-# so that building and running from within Visual Studio will work.
 set(BUILD_BUNDLE_DIR "$<TARGET_FILE_DIR:${BINARY_NAME}>")
-# Make the "install" step default, as it's required to run.
 set(CMAKE_VS_INCLUDE_INSTALL_TO_DEFAULT_BUILD 1)
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
   set(CMAKE_INSTALL_PREFIX "${BUILD_BUNDLE_DIR}" CACHE PATH "..." FORCE)
@@ -92,6 +97,31 @@ set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"
    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
    COMPONENT Runtime)
+
+# TRD-002: Rewrite absolute build-machine path inside native_assets.json to
+# relative "sqlite3mc.dll" so Release bundles never leak build host paths.
+install(CODE "
+  set(_na_json \"${INSTALL_BUNDLE_LIB_DIR}/native_assets.json\")
+  if(EXISTS \"\${_na_json}\")
+    file(READ \"\${_na_json}\" _na_content)
+    string(REGEX REPLACE
+      \"\\\"absolute\\\"[ \\t]*,[ \\t]*\\\"[^\\\"]*[Ss][Qq][Ll][Ii][Tt][Ee]3[Mm][Cc]\\\\.[Dd][Ll][Ll]\\\"\"
+      \"\\\"absolute\\\",\\\"sqlite3mc.dll\\\"\"
+      _na_rewritten \"\${_na_content}\")
+    if(_na_rewritten MATCHES \"[A-Za-z]:\\\\\\\\|/home/|/Users/|my_project\")
+      message(FATAL_ERROR \"native_assets.json still contains an absolute build-machine path: \${_na_rewritten}\")
+    endif()
+    file(WRITE \"\${_na_json}\" \"\${_na_rewritten}\")
+  endif()
+" COMPONENT Runtime)
+
+# TRD-003: Bundle license and third-party notices into Windows bundle root.
+install(FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../NOTICE"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../THIRD_PARTY_NOTICES.txt"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
 
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
