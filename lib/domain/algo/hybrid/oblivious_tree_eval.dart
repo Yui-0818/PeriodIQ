@@ -62,7 +62,12 @@ void evalCatBoostOblivious({
   required int dimK,
   required Float64List outRawQ,
 }) {
-  for (var k = 0; k < dimK; k++) {
+  if (outRawQ.length < dimK) {
+    throw ArgumentError(
+      'outRawQ length ${outRawQ.length} < dimK $dimK',
+    );
+  }
+  for (var k = 0; k < outRawQ.length; k++) {
     outRawQ[k] = 0.0;
   }
   final leavesPerTree = 1 << depth;
@@ -105,7 +110,12 @@ void evalCatBoostObliviousDirectF32({
   required int dimK,
   required Float64List outRawQ,
 }) {
-  for (var k = 0; k < dimK; k++) {
+  if (outRawQ.length < dimK) {
+    throw ArgumentError(
+      'outRawQ length ${outRawQ.length} < dimK $dimK',
+    );
+  }
+  for (var k = 0; k < outRawQ.length; k++) {
     outRawQ[k] = 0.0;
   }
   final leavesPerTree = 1 << depth;

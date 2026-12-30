@@ -4,7 +4,6 @@
 // See LICENSE and COMMERCIAL.md in the repository root.
 
 import 'package:periodiq/core/calendar_date.dart';
-import 'package:periodiq/core/py_math.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/adaptive_model_state.dart';
 import 'package:periodiq/domain/algo/signal_value.dart';
 import 'package:periodiq/domain/entities/cycle.dart';
@@ -104,9 +103,6 @@ final class PredictionContext {
         if (cycle.periodEnd != null && cycle.periodEnd! > referenceDate) {
           return true;
         }
-        if (_cycleLengthCrossesReferenceDate(cycle)) {
-          return true;
-        }
       }
     }
 
@@ -157,9 +153,10 @@ final class PredictionContext {
   /// - Cycles with `periodStart > referenceDate` are dropped.
   /// - Remaining cycles with `periodEnd > referenceDate` have both `periodEnd`
   ///   and `periodDays` cleared to `null`.
-  /// - Remaining cycles whose `periodStart + roundHalfEven(cycleLength)` exceeds
-  ///   [referenceDate] have `cycleLength` cleared to `null` and `isAnomalous`
-  ///   reset to `false`.
+  /// - Remaining cycles with `periodStart <= referenceDate` retain their
+  ///   backward-looking `cycleLength` (`periodStart - prevPeriodStart`) and
+  ///   `isAnomalous` flag, since that interval is already realized on
+  ///   `periodStart`.
   /// - Daily records, weight logs, cycle signals, and extra signals with dates
   ///   after [referenceDate] are excluded; signal map keys that become empty
   ///   after filtering are omitted.
@@ -173,16 +170,13 @@ final class PredictionContext {
         }
         final clearEnd =
             cycle.periodEnd != null && cycle.periodEnd! > referenceDate;
-        final clearLength = _cycleLengthCrossesReferenceDate(cycle);
-        if (!clearEnd && !clearLength) {
+        if (!clearEnd) {
           filtered.add(cycle);
         } else {
           filtered.add(
             cycle.copyWith(
-              clearPeriodEnd: clearEnd,
-              clearPeriodDays: clearEnd,
-              clearCycleLength: clearLength,
-              isAnomalous: clearLength ? false : cycle.isAnomalous,
+              clearPeriodEnd: true,
+              clearPeriodDays: true,
             ),
           );
         }
@@ -242,14 +236,5 @@ final class PredictionContext {
       cycleSignals: safeCycleSignals,
       extraSignals: safeSignals,
     );
-  }
-
-  bool _cycleLengthCrossesReferenceDate(Cycle cycle) {
-    final len = cycle.cycleLength;
-    if (len == null) {
-      return false;
-    }
-    return cycle.periodStart.plusDays(PyMath.roundHalfEven(len)) >
-        referenceDate;
   }
 }

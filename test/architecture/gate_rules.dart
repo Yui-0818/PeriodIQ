@@ -24,7 +24,7 @@ const Map<String, bool> kModuleGateFlags = <String, bool>{
   'noHardcodedAbsolutePathsInToolCi': true,
 
   // Progressive activation for M2..M8
-  'm2NoFakeCalibratedTelemetry': false,
+  'm2NoFakeCalibratedTelemetry': true,
   'm5StrictCspAndNoInlineScript': false,
   'm5OneShotBridgeTokenDelete': false,
   'm5NoLiteralVersionInTests': false,

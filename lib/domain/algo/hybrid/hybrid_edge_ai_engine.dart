@@ -627,6 +627,15 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
     );
   }
 
+  static CalendarDate _safePlusDays(CalendarDate base, int days) {
+    final minDate = CalendarDate(CalendarDate.minYear, 1, 1);
+    final maxDate = CalendarDate(CalendarDate.maxYear, 12, 31);
+    final minDelta = base.daysUntil(minDate);
+    final maxDelta = base.daysUntil(maxDate);
+    final clamped = days < minDelta ? minDelta : (days > maxDelta ? maxDelta : days);
+    return base.plusDays(clamped);
+  }
+
   static Stage6FinalPrediction stage6FuseAndFinalize(
     Stage5CalibratedCqr s5, {
     FusionConfig config = const FusionConfig(),
@@ -651,9 +660,15 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
         fbPred = baseP
             .clamp(config.minCycleDays.toDouble(), config.maxCycleDays.toDouble());
         final halfW =
-            (s1.sigmaPost.isFinite ? s1.sigmaPost : 4.0).clamp(2.0, 12.0);
+            (s1.sigmaPost.isFinite && s1.sigmaPost > 0.0 ? s1.sigmaPost : 4.0)
+                .clamp(2.0, 12.0);
         fbLo = math.max(config.minCycleDays.toDouble(), fbPred - halfW);
         fbHi = math.min(config.maxCycleDays.toDouble(), fbPred + halfW);
+      }
+      if (!fbLo.isFinite || !fbPred.isFinite || !fbHi.isFinite) {
+        fbLo = 17.5;
+        fbPred = 28.0;
+        fbHi = 38.5;
       }
       final (sortedTriple, _, _) = chernozhukovSort3((fbLo, fbPred, fbHi));
       fbLo = sortedTriple.$1;
@@ -678,17 +693,34 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
       CalendarDate? wuDate;
       final ps = s1.periodStartDate;
       if (ps != null) {
-        pDate = ps.plusDays(pi);
+        pDate = _safePlusDays(ps, pi);
         final ref = s1.referenceDate;
         if (ref != null && pDate <= ref) {
-          pDate = ref.plusDays(1);
+          pDate = _safePlusDays(ref, 1);
           pi = ps.daysUntil(pDate);
-          li = math.min(li, pi);
-          ui = math.max(ui, pi);
+          if (pi > config.maxCycleDays) {
+            // ML2-009: Clamp width and sync continuous fields for extreme t
+            // (e.g. t = 1200) while preserving frozen v1.0.0 hyb_475 (pi = 62).
+            final half = config.maxWindowWidth ~/ 2;
+            li = math.max(config.minCycleDays, pi - half);
+            ui = math.max(pi, li + config.minWindowWidth);
+            if (ui - li > config.maxWindowWidth) {
+              ui = li + config.maxWindowWidth;
+            }
+            fbPred = pi.toDouble();
+            fbLo = math.min(li.toDouble(), fbPred);
+            fbHi = math.max(ui.toDouble(), fbPred);
+          } else {
+            li = math.min(li, pi);
+            ui = math.max(ui, pi);
+          }
         }
-        wlDate = ps.plusDays(li);
-        wuDate = ps.plusDays(ui);
+        wlDate = _safePlusDays(ps, li);
+        wuDate = _safePlusDays(ps, ui);
       }
+
+      final safeSigma =
+          (s1.sigmaPost.isFinite && s1.sigmaPost > 0.0) ? s1.sigmaPost : 7.0;
 
       return Stage6FinalPrediction(
         predContinuous: fbPred,
@@ -701,7 +733,7 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
         windowLowerDate: wlDate,
         windowUpperDate: wuDate,
         wMl: 0.0,
-        sigmaMl: s1.sigmaPost.isFinite ? s1.sigmaPost : 7.0,
+        sigmaMl: safeSigma,
         gGate: 0.0,
         clipApplied: false,
         crossedRaw: s4.crossedRaw,
@@ -788,7 +820,14 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
     CalendarDate? wuDate;
     if (config.enforcePhysiologicalLevel2) {
       final widthInt = hiInt - loInt;
-      var ok = predInt >= config.minCycleDays &&
+      // ML2-009: Reject lo < minCycleDays across all levels, and hi > maxCycleDays
+      // on ML hybrid outputs (SkipTrackFw multi-cycle survival at CD60+ may
+      // legitimately exceed 90d on L0-B/L1 fallback).
+      final hiOk = level != DegradationLevel.level0Hybrid ||
+          hiInt <= config.maxCycleDays;
+      var ok = loInt >= config.minCycleDays &&
+          hiOk &&
+          predInt >= config.minCycleDays &&
           predInt <= config.maxCycleDays &&
           loInt <= predInt &&
           predInt <= hiInt &&
@@ -796,9 +835,9 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
           widthInt <= config.maxWindowWidth;
       final ps = s1.periodStartDate;
       if (ps != null) {
-        pDate = ps.plusDays(predInt);
-        wlDate = ps.plusDays(loInt);
-        wuDate = ps.plusDays(hiInt);
+        pDate = _safePlusDays(ps, predInt);
+        wlDate = _safePlusDays(ps, loInt);
+        wuDate = _safePlusDays(ps, hiInt);
         final ref = s1.referenceDate;
         if (ref != null && pDate <= ref) {
           ok = false;
@@ -812,9 +851,9 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
     } else {
       final ps = s1.periodStartDate;
       if (ps != null) {
-        pDate = ps.plusDays(predInt);
-        wlDate = ps.plusDays(loInt);
-        wuDate = ps.plusDays(hiInt);
+        pDate = _safePlusDays(ps, predInt);
+        wlDate = _safePlusDays(ps, loInt);
+        wuDate = _safePlusDays(ps, hiInt);
       }
     }
 
@@ -850,12 +889,15 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
   }) {
     List<double>? rawDelta;
     String? err = bundleLoadError;
+    _rawQScratch.fillRange(0, _rawQScratch.length, 0.0);
     if (overrideRawDelta != null) {
       rawDelta = overrideRawDelta;
     } else if (!s1.isColdstart && s1.baseValid && err == null) {
       final b = bundle;
       if (b == null) {
         err = 'bundle_missing';
+      } else if (b.numHeads != kRequiredNumHeads) {
+        err = 'head_count_mismatch';
       } else if (featuresF32 == null || featuresF32.length != b.numFeatures) {
         err = 'feature_shape_invalid';
       } else {
@@ -869,6 +911,7 @@ final class HybridEdgeAiEngine implements CyclePredictionEngine {
       config: config,
       bundleError: err,
     );
+    _rawQScratch.fillRange(0, _rawQScratch.length, 0.0);
     final s3 = stage3PreCqrClip(s2, config: config);
     final s4 = stage4SortPreCqr(s3);
     final s5 = stage5ApplyCqrAndSort(s4, bundle?.calibration, config: config);

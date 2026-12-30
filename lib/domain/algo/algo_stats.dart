@@ -172,6 +172,10 @@ final class PredictNextPeriodResult {
 
 /// Pure-Dart 1:1 port of `AlgoStats.kt` / `app/algo/stats.py`.
 abstract final class AlgoStats {
+  static final CalendarDate _minDate = CalendarDate(CalendarDate.minYear, 1, 1);
+  static final CalendarDate _maxDate =
+      CalendarDate(CalendarDate.maxYear, 12, 31);
+
   static List<double> legalCycles(List<double> cycleLengths) {
     final lo = AlgoConfig.minCycleDays.toDouble();
     final hi = AlgoConfig.maxCycleDays.toDouble();
@@ -227,6 +231,13 @@ abstract final class AlgoStats {
     }
     final len = recent.length;
     final tail = extraWeights == null ? null : _takeLast(extraWeights, len);
+    if (tail != null && tail.length != len) {
+      throw ArgumentError.value(
+        extraWeights!.length,
+        'extraWeights',
+        'extraWeights must provide at least $len elements',
+      );
+    }
     var totalW = 0.0;
     var weightedSum = 0.0;
     for (var idx = 0; idx < len; idx++) {
@@ -248,7 +259,7 @@ abstract final class AlgoStats {
     double newCycle, {
     double alpha = AlgoConfig.emaAlpha,
   }) {
-    if (prevEma == null) {
+    if (prevEma == null || !prevEma.isFinite) {
       return newCycle;
     }
     return alpha * newCycle + (1.0 - alpha) * prevEma;
@@ -285,6 +296,13 @@ abstract final class AlgoStats {
       return math.max(sampleStdev(recent), AlgoConfig.minStd);
     }
     final tail = _takeLast(extraWeights, recent.length);
+    if (tail.length != recent.length) {
+      throw ArgumentError.value(
+        extraWeights.length,
+        'extraWeights',
+        'extraWeights must provide at least ${recent.length} elements',
+      );
+    }
     var sw = 0.0;
     for (final w in tail) {
       sw += w;
@@ -402,7 +420,9 @@ abstract final class AlgoStats {
     const window = AlgoConfig.statsWindowNV080;
 
     final double? latestCycle = legal.isEmpty ? null : legal.last;
-    final baseEma = prevEma ?? AlgoConfig.priorMean;
+    final baseEma = (prevEma != null && prevEma.isFinite)
+        ? prevEma
+        : AlgoConfig.priorMean;
 
     // Step 1: weighted mean
     final wMean = weightedMean(
@@ -484,7 +504,9 @@ abstract final class AlgoStats {
         ),
     };
 
-    // stage / model_version mapping
+    // Golden-locked stat-v1 contract (AL1-017): n=2 intentionally emits
+    // stage='cold_2', modelVersion='bayesian_v1', and bayesApplied=false to
+    // preserve exact 71/71 frozen vector parity.
     final (String stage, String modelVersion) = switch (n) {
       0 => ('empty', AlgoConfig.modelVersionCold1),
       1 => ('cold_1', AlgoConfig.modelVersionCold2),
@@ -546,10 +568,12 @@ abstract final class AlgoStats {
     final core = predictCore(cycleLengths, prevEma);
     final intervalHalfDays = PyMath.roundHalfEven(core.intervalDays);
 
-    final predictedDate =
-        lastPeriodStart.plusDays(PyMath.roundHalfEven(core.predictedCycle));
-    final predictedStartLower = predictedDate.minusDays(intervalHalfDays);
-    final predictedStartUpper = predictedDate.plusDays(intervalHalfDays);
+    final predictedDate = _shiftClamped(
+      lastPeriodStart,
+      PyMath.roundHalfEven(core.predictedCycle),
+    );
+    final predictedStartLower = _shiftClamped(predictedDate, -intervalHalfDays);
+    final predictedStartUpper = _shiftClamped(predictedDate, intervalHalfDays);
 
     return PredictNextPeriodResult(
       predictedDate: predictedDate,
@@ -582,5 +606,17 @@ abstract final class AlgoStats {
       return list;
     }
     return list.sublist(list.length - count);
+  }
+
+  static CalendarDate _shiftClamped(CalendarDate date, int days) {
+    if (days == 0) {
+      return date;
+    }
+    if (days > 0) {
+      final maxForward = date.daysUntil(_maxDate);
+      return days >= maxForward ? _maxDate : date.plusDays(days);
+    }
+    final maxBackward = _minDate.daysUntil(date);
+    return days < -maxBackward ? _minDate : date.plusDays(days);
   }
 }

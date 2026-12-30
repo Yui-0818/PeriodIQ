@@ -26,12 +26,7 @@ abstract final class CycleDerivedCalculator {
       return const <Cycle>[];
     }
 
-    final sorted = List<Cycle>.of(cycles)
-      ..sort((Cycle a, Cycle b) {
-        final cmp = a.periodStart.compareTo(b.periodStart);
-        if (cmp != 0) return cmp;
-        return (a.id ?? 0).compareTo(b.id ?? 0);
-      });
+    final sorted = _sortCyclesDeterministically(cycles);
 
     CalendarDate? prevStart;
     final prevLegalLengths = <double>[];
@@ -89,6 +84,23 @@ abstract final class CycleDerivedCalculator {
         .whereType<double>()
         .where((double len) => len >= lo && len <= hi)
         .toList(growable: false);
+  }
+  static List<Cycle> _sortCyclesDeterministically(List<Cycle> cycles) {
+    if (cycles.length <= 1) {
+      return List<Cycle>.of(cycles);
+    }
+    final indexed = List<({int index, Cycle cycle})>.generate(
+      cycles.length,
+      (int i) => (index: i, cycle: cycles[i]),
+      growable: false,
+    )..sort((a, b) {
+        final cmp = a.cycle.periodStart.compareTo(b.cycle.periodStart);
+        if (cmp != 0) return cmp;
+        final idCmp = (a.cycle.id ?? 0).compareTo(b.cycle.id ?? 0);
+        if (idCmp != 0) return idCmp;
+        return a.index.compareTo(b.index);
+      });
+    return indexed.map((e) => e.cycle).toList(growable: false);
   }
 }
 
@@ -172,12 +184,7 @@ abstract final class CycleStatsCalculator {
       );
     }
 
-    final sortedAsc = List<Cycle>.of(cycles)
-      ..sort((Cycle a, Cycle b) {
-        final cmp = a.periodStart.compareTo(b.periodStart);
-        if (cmp != 0) return cmp;
-        return (a.id ?? 0).compareTo(b.id ?? 0);
-      });
+    final sortedAsc = CycleDerivedCalculator._sortCyclesDeterministically(cycles);
 
     final lo = AlgoConfig.minCycleDays.toDouble();
     final hi = AlgoConfig.maxCycleDays.toDouble();
@@ -190,7 +197,7 @@ abstract final class CycleStatsCalculator {
       if (len != null && len >= lo && len <= hi) {
         validLengths.add(len);
       }
-      if (c.periodEnd != null && c.periodDays != null) {
+      if (c.periodEnd != null && c.periodDays != null && c.periodDays! >= 1) {
         periodDaysList.add(c.periodDays!);
       }
       if (c.isAnomalous) {
@@ -371,8 +378,10 @@ final class StatisticalPredictionEngine implements CyclePredictionEngine {
     final derived = CycleDerivedCalculator.deriveAll(safeCycles);
     final lengths = CycleDerivedCalculator.legalLengthsFrom(derived);
     final latest = derived.last;
-    final prevEma = safe.statisticalState?.prevEma ??
-        AlgoStats.replayEma(lengths, excludeLast: true);
+    final rawPrevEma = safe.statisticalState?.prevEma;
+    final prevEma = (rawPrevEma != null && rawPrevEma.isFinite)
+        ? rawPrevEma
+        : AlgoStats.replayEma(lengths, excludeLast: true);
 
     return (
       derived: derived,

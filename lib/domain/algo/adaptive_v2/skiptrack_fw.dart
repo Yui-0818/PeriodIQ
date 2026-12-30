@@ -158,14 +158,61 @@ abstract final class SkipTrackFw {
     final fwParams = <({double mC, double sigmaC})>[];
     final logSAtT = <double>[];
     final logJoints = <double>[];
+    var anyPeakFrozen = false;
 
     for (var idx = 0; idx < piVec.length; idx++) {
-      final piC = piVec[idx];
       final params = fwComponentParams(idx + 1, muLog, sigmaLog);
       fwParams.add(params);
       final logS = SpecialMath.logNormalSf((logT - params.mC) / params.sigmaC);
       logSAtT.add(logS);
-      logJoints.add(piC <= 0.0 ? double.negativeInfinity : math.log(piC) + logS);
+      if (idx > 0 && params.sigmaC < sigmaLog && params.mC > muLog) {
+        final s02 = sigmaLog * sigmaLog;
+        final sk2 = params.sigmaC * params.sigmaC;
+        final xPeak = (params.mC * s02 - muLog * sk2) / (s02 - sk2);
+        if (logT > xPeak) {
+          anyPeakFrozen = true;
+        }
+      }
+    }
+
+    if (!anyPeakFrozen) {
+      for (var idx = 0; idx < piVec.length; idx++) {
+        final piC = piVec[idx];
+        logJoints.add(
+          piC <= 0.0 ? double.negativeInfinity : math.log(piC) + logSAtT[idx],
+        );
+      }
+    } else {
+      // Prevent Fenton-Wilkinson thin-tail rebound (c >= 2 has smaller sigmaC
+      // than c = 1, so -z^2/2 decays faster past xPeak). Work in log-odds
+      // relative to c = 1 frozen at each component's peak so p1 remains
+      // monotonically non-increasing and safe against logS_0 -> -Infinity.
+      final s02 = sigmaLog * sigmaLog;
+      for (var idx = 0; idx < piVec.length; idx++) {
+        final piC = piVec[idx];
+        if (piC <= 0.0) {
+          logJoints.add(double.negativeInfinity);
+          continue;
+        }
+        if (idx == 0) {
+          logJoints.add(math.log(piC));
+          continue;
+        }
+        final params = fwParams[idx];
+        var logTForJoint = logT;
+        if (params.sigmaC < sigmaLog && params.mC > muLog) {
+          final sk2 = params.sigmaC * params.sigmaC;
+          final xPeak = (params.mC * s02 - muLog * sk2) / (s02 - sk2);
+          if (logT > xPeak) {
+            logTForJoint = xPeak;
+          }
+        }
+        final logS0AtEff =
+            SpecialMath.logNormalSf((logTForJoint - muLog) / sigmaLog);
+        final logSkAtEff =
+            SpecialMath.logNormalSf((logTForJoint - params.mC) / params.sigmaC);
+        logJoints.add(math.log(piC) + (logSkAtEff - logS0AtEff));
+      }
     }
 
     final lse = SpecialMath.logsumexp(logJoints);

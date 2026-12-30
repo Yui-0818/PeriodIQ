@@ -262,7 +262,7 @@ void main() {
       expect(ctx.asOfReferenceDate().hasFutureLeakage, isFalse);
     });
 
-    test('Patch #1: PredictionContext detects and truncates all future leakage paths', () {
+    test('PredictionContext retains backward-looking cycleLength while truncating future dates and periodEnd', () {
       final ref = CalendarDate(2026, 5, 15);
 
       // 1. Cycle completely in the future -> dropped
@@ -281,23 +281,24 @@ void main() {
         periodDays: 6,
       );
 
-      // 3. Cycle whose forward cycleLength reaches past ref -> cycleLength cleared & isAnomalous=false
-      final forwardLengthLeakCycle = Cycle(
+      // 3. Cycle started on/before ref with backward-looking cycleLength
+      // (periodStart - prevPeriodStart), even though periodStart + 30 > ref -> retained (AL1-001)
+      final backwardLengthCycle = Cycle(
         id: 2,
         periodStart: CalendarDate(2026, 4, 20),
         periodEnd: CalendarDate(2026, 4, 24),
         periodDays: 5,
-        cycleLength: 30.0, // 2026-04-20 + 30 = 2026-05-20 > 2026-05-15
+        cycleLength: 30.0,
         isAnomalous: true,
       );
 
-      // 4. Cycle whose cycleLength ends exactly on ref -> preserved
+      // 4. Earlier cycle with backward-looking cycleLength -> preserved
       final boundaryCycle = Cycle(
         id: 1,
         periodStart: CalendarDate(2026, 4, 17),
         periodEnd: CalendarDate(2026, 4, 21),
         periodDays: 5,
-        cycleLength: 28.0, // 2026-04-17 + 28 = 2026-05-15 <= 2026-05-15
+        cycleLength: 28.0,
         isAnomalous: false,
       );
 
@@ -305,7 +306,7 @@ void main() {
         referenceDate: ref,
         cycles: <Cycle>[
           boundaryCycle,
-          forwardLengthLeakCycle,
+          backwardLengthCycle,
           ongoingLeakCycle,
           futureCycle,
         ],
@@ -351,8 +352,8 @@ void main() {
       expect(safe.cycles![0], boundaryCycle);
 
       expect(safe.cycles![1].id, 2);
-      expect(safe.cycles![1].cycleLength, isNull);
-      expect(safe.cycles![1].isAnomalous, isFalse);
+      expect(safe.cycles![1].cycleLength, 30.0);
+      expect(safe.cycles![1].isAnomalous, isTrue);
       expect(safe.cycles![1].periodEnd, CalendarDate(2026, 4, 24));
       expect(safe.cycles![1].periodDays, 5);
 
@@ -400,6 +401,20 @@ void main() {
       expect(signalLeak.hasFutureLeakage, isTrue);
       expect(signalLeak.asOfReferenceDate().hasFutureLeakage, isFalse);
       expect(signalLeak.asOfReferenceDate().extraSignals, isEmpty);
+
+      final backwardOnly = PredictionContext(
+        referenceDate: ref,
+        cycles: <Cycle>[
+          Cycle(
+            id: 1,
+            periodStart: CalendarDate(2026, 5, 10),
+            cycleLength: 28.0,
+            isAnomalous: false,
+          ),
+        ],
+      );
+      expect(backwardOnly.hasFutureLeakage, isFalse);
+      expect(backwardOnly.asOfReferenceDate().cycles!.single.cycleLength, 28.0);
     });
 
     test('CyclePredictionEngine interface compiles with custom engine', () {

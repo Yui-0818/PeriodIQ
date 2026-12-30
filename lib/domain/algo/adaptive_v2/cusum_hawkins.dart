@@ -84,7 +84,7 @@ abstract final class CusumHawkins {
   }) {
     final stateEnum = ChangepointState.fromCode(cpState);
 
-    if (p1 < p1Gate) {
+    if (!x.isFinite || !p1.isFinite || p1 < p1Gate) {
       return ChangepointResult(
         cpN: cpN,
         cpXbar: cpXbar,
@@ -112,6 +112,20 @@ abstract final class CusumHawkins {
       final sCp = math.max(math.sqrt(math.max(0.0, m2) / (n - 1)), sCpFloor);
       final tStat = (x - xbar) / (sCp * math.sqrt(1.0 + 1.0 / n));
       final uScore = SpecialMath.tToNormalScore(tStat, (n - 1).toDouble());
+      if (!tStat.isFinite || !uScore.isFinite) {
+        return ChangepointResult(
+          cpN: n,
+          cpXbar: xbar,
+          cpM2: m2,
+          cpSPos: sPos,
+          cpSNeg: sNeg,
+          cpSVar: sVar,
+          cpCooldown: cooldown,
+          cpResetCount: resetCount,
+          cpState: stateEnum,
+          triggered: false,
+        );
+      }
       final uW = uScore < -uClamp ? -uClamp : (uScore > uClamp ? uClamp : uScore);
 
       sPos = math.max(0.0, sPos + uW - cusumK);
@@ -207,6 +221,9 @@ abstract final class CusumHawkins {
       m2 += d * (x - xbar);
     }
 
+    // `softReset` is emitted only on the trigger cycle to match the Python
+    // adaptive_v2 reference and 500 frozen golden vectors; `cooldown > 0`
+    // suppresses re-triggering for `cooldownCycles` while reporting `calm`.
     return ChangepointResult(
       cpN: n,
       cpXbar: xbar,

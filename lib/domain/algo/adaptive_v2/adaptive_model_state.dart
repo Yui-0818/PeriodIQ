@@ -108,6 +108,104 @@ final class AdaptiveModelState {
         'Exceeds max buffer length $recentBufferMax',
       );
     }
+    if (!mu0.isFinite) {
+      throw ArgumentError.value(mu0, 'mu0', 'Must be finite');
+    }
+    if (!kappa0.isFinite || kappa0 <= 0.0) {
+      throw ArgumentError.value(kappa0, 'kappa0', 'Must be finite and > 0');
+    }
+    if (!alpha0.isFinite || alpha0 <= 0.5) {
+      throw ArgumentError.value(alpha0, 'alpha0', 'Must be finite and > 0.5');
+    }
+    if (!beta0.isFinite || beta0 < 0.0) {
+      throw ArgumentError.value(beta0, 'beta0', 'Must be finite and >= 0');
+    }
+    if (!w1.isFinite || w1 < 0.0) {
+      throw ArgumentError.value(w1, 'w1', 'Must be finite and >= 0');
+    }
+    if (!w2.isFinite || w2 < 0.0) {
+      throw ArgumentError.value(w2, 'w2', 'Must be finite and >= 0');
+    }
+    if (!xBar.isFinite) {
+      throw ArgumentError.value(xBar, 'xBar', 'Must be finite');
+    }
+    if (!m2.isFinite || m2 < 0.0) {
+      throw ArgumentError.value(m2, 'm2', 'Must be finite and >= 0');
+    }
+    if (validCount < 0) {
+      throw ArgumentError.value(validCount, 'validCount', 'Must be >= 0');
+    }
+    if (!skipAlpha.isFinite || skipAlpha <= 0.0) {
+      throw ArgumentError.value(skipAlpha, 'skipAlpha', 'Must be finite and > 0');
+    }
+    if (!skipBeta.isFinite || skipBeta <= 0.0) {
+      throw ArgumentError.value(skipBeta, 'skipBeta', 'Must be finite and > 0');
+    }
+    if (cpN < 0) {
+      throw ArgumentError.value(cpN, 'cpN', 'Must be >= 0');
+    }
+    if (!cpXbar.isFinite) {
+      throw ArgumentError.value(cpXbar, 'cpXbar', 'Must be finite');
+    }
+    if (!cpM2.isFinite || cpM2 < 0.0) {
+      throw ArgumentError.value(cpM2, 'cpM2', 'Must be finite and >= 0');
+    }
+    if (!cpSPos.isFinite || cpSPos < 0.0) {
+      throw ArgumentError.value(cpSPos, 'cpSPos', 'Must be finite and >= 0');
+    }
+    if (!cpSNeg.isFinite || cpSNeg < 0.0) {
+      throw ArgumentError.value(cpSNeg, 'cpSNeg', 'Must be finite and >= 0');
+    }
+    if (!cpSVar.isFinite || cpSVar < 0.0) {
+      throw ArgumentError.value(cpSVar, 'cpSVar', 'Must be finite and >= 0');
+    }
+    if (cpCooldown < 0) {
+      throw ArgumentError.value(cpCooldown, 'cpCooldown', 'Must be >= 0');
+    }
+    if (cpResetCount < 0) {
+      throw ArgumentError.value(cpResetCount, 'cpResetCount', 'Must be >= 0');
+    }
+    ChangepointState.fromCode(cpState);
+    if (!lutealMu.isFinite) {
+      throw ArgumentError.value(lutealMu, 'lutealMu', 'Must be finite');
+    }
+    if (!lutealKappa.isFinite || lutealKappa <= 0.0) {
+      throw ArgumentError.value(
+        lutealKappa,
+        'lutealKappa',
+        'Must be finite and > 0',
+      );
+    }
+    if (!lutealAlpha.isFinite || lutealAlpha <= 0.5) {
+      throw ArgumentError.value(
+        lutealAlpha,
+        'lutealAlpha',
+        'Must be finite and > 0.5',
+      );
+    }
+    if (!lutealBeta.isFinite || lutealBeta < 0.0) {
+      throw ArgumentError.value(
+        lutealBeta,
+        'lutealBeta',
+        'Must be finite and >= 0',
+      );
+    }
+    if (lutealAnchoredCount < 0) {
+      throw ArgumentError.value(
+        lutealAnchoredCount,
+        'lutealAnchoredCount',
+        'Must be >= 0',
+      );
+    }
+    for (var i = 0; i < this.recentLogCycles.length; i++) {
+      if (!this.recentLogCycles[i].isFinite) {
+        throw ArgumentError.value(
+          this.recentLogCycles[i],
+          'recentLogCycles[$i]',
+          'Must be finite',
+        );
+      }
+    }
   }
 
   factory AdaptiveModelState.initial({
@@ -268,8 +366,15 @@ final class AdaptiveModelState {
   String toJson() => jsonEncode(toJsonMap());
 
   factory AdaptiveModelState.fromJson(String payload) {
-    final d = jsonDecode(payload) as Map<String, Object?>;
-    final rlRaw = d['rl'] as List<Object?>;
+    final raw = jsonDecode(payload);
+    if (raw is! Map<String, Object?>) {
+      throw const FormatException('AdaptiveModelState JSON must be an object');
+    }
+    final d = raw;
+    final rlObj = d['rl'];
+    if (rlObj is! List<Object?>) {
+      throw const FormatException('AdaptiveModelState.rl must be a JSON array');
+    }
     return AdaptiveModelState(
       schemaVersion: (d['v'] as num).toInt(),
       ageBucketUsed: (d['ab'] as num?)?.toInt(),
@@ -300,7 +405,7 @@ final class AdaptiveModelState {
       lutealBeta: (d['lb'] as num).toDouble(),
       lutealAnchoredCount: (d['lc'] as num).toInt(),
       recentLogCycles:
-          rlRaw.map((Object? v) => (v as num).toDouble()).toList(growable: false),
+          rlObj.map((Object? v) => (v as num).toDouble()).toList(growable: false),
     );
   }
 }

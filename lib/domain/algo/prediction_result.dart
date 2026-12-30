@@ -255,10 +255,7 @@ final class PredictionResult {
         modelVersion,
         modelParamsJson,
         trace,
-        Object.hashAll(
-          metadata.entries.map((MapEntry<String, Object?> e) =>
-              Object.hash(e.key, e.value)),
-        ),
+        _deepHash(metadata),
       );
 
   @override
@@ -312,4 +309,22 @@ bool _mapEquals(Map<String, Object?> a, Map<String, Object?> b) {
     }
   }
   return true;
+}
+
+int _deepHash(Object? value) {
+  if (value is List) {
+    return Object.hash(List, Object.hashAll(value.map(_deepHash)));
+  }
+  if (value is Map) {
+    return Object.hash(
+      Map,
+      Object.hashAllUnordered(
+        value.entries.map(
+          (MapEntry<Object?, Object?> e) =>
+              Object.hash(_deepHash(e.key), _deepHash(e.value)),
+        ),
+      ),
+    );
+  }
+  return value.hashCode;
 }

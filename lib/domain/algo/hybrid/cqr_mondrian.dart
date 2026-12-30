@@ -51,7 +51,69 @@ final class CalibrationCqr {
     this.hasColdstartCqr = false,
     this.qLoCold = 0.0,
     this.qHiCold = 0.0,
-  }) : buckets = List<CalibrationBucket>.unmodifiable(buckets);
+  }) : buckets = List<CalibrationBucket>.unmodifiable(buckets) {
+    if (this.buckets.isEmpty) {
+      throw ArgumentError.value(
+        this.buckets.length,
+        'buckets',
+        'CalibrationCqr requires at least one bucket',
+      );
+    }
+    var prevCenter = double.negativeInfinity;
+    for (var i = 0; i < this.buckets.length; i++) {
+      final b = this.buckets[i];
+      if (!b.center.isFinite ||
+          !b.cScale.isFinite ||
+          b.cScale <= 0.0 ||
+          !b.qLo.isFinite ||
+          !b.qHi.isFinite) {
+        throw ArgumentError.value(
+          i,
+          'buckets[$i]',
+          'Invalid or non-finite calibration bucket',
+        );
+      }
+      if (b.center <= prevCenter) {
+        throw ArgumentError.value(
+          b.center,
+          'buckets[$i].center',
+          'Bucket centers must be strictly increasing',
+        );
+      }
+      prevCenter = b.center;
+    }
+    if (!lambdaVar.isFinite || lambdaVar < 0.0 || lambdaVar > 1.0) {
+      throw ArgumentError.value(lambdaVar, 'lambdaVar', 'Must be in [0, 1]');
+    }
+    if (!sigmaFloorRatio.isFinite ||
+        sigmaFloorRatio < 0.0 ||
+        sigmaFloorRatio > 2.0) {
+      throw ArgumentError.value(
+        sigmaFloorRatio,
+        'sigmaFloorRatio',
+        'Must be finite in [0, 2]',
+      );
+    }
+    if (!clampSigmaMult.isFinite || clampSigmaMult <= 0.0) {
+      throw ArgumentError.value(
+        clampSigmaMult,
+        'clampSigmaMult',
+        'Must be finite and > 0',
+      );
+    }
+    if (!nLow.isFinite || nLow < 0.0 || !nHigh.isFinite || nHigh < nLow) {
+      throw ArgumentError('Invalid gating bounds nLow=$nLow, nHigh=$nHigh');
+    }
+    if (!zAlpha.isFinite || zAlpha <= 0.0) {
+      throw ArgumentError.value(zAlpha, 'zAlpha', 'Must be finite and > 0');
+    }
+    if (!gatingMode.isFinite || !reserved.isFinite) {
+      throw ArgumentError('gatingMode and reserved must be finite');
+    }
+    if (!qLoCold.isFinite || !qHiCold.isFinite) {
+      throw ArgumentError('qLoCold and qHiCold must be finite');
+    }
+  }
 
   /// Piecewise linear interpolation over bucket median centers (outer-clamped).
   ({double qLo, double qHi, double cScale, int bucketIdx}) interpolate(

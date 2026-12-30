@@ -154,6 +154,18 @@ abstract final class StatV1Emergency {
         ? std * multEff * math.sqrt(1.0 + 1.0 / nEff)
         : std * intervalStdMult;
 
-    return (pred - half, pred, pred + half);
+    final clampedPred = pred.isFinite
+        ? pred.clamp(minCycleDays, maxCycleDays)
+        : priorMean;
+    final safeHalf = half.isFinite && half > 0.0 ? half : priorStd * intervalStdMult;
+    final clampedLo = math.min(
+      clampedPred,
+      math.max(minCycleDays, clampedPred - safeHalf),
+    );
+    final clampedHi = math.max(
+      clampedPred,
+      math.min(maxCycleDays, clampedPred + safeHalf),
+    );
+    return (clampedLo, clampedPred, clampedHi);
   }
 }

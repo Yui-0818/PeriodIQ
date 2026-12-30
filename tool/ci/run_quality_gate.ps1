@@ -80,8 +80,8 @@ try {
         Invoke-Checked 'Gate 3 — golden vector CLI (71 v1 vectors + constants)' {
             fvm dart run test/algo/golden_vector_cli.dart
         }
-        Invoke-Checked 'Gate 3 & 5A — core, algo, ppg, platform parity tests' {
-            fvm flutter test test/core/ test/algo/ test/platform/
+        Invoke-Checked 'Gate 3B & 5A — core, algo, critical-chain integrity, stress probe, ppg, platform parity tests' {
+            fvm flutter test test/core/ test/algo/ test/stress/v4_1_stress_probe_test.dart test/platform/
         }
     }
 

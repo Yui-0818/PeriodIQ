@@ -73,8 +73,8 @@ run_security() {
 run_algo() {
   echo "==> Gate 3 — golden vector CLI (71 v1 vectors + constants)"
   "${DART_CMD[@]}" run test/algo/golden_vector_cli.dart
-  echo "==> Gate 3 & 5A — core, algo, ppg, platform parity tests (includes C11 ASan/UBSan)"
-  "${FLUTTER_CMD[@]}" test test/core/ test/algo/ test/platform/
+  echo "==> Gate 3B & 5A — core, algo, critical-chain integrity, stress probe, ppg, platform parity tests (includes C11 ASan/UBSan)"
+  "${FLUTTER_CMD[@]}" test test/core/ test/algo/ test/stress/v4_1_stress_probe_test.dart test/platform/
 }
 
 echo "==> pub get"

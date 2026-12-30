@@ -260,6 +260,10 @@ abstract final class TreeShapCube {
   }
 
   /// Closed-form dual-channel decomposition of point offset and 80% interval width.
+  ///
+  /// [applyGateFactor] defaults to `true` (`ML2-010`) so residual attribution
+  /// matches the actual gated point shift `gGate * rhoClamp50 * wMl`. Pass
+  /// `false` only when replaying legacy v1.0.0 smooth-gate golden fixtures (`ERR-08`).
   static DualChannelAttribution dualChannelDecomposition(
     CubeFoldShapResult shap, {
     required double gGate,
@@ -271,10 +275,11 @@ abstract final class TreeShapCube {
     required double qHiCqrFactor,
     required double wPreWidth,
     (int, int, int) permRaw = const (0, 1, 2),
+    bool applyGateFactor = true,
   }) {
     final (loIdx, midIdx, hiIdx) = permRaw;
     final fCount = shap.numFeatures;
-    final gammaPt = rhoClamp50 * wMl;
+    final gammaPt = (applyGateFactor ? gGate : 1.0) * rhoClamp50 * wMl;
 
     final pointBase = gammaPt * shap.baseValue[midIdx];
     final pointPhi = Float64List(fCount);

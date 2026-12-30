@@ -143,7 +143,7 @@
       "required": false,
       "nan_treatment": "AsFalse",
       "missing_encoding": "nan",
-      "family": "circadian_shift",
+      "family": "timezone_shift",
       "fallback_value": null
     },
     {
@@ -165,7 +165,7 @@
       "required": false,
       "nan_treatment": "AsFalse",
       "missing_encoding": "nan",
-      "family": "ovulation_ppg",
+      "family": "ovulation_ppg_rhr",
       "fallback_value": null
     },
     {
@@ -194,7 +194,8 @@
     "weights_size_bytes": 47808,
     "weights_sha256": "965469bd3b0b9f519012753f34720197c75b5a99c7b2ea1c5f8493bc3b89f8a8",
     "calibrator_file": "calibrator_v2.json",
-    "calibrator_catboost_file": "calibrator_catboost_v2.json"
+    "calibrator_catboost_file": "calibrator_catboost_v2.json",
+    "weights_runtime_status": "dormant_integrity_tested_pending_v4_2_recalibration"
   },
   "canary_self_test": {
     "input_f32": [
