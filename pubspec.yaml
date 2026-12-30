@@ -1,7 +1,7 @@
 name: periodiq
 description: Local-first, zero-network cycle timepiece.
 publish_to: 'none'
-version: 4.1.0+41
+version: 4.1.1+42
 
 environment:
   sdk: ^3.14.0
@@ -36,3 +36,4 @@ flutter:
     - web_frontend/js/pages/
     - web_frontend/js/shell/
     - assets/models/v2.0.0/
+    - assets/notices/THIRD_PARTY_NOTICES.txt

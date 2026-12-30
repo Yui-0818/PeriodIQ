@@ -87,7 +87,15 @@ class TiltSensorHandler(
         val y = pendingY
         val sink = eventSink
         if (sink != null) {
-            sink.success(doubleArrayOf(x, y))
+            try {
+                sink.success(doubleArrayOf(x, y))
+            } catch (_: Throwable) {
+                eventSink = null
+                listeningRequested = false
+                if (!directEnabled || onTiltSample == null) {
+                    unregisterHardware()
+                }
+            }
         }
         if (directEnabled) {
             onTiltSample?.invoke(x, y)
@@ -241,12 +249,26 @@ class TiltSensorHandler(
             return
         }
         val mgr = sensorManager ?: return
-        val sensor = mgr.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-            ?: mgr.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-            ?: mgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            ?: return
-        activeSensor = sensor
-        listenerRegistered = mgr.registerListener(this, sensor, SAMPLING_PERIOD_US)
+        val sensorTiers = intArrayOf(
+            Sensor.TYPE_GAME_ROTATION_VECTOR,
+            Sensor.TYPE_ROTATION_VECTOR,
+            Sensor.TYPE_ACCELEROMETER,
+        )
+        for (sensorType in sensorTiers) {
+            val candidate = mgr.getDefaultSensor(sensorType) ?: continue
+            val registered = try {
+                mgr.registerListener(this, candidate, SAMPLING_PERIOD_US)
+            } catch (_: Throwable) {
+                false
+            }
+            if (registered) {
+                activeSensor = candidate
+                listenerRegistered = true
+                return
+            }
+        }
+        activeSensor = null
+        listenerRegistered = false
     }
 
     private fun unregisterHardware() {

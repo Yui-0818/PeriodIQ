@@ -3,58 +3,38 @@
 // Commercial use is prohibited without separate written authorization.
 // See LICENSE and COMMERCIAL.md in the repository root.
 
-import 'dart:io';
-import 'dart:typed_data';
+import 'package:periodiq/platform/storage/native_file_wiper.dart';
 
 /// Atomic file write and zero-overwrite deletion primitives for local storage.
+///
+/// Delegates to [NativeFileWiper] (POSIX `open(O_WRONLY|O_NOFOLLOW|O_CLOEXEC)`
+/// / Win32 `CreateFileW(OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT)`) so
+/// overwrites always occur in place without `O_APPEND` or `O_TRUNC` (`CRV-007`).
 abstract final class SecureFileOps {
-  static const int _wipeChunkSize = 64 * 1024;
+  static FileWiper _wiper = const NativeFileWiper();
 
-  /// Atomically writes [bytes] to [targetPath] via `<targetPath>.tmp`,
-  /// flushing to OS buffers before renaming into place.
-  static void writeAtomicBytesSync(String targetPath, List<int> bytes) {
-    final target = File(targetPath);
-    target.parent.createSync(recursive: true);
+  /// Active [FileWiper] implementation. Overridable for fault-injection tests.
+  static FileWiper get wiper => _wiper;
 
-    final tmpPath = '$targetPath.tmp';
-    final tmpFile = File(tmpPath);
-    final raf = tmpFile.openSync(mode: FileMode.write);
-    try {
-      raf.writeFromSync(bytes);
-      raf.flushSync();
-    } finally {
-      raf.closeSync();
-    }
-    tmpFile.renameSync(targetPath);
+  /// Overrides the active [FileWiper] for testing.
+  static void setWiperForTesting(FileWiper wiper) {
+    _wiper = wiper;
   }
 
-  /// Overwrites every byte of the file at [path] with zeros, flushes, and
-  /// deletes it. No-op when the file does not exist.
+  /// Restores the default [NativeFileWiper].
+  static void resetWiper() {
+    _wiper = const NativeFileWiper();
+  }
+
+  /// Atomically writes [bytes] to [targetPath] via a CSPRNG temporary sibling
+  /// `<targetPath>.<16-hex>.tmp`, flushing to durable storage before renaming.
+  static void writeAtomicBytesSync(String targetPath, List<int> bytes) {
+    _wiper.writeAtomicBytesSync(targetPath, bytes);
+  }
+
+  /// Overwrites every byte of the file at [path] in place with zeros, flushes,
+  /// deletes it, and syncs the parent directory on POSIX. No-op when absent.
   static void zeroOverwriteAndDeleteSync(String path) {
-    final file = File(path);
-    if (!file.existsSync()) {
-      return;
-    }
-    final length = file.lengthSync();
-    if (length > 0) {
-      final zeroChunk = Uint8List(
-        length < _wipeChunkSize ? length : _wipeChunkSize,
-      );
-      final raf = file.openSync(mode: FileMode.writeOnlyAppend);
-      try {
-        raf.setPositionSync(0);
-        var remaining = length;
-        while (remaining > 0) {
-          final writeLen =
-              remaining < zeroChunk.length ? remaining : zeroChunk.length;
-          raf.writeFromSync(zeroChunk, 0, writeLen);
-          remaining -= writeLen;
-        }
-        raf.flushSync();
-      } finally {
-        raf.closeSync();
-      }
-    }
-    file.deleteSync();
+    _wiper.zeroOverwriteAndDeleteSync(path);
   }
 }

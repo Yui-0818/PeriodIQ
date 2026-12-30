@@ -12,10 +12,10 @@ import 'package:periodiq/domain/vault/vault_models.dart';
 ///
 /// Exact order (`JournalGate.kt:30-45`, limit [DailyJournal.maxCodePoints] =
 /// 1000 Unicode code points):
-/// 1. `note` is `null` or `String` with `runes.length <= 1000` ->
+/// 1. `note` is `null` or `String` with `runes.length <= 1000`, else
 ///    [DomainErrorCode.validationError].
-/// 2. `day <= today` -> [DomainErrorCode.validationError].
-/// 3. `day == today` -> [DomainErrorCode.journalReadonly].
+/// 2. `day <= today`, else [DomainErrorCode.validationError].
+/// 3. `day == today`; if `day < today`, throws [DomainErrorCode.journalReadonly].
 /// 4. `null` or whitespace-only returns `null` (delete row); non-blank text is
 ///    preserved verbatim without trimming.
 abstract final class DailyJournalGate {

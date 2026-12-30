@@ -190,6 +190,17 @@ const dailyBody = function dailyBody(body) {
 };
 
 const installReal = function installReal() {
+  const capAuth = () =>
+    core._data && typeof core._data.captureAuthGuard === 'function'
+      ? core._data.captureAuthGuard()
+      : () => !!AUTH.authed;
+  const capEpoch = () =>
+    core._data && typeof core._data.captureEpoch === 'function'
+      ? core._data.captureEpoch()
+      : () => true;
+  const staleDrop = () =>
+    E.fromBridge({ code: 'UNAUTHORIZED', message: 'Request superseded by lock.' });
+
   A._devicePrefs = cloneDeviceDefaults();
   A._settings = Object.assign({}, REAL_SETTINGS);
   A._resetSettings = function () {
@@ -290,17 +301,21 @@ const installReal = function installReal() {
       return rpc('cycles.update', params);
     },
     setDisruptors: function (id, disruptorFlags) {
+      const ok = capAuth();
       return rpc('cycles.setDisruptors', {
         id: id,
         disruptorFlags: Number(disruptorFlags) | 0
       }).then(function (r) {
+        if (!ok()) return staleDrop();
         if (!r || !r.ok) return r;
         return A.hydrate().then(
           function () {
+            if (!ok()) return staleDrop();
             core.commit('api');
             return r;
           },
           function () {
+            if (!ok()) return staleDrop();
             core.commit('api');
             return r;
           }
@@ -341,8 +356,10 @@ const installReal = function installReal() {
     return safe(function () {
       const date = core._data.iso(n);
       if (!date) return E.fromBridge({ code: 'VALIDATION_ERROR', message: 'Invalid date.' });
+      const ok = capAuth();
       const payload = Object.assign({ recordDate: date }, dailyBody(body));
       return rpc('daily.upsert', payload).then(function (r) {
+        if (!ok()) return staleDrop();
         if (!r || !r.ok) return r;
         const rec = r.data && r.data.record;
         try {
@@ -397,9 +414,11 @@ const installReal = function installReal() {
       return rpc('signals.list', params);
     },
     upsertMucus: function (tier, recordedDate) {
+      const ok = capAuth();
       const params = { tier: tier == null ? null : tier };
       if (typeof recordedDate === 'string' && recordedDate) params.recordedDate = recordedDate;
       return rpc('signals.upsertMucus', params).then(function (r) {
+        if (!ok()) return staleDrop();
         if (!r || !r.ok) return r;
         const rd =
           (r.data && r.data.signal && r.data.signal.recordedDate) ||
@@ -423,10 +442,12 @@ const installReal = function installReal() {
         }
         return A.hydrate().then(
           function () {
+            if (!ok()) return staleDrop();
             core.commit('api');
             return r;
           },
           function () {
+            if (!ok()) return staleDrop();
             core.commit('api');
             return r;
           }
@@ -441,9 +462,11 @@ const installReal = function installReal() {
       return rpc('signals.reportTimezone', { utcOffsetMinutes: off });
     },
     dismissTzPrompt: function (cycleStartToken) {
+      const ok = capAuth();
       return rpc('signals.dismissTzPrompt', {
         cycleStartToken: typeof cycleStartToken === 'string' ? cycleStartToken : ''
       }).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok && core.m && core.m.v2Meta) {
           core.m.v2Meta.tzJumpPrompt = null;
         }
@@ -477,15 +500,18 @@ const installReal = function installReal() {
   };
 
   // ---- backup.* (8)
-  function finishBackupImport(r) {
+  function finishBackupImport(r, ok) {
+    if (ok && !ok()) return staleDrop();
     if (!r || !r.ok) return r;
     return A.hydrate().then(
       function (h) {
+        if (ok && !ok()) return staleDrop();
         if (!h || !h.ok) A._hydrateNote = 'hydrate after import failed: ' + (h ? h.code : 'unknown');
         core.commit('api');
         return r;
       },
       function (e) {
+        if (ok && !ok()) return staleDrop();
         A._hydrateNote = 'hydrate after import failed: ' + (e && e.message ? e.message : String(e));
         core.commit('api');
         return r;
@@ -501,16 +527,22 @@ const installReal = function installReal() {
       return rpc('backup.exportCsv', {});
     },
     importJson: function (rawJson, allowAnomalies) {
+      const ok = capAuth();
       return rpc('backup.importJson', {
         rawJson: rawJson,
         allowAnomalies: !!allowAnomalies
-      }).then(finishBackupImport);
+      }).then(function (r) {
+        return finishBackupImport(r, ok);
+      });
     },
     importCsv: function (rawCsv, allowAnomalies) {
+      const ok = capAuth();
       return rpc('backup.importCsv', {
         rawCsv: rawCsv,
         allowAnomalies: !!allowAnomalies
-      }).then(finishBackupImport);
+      }).then(function (r) {
+        return finishBackupImport(r, ok);
+      });
     },
     listSnapshots: function () {
       return rpc('backup.listSnapshots', {});
@@ -562,8 +594,19 @@ const installReal = function installReal() {
 
   // ---- prefs.* (5) & legacy settings bridge
   A.prefs = {
-    getUi: function (opts) {
-      return rpc('prefs.getUi', {}, opts);
+    getUi: function (paramsOrOpts, maybeOpts) {
+      if (
+        paramsOrOpts &&
+        typeof paramsOrOpts === 'object' &&
+        Array.isArray(paramsOrOpts.systemLocales)
+      ) {
+        return rpc(
+          'prefs.getUi',
+          { systemLocales: paramsOrOpts.systemLocales },
+          maybeOpts
+        );
+      }
+      return rpc('prefs.getUi', {}, paramsOrOpts);
     },
     setUi: function (patch) {
       return rpc('prefs.setUi', patch || {});
@@ -572,13 +615,17 @@ const installReal = function installReal() {
       return rpc('prefs.setSystemLocales', { locales: Array.isArray(locales) ? locales : [] });
     },
     getDevice: function () {
+      const ok = capAuth();
       return rpc('prefs.getDevice', {}).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok && r.data) applyDevicePrefs(r.data);
         return r;
       });
     },
     setDevice: function (patch) {
+      const ok = capAuth();
       return rpc('prefs.setDevice', patch || {}).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok && r.data) applyDevicePrefs(r.data);
         return r;
       });
@@ -632,6 +679,9 @@ const installReal = function installReal() {
     },
     setDarkAppearance: function (isDark) {
       return rpc('window.setDarkAppearance', { isDark: !!isDark });
+    },
+    setBackInterceptEnabled: function (enabled) {
+      return rpc('window.setBackInterceptEnabled', { enabled: !!enabled });
     }
   };
 
@@ -661,14 +711,16 @@ const installReal = function installReal() {
     };
   }
 
-  function completeUnlock(r) {
+  function completeUnlock(r, epochOk) {
     const out = { ok: true, status: 200, data: r.data };
     return Promise.resolve()
       .then(function () {
+        if (epochOk && !epochOk()) return { ok: false, stale: true };
         return A.hydrate();
       })
       .then(
         function (h) {
+          if (epochOk && !epochOk()) return staleDrop();
           if (!h || !h.ok || (h.data && h.data.stale)) {
             out.stale = true;
             A._hydrateNote =
@@ -683,6 +735,7 @@ const installReal = function installReal() {
           return out;
         },
         function (e) {
+          if (epochOk && !epochOk()) return staleDrop();
           out.stale = true;
           A._hydrateNote =
             'hydrate after unlock failed: ' + (e && e.message ? e.message : String(e));
@@ -698,19 +751,23 @@ const installReal = function installReal() {
   A.auth = {
     state: authState,
     status: function () {
+      const ok = capEpoch();
       return rpc('vault.status', {}).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok && r.data) applyVaultStatus(r.data, { silent: BOOTSTRAP });
         return r;
       });
     },
     bootstrap: async function (systemLocales, opts) {
       BOOTSTRAP = true;
+      const ok = capEpoch();
       try {
         const params =
           Array.isArray(systemLocales) && systemLocales.length
             ? { systemLocales: systemLocales }
             : {};
         const r = await rpc('vault.bootstrap', params, opts);
+        if (!ok()) return staleDrop();
         if (!r || !r.ok || !r.data) {
           try {
             core._data.clearAllSensitiveState();
@@ -731,6 +788,7 @@ const installReal = function installReal() {
         applyVaultStatus(r.data, { silent: true });
         return E.success(200, Object.assign({}, r.data, { authed: !!AUTH.authed }));
       } catch (e) {
+        if (!ok()) return staleDrop();
         try {
           core._data.clearAllSensitiveState();
         } catch (_) {}
@@ -757,6 +815,7 @@ const installReal = function installReal() {
       AUTH.bootstrapError = null;
     },
     setup: function (nickname, passphrase, prior) {
+      const ok = capEpoch();
       const params = { nickname: nickname, passphrase: passphrase };
       if (prior && typeof prior === 'object') {
         if (typeof prior.typicalCycleDays === 'number' && isFinite(prior.typicalCycleDays)) {
@@ -771,16 +830,19 @@ const installReal = function installReal() {
         }
       }
       return rpc('vault.setup', params).then(function (r) {
+        if (!ok()) return staleDrop();
         if (!r || !r.ok) return r;
         applyVaultStatus(r.data, { alwaysProfile: true });
-        return completeUnlock(r);
+        return completeUnlock(r, ok);
       });
     },
     unlock: function (passphrase) {
+      const ok = capEpoch();
       return rpc('vault.unlock', { passphrase: passphrase }).then(function (r) {
+        if (!ok()) return staleDrop();
         if (!r || !r.ok) return r;
         applyVaultStatus(r.data, { alwaysProfile: true });
-        return completeUnlock(r);
+        return completeUnlock(r, ok);
       });
     },
     lock: function () {
@@ -793,11 +855,20 @@ const installReal = function installReal() {
       });
     },
     emergencyWipe: function (confirmationToken) {
-      const params = { confirm: true, confirmSteps: 5 };
-      if (typeof confirmationToken === 'string' && confirmationToken) {
-        params.confirmationToken = confirmationToken;
+      if (typeof confirmationToken !== 'string' || confirmationToken !== 'WIPE VAULT') {
+        return Promise.resolve(
+          E.fromBridge({
+            code: 'UNAUTHORIZED',
+            message: 'Confirmation token required for emergency wipe.',
+            field: 'confirmationToken'
+          })
+        );
       }
-      return rpc('vault.emergencyWipe', params).then(function (r) {
+      return rpc('vault.emergencyWipe', {
+        confirm: true,
+        confirmSteps: 5,
+        confirmationToken: confirmationToken
+      }).then(function (r) {
         if (r && r.ok) {
           if (typeof core._scrubOnLock === 'function') core._scrubOnLock('wipe');
           else signOut({ reason: 'wipe' });
@@ -809,16 +880,20 @@ const installReal = function installReal() {
       return rpc('vault.legacyCandidates', {});
     },
     migrateLegacy: function (userId, passphrase, cleanupPolicy) {
+      const ok = capEpoch();
       const params = { userId: userId, passphrase: passphrase };
       if (cleanupPolicy) params.cleanupPolicy = cleanupPolicy;
       return rpc('vault.migrateLegacy', params).then(function (r) {
+        if (!ok()) return staleDrop();
         if (!r || !r.ok) return r;
         if (r.data && r.data.status) applyVaultStatus(r.data.status, { alwaysProfile: true });
-        return completeUnlock(r);
+        return completeUnlock(r, ok);
       });
     },
     skipLegacyMigration: function () {
+      const ok = capEpoch();
       return rpc('vault.skipLegacyMigration', {}).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok && r.data) {
           applyVaultStatus(r.data, { silent: false });
           core.emit('auth', authState());
@@ -830,24 +905,39 @@ const installReal = function installReal() {
       return rpc('vault.onAppPaused', {});
     },
     onAppResumed: function () {
-      return rpc('vault.onAppResumed', {});
+      const ok = capEpoch();
+      return rpc('vault.onAppResumed', {}).then(function (r) {
+        if (r && r.ok && r.data && r.data.locked === true && ok() && AUTH.authed) {
+          if (typeof core._scrubOnLock === 'function') {
+            core._scrubOnLock(r.data.lockedByAutoTimeout ? 'auto_timeout' : 'manual');
+          } else {
+            signOut({ reason: r.data.lockedByAutoTimeout ? 'auto_timeout' : 'manual' });
+          }
+        }
+        return r;
+      });
     },
     getProfile: function () {
+      const ok = capAuth();
       return rpc('vault.getProfile', {}).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok && r.data) applyVaultProfile(r.data, false);
         return r;
       });
     },
     updateProfile: function (patch) {
+      const ok = capAuth();
       return rpc('vault.updateProfile', patch || {}).then(function (r) {
-        if (!r || !r.ok) return r;
+        if (!ok() || !r || !r.ok) return !ok() ? staleDrop() : r;
         if (r.data) applyVaultProfile(r.data, true);
         return A.hydrate().then(
           function () {
+            if (!ok()) return staleDrop();
             core.commit('api');
             return r;
           },
           function () {
+            if (!ok()) return staleDrop();
             core.commit('api');
             return r;
           }
@@ -858,22 +948,33 @@ const installReal = function installReal() {
       return A.auth.updateProfile(patch);
     },
     changePassphrase: function (currentPassphrase, newPassphrase) {
+      const ok = capAuth();
       return rpc('vault.changePassphrase', {
         currentPassphrase: currentPassphrase,
         newPassphrase: newPassphrase
+      }).then(function (r) {
+        if (!ok()) return staleDrop();
+        if (r && r.ok && r.data && typeof r.data.noPassphraseEnabled === 'boolean') {
+          AUTH.noPassphraseEnabled = r.data.noPassphraseEnabled;
+        }
+        return r;
       });
     },
     enableNoPassphrase: function (currentPassphrase, riskAck) {
+      const ok = capAuth();
       return rpc('vault.enableNoPassphrase', {
         currentPassphrase: currentPassphrase,
         riskAck: riskAck
       }).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok) AUTH.noPassphraseEnabled = true;
         return r;
       });
     },
     disableNoPassphrase: function () {
+      const ok = capAuth();
       return rpc('vault.disableNoPassphrase', {}).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok) AUTH.noPassphraseEnabled = false;
         return r;
       });
@@ -888,7 +989,9 @@ const installReal = function installReal() {
       });
     },
     ackCorruptionNotice: function () {
+      const ok = capAuth();
       return rpc('vault.ackCorruptionNotice', {}).then(function (r) {
+        if (!ok()) return staleDrop();
         if (r && r.ok) AUTH.pendingCorruptionNotice = null;
         return r;
       });

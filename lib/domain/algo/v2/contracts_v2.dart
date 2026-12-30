@@ -6,7 +6,6 @@
 import 'dart:typed_data';
 
 import 'package:periodiq/core/calendar_date.dart';
-import 'package:periodiq/core/py_math.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/adaptive_model_state.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/features_v1.dart';
 import 'package:periodiq/domain/algo/signal_value.dart';
@@ -302,18 +301,15 @@ final class MultiModalPredictionContext {
     this.extraSignals,
   });
 
-  bool _cycleLengthCrossesReferenceDate(CycleV2 c) {
-    final len = c.cycleLength;
-    if (len == null) return false;
-    return c.periodStart.plusDays(PyMath.roundHalfEven(len)) > referenceDate;
-  }
-
   /// Returns `true` if ANY cycle or optional signal contains data strictly after [referenceDate].
+  ///
+  /// Note (`ML2-001` / `SEAM2-004`): `cycleLength` is a backward-looking interval
+  /// (`periodStart[i] - periodStart[i - 1]`), so it is already realized once
+  /// `cycle.periodStart <= referenceDate`.
   bool get hasFutureLeakage {
     for (final c in cycles) {
       if (c.periodStart > referenceDate) return true;
       if (c.periodEnd != null && c.periodEnd! > referenceDate) return true;
-      if (_cycleLengthCrossesReferenceDate(c)) return true;
     }
     for (final r in dailyRecords) {
       if (r.recordDate > referenceDate) return true;
@@ -347,16 +343,13 @@ final class MultiModalPredictionContext {
     for (final c in cycles) {
       if (c.periodStart > referenceDate) continue;
       final clearEnd = c.periodEnd != null && c.periodEnd! > referenceDate;
-      final clearLen = _cycleLengthCrossesReferenceDate(c);
-      if (!clearEnd && !clearLen) {
+      if (!clearEnd) {
         keptCycles.add(c);
       } else {
         keptCycles.add(
           c.copyWith(
-            clearPeriodEnd: clearEnd,
-            clearPeriodDays: clearEnd,
-            clearCycleLength: clearLen,
-            isAnomalous: clearLen ? false : c.isAnomalous,
+            clearPeriodEnd: true,
+            clearPeriodDays: true,
           ),
         );
       }

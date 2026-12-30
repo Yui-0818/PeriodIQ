@@ -133,6 +133,15 @@ abstract final class AlgoBayesian {
   }) =>
       1.0 / (1.0 + n / k);
 
+  /// Legacy incremental helper retained for frozen `stat-v1` golden-vector
+  /// parity (no live production callers).
+  ///
+  /// Filters illegal/non-finite entries from [CurrentModelParams.cycleLengths],
+  /// sanitizes non-finite model parameters when returning preserved state, and
+  /// avoids pulling the prediction anchor backward on negative intervals.
+  /// Positive hard-invalid intervals (`5`, `95`, etc.) continue to echo
+  /// [currentParams] verbatim on `modelParams` to preserve `0/13` drift on
+  /// `on_new_cycle_added` golden vectors.
   static OnNewCycleResult onNewCycleAdded({
     required CalendarDate newStart,
     required CalendarDate? prevStart,
@@ -141,7 +150,7 @@ abstract final class AlgoBayesian {
     final int? cycleLength =
         prevStart == null ? null : PyMath.daysBetween(prevStart, newStart);
 
-    final historicalCycles = currentParams.cycleLengths;
+    final historicalCycles = AlgoStats.legalCycles(currentParams.cycleLengths);
     var isAnomalous = false;
     var isHardInvalid = false;
 
@@ -164,13 +173,13 @@ abstract final class AlgoBayesian {
     final UpdatedModelParams newModelParams;
     if (cycleLength == null || isHardInvalid) {
       newModelParams = UpdatedModelParams(
-        meanCycle: currentParams.meanCycle,
-        stdCycle: currentParams.stdCycle,
+        meanCycle: _finiteOr(currentParams.meanCycle, AlgoConfig.priorMean),
+        stdCycle: _finiteOr(currentParams.stdCycle, AlgoConfig.priorStd),
         nRecords: currentParams.nRecords,
-        emaCycle: currentParams.emaCycle,
-        priorMean: currentParams.priorMean,
-        priorStd: currentParams.priorStd,
-        priorWeight: currentParams.priorWeight,
+        emaCycle: _finiteOr(currentParams.emaCycle, AlgoConfig.priorMean),
+        priorMean: _finiteOr(currentParams.priorMean, AlgoConfig.priorMean),
+        priorStd: _finiteOr(currentParams.priorStd, AlgoConfig.priorStd),
+        priorWeight: _finiteOr(currentParams.priorWeight, 1.0),
       );
     } else {
       final prevEma = AlgoStats.replayEma(allCycles, excludeLast: true);
@@ -190,8 +199,12 @@ abstract final class AlgoBayesian {
       );
     }
 
+    final anchorStart =
+        (cycleLength != null && cycleLength < 0 && prevStart != null)
+            ? prevStart
+            : newStart;
     final prediction = AlgoStats.predictNextPeriod(
-      lastPeriodStart: newStart,
+      lastPeriodStart: anchorStart,
       cycleLengths: allCycles,
       prevEma: AlgoStats.replayEma(allCycles, excludeLast: true),
     );
@@ -204,4 +217,7 @@ abstract final class AlgoBayesian {
       cycleLength: cycleLength,
     );
   }
+
+  static double _finiteOr(double value, double fallback) =>
+      value.isFinite ? value : fallback;
 }

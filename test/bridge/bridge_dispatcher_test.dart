@@ -49,6 +49,7 @@ final class _RecordingWindowController implements WindowController {
 
   bool _isMaximized = false;
   bool? lastDarkAppearance;
+  bool? lastBackInterceptEnabled;
   WindowCloseAction? lastCloseAction;
   final List<WindowCloseAction> closeActionHistory = <WindowCloseAction>[];
   String? lastTrayLocale;
@@ -72,6 +73,8 @@ final class _RecordingWindowController implements WindowController {
   void emitTrayHidden(bool hidden) => _trayHiddenCtrl.add(hidden);
 
   void emitTrayLock() => _trayLockCtrl.add(null);
+
+  void emitSystemResume() => _systemResumesCtrl.add(null);
 
   void emitMaximized(bool maximized) {
     _isMaximized = maximized;
@@ -108,6 +111,11 @@ final class _RecordingWindowController implements WindowController {
   @override
   Future<void> setDarkAppearance(bool isDark) async {
     lastDarkAppearance = isDark;
+  }
+
+  @override
+  Future<void> setBackInterceptEnabled(bool enabled) async {
+    lastBackInterceptEnabled = enabled;
   }
 
   @override
@@ -693,6 +701,7 @@ void main() {
         <String, Object?>{
           'currentPassphrase': secretPass,
           'riskAck': <String, Object?>{
+            'understoodLocalDiskExposure': true,
             'acknowledgedPhrase':
                 NoPassphraseRiskAck.enConfirmationPhrase,
           },
@@ -876,14 +885,29 @@ void main() {
 
       final BridgeResponse badEmergency = await h.call(
         'vault.emergencyWipe',
-        <String, Object?>{'confirm': true, 'confirmSteps': 4},
+        <String, Object?>{
+          'confirm': true,
+          'confirmSteps': 4,
+          'confirmationToken': 'WIPE VAULT',
+        },
       );
       expect(badEmergency.ok, isFalse);
       expect(badEmergency.error?.code, BridgeErrorCode.validationError);
 
-      final BridgeResponse goodEmergency = await h.call(
+      final BridgeResponse missingToken = await h.call(
         'vault.emergencyWipe',
         <String, Object?>{'confirm': true, 'confirmSteps': 5},
+      );
+      expect(missingToken.ok, isFalse);
+      expect(missingToken.error?.code, BridgeErrorCode.validationError);
+
+      final BridgeResponse goodEmergency = await h.call(
+        'vault.emergencyWipe',
+        <String, Object?>{
+          'confirm': true,
+          'confirmSteps': 5,
+          'confirmationToken': 'WIPE VAULT',
+        },
       );
       expect(goodEmergency.ok, isTrue);
       expect(h.container.read(vaultSessionProvider).vaultState, VaultState.uninitialized);
@@ -978,6 +1002,12 @@ void main() {
         'periodEnd': '2026-10-17',
       });
       expect(upd1.ok, isTrue);
+      // BRG-015: omitted `note` must preserve existing cycle note.
+      expect(
+        ((upd1.result! as Map<String, Object?>)['cycle']!
+            as Map<String, Object?>)['note'],
+        'oct',
+      );
 
       // daily.upsert, daily.get, daily.list, daily.delete + gates
       final BridgeResponse badWindow = await h.call('daily.upsert', <String, Object?>{
@@ -1119,14 +1149,46 @@ void main() {
       final BridgeResponse riskOk = await h.call('vault.enableNoPassphrase', <String, Object?>{
         'currentPassphrase': 'new-secure-passphrase-2',
         'riskAck': <String, Object?>{
+          'understoodLocalDiskExposure': true,
           'acknowledgedPhrase': NoPassphraseRiskAck.zhCnConfirmationPhrase,
         },
       });
       expect(riskOk.ok, isTrue);
 
-      // Hosted DEK auto-unlock via bootstrap on fresh container/dispatcher
+      // BRG-006: manual lock in same process must NOT be overridden by bootstrap.
       await h.call('vault.lock');
-      final BridgeResponse bootHosted = await h.call('vault.bootstrap');
+      final BridgeResponse reBootSame = await h.call('vault.bootstrap');
+      expect(reBootSame.ok, isTrue);
+      expect(
+        (reBootSame.result! as Map<String, Object?>)['vaultState'],
+        'locked',
+      );
+
+      // Hosted DEK auto-unlock via bootstrap on a genuinely fresh container/dispatcher.
+      final ProviderContainer freshContainer = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(h.getNow),
+          kdfIterationsProvider.overrideWithValue(1000),
+          pbkdf2EngineProvider.overrideWithValue(const PureDartPbkdf2Engine()),
+          appStoragePathsProvider.overrideWithValue(h.storagePaths),
+          secureStoreProvider.overrideWithValue(h.secureStore),
+          windowControllerProvider.overrideWithValue(_RecordingWindowController()),
+          reminderServiceProvider.overrideWithValue(MemoryReminderService()),
+          fileIoServiceProvider.overrideWithValue(MemoryFileIoService()),
+          tiltSensorServiceProvider
+              .overrideWithValue(const NoopTiltSensorService()),
+          appInfoProvider
+              .overrideWithValue(const FixedAppInfoProvider('9.9.9-test')),
+        ],
+      );
+      final BridgeDispatcher freshDispatcher = BridgeDispatcher(freshContainer);
+      addTearDown(() async {
+        await freshDispatcher.dispose();
+        freshContainer.dispose();
+      });
+      final BridgeResponse bootHosted = await freshDispatcher.dispatch(
+        const BridgeRequest(id: 'fresh-boot', method: 'vault.bootstrap'),
+      );
       expect(bootHosted.ok, isTrue);
       expect(
         (bootHosted.result! as Map<String, Object?>)['vaultState'],
@@ -1137,8 +1199,12 @@ void main() {
         isTrue,
       );
 
-      final BridgeResponse disableNopass =
-          await h.call('vault.disableNoPassphrase');
+      final BridgeResponse disableNopass = await freshDispatcher.dispatch(
+        const BridgeRequest(
+          id: 'fresh-disable',
+          method: 'vault.disableNoPassphrase',
+        ),
+      );
       expect(disableNopass.ok, isTrue);
       expect(
         (disableNopass.result! as Map<String, Object?>)['noPassphraseEnabled'],
@@ -1174,7 +1240,8 @@ void main() {
           (expCsv.result! as Map<String, Object?>)['content']! as String;
       expect(exportedCsvText.contains(secretJournal), isFalse);
 
-      // G1-G5 anomaly payload (G1 short cycle, G3 median deviation, G4 large gap, G5 long period)
+      // G1-G5 non-overlapping anomaly payload (SEAM2-007):
+      // G4 gap (>90d), G1 (>90d & <7d), G3 (deviation), G5 (period_days = 15).
       final String anomalousJson = jsonEncode(<String, Object?>{
         'cycles': <Map<String, Object?>>[
           <String, Object?>{
@@ -1195,9 +1262,14 @@ void main() {
             'period_end': '2025-08-15',
           },
           <String, Object?>{
-            // G1 (<7d)
-            'period_start': '2025-08-05',
-            'period_end': '2025-08-06',
+            // Non-overlapping short cycle followed by <7d gap (G1)
+            'period_start': '2025-09-01',
+            'period_end': '2025-09-02',
+          },
+          <String, Object?>{
+            // Non-overlapping G1 (<7d gap from 2025-09-01)
+            'period_start': '2025-09-05',
+            'period_end': '2025-09-06',
           },
         ],
         'predictions': <Object?>[],
@@ -1218,7 +1290,7 @@ void main() {
           .toSet();
       expect(seenAnomalyCodes, containsAll(<String>['G1', 'G3', 'G4', 'G5']));
 
-      // G2 anomaly check (future date)
+      // Future cycle date is hard-rejected as INVALID_IMPORT before anomaly gate.
       final BridgeResponse g2Blocked = await h.call(
         'backup.importJson',
         <String, Object?>{
@@ -1234,15 +1306,7 @@ void main() {
         },
       );
       expect(g2Blocked.ok, isFalse);
-      expect(g2Blocked.error?.code, BridgeErrorCode.dataAnomaly);
-      final List<Object?> g2Details =
-          g2Blocked.error!.details! as List<Object?>;
-      expect(
-        g2Details
-            .cast<Map<String, Object?>>()
-            .any((Map<String, Object?> m) => m['code'] == 'G2'),
-        isTrue,
-      );
+      expect(g2Blocked.error?.code, BridgeErrorCode.invalidImport);
 
       // allowAnomalies: true overrides anomaly gate
       final BridgeResponse allowedImport = await h.call(
@@ -1255,7 +1319,7 @@ void main() {
       expect(allowedImport.ok, isTrue);
       expect(
         (allowedImport.result! as Map<String, Object?>)['cyclesCount'],
-        5,
+        6,
       );
 
       // CSV import (with G5 anomaly blocked then allowed)

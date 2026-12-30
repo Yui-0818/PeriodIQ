@@ -113,6 +113,10 @@ class WindowsWindowController implements WindowController {
       _invokeVoid('setDarkAppearance', isDark);
 
   @override
+  Future<void> setBackInterceptEnabled(bool enabled) =>
+      _invokeVoid('setBackInterceptEnabled', enabled);
+
+  @override
   Future<void> setCloseAction(WindowCloseAction action) =>
       _invokeVoid('setCloseAction', action.wireValue);
 

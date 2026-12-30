@@ -187,12 +187,14 @@ function boot_ins(core, PG) {
     }
   };
   const fmtBpm = v => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
+  const fmtMedian = v => (fin(v) ? v.toFixed(1) : null);
 
   function read() {
     const S = core.stats() || {},
       ok = a => (Array.isArray(a) ? a.filter(fin) : []),
       iv = ok(S.iv),
       st = ok(S.starts),
+      validIntervals = Array.isArray(S.validIntervals) ? S.validIntervals : [],
       tot = Math.max(0, nz(S.total) ?? st.length),
       cn = Math.max(0, nz(S.complete) ?? iv.length),
       has = cn > 0,
@@ -200,6 +202,7 @@ function boot_ins(core, PG) {
       mx = iv.length ? Math.max(...iv) : null;
     return {
       iv,
+      validIntervals,
       starts: st,
       total: tot,
       complete: cn,
@@ -232,36 +235,16 @@ function boot_ins(core, PG) {
         }
       });
     } else {
-      const seenActual = new Set();
       preds.forEach(p => {
         if (!p || p.actualDate == null) return;
         const pn = core._data.un(p.predictedDate),
           an = core._data.un(p.actualDate);
         if (pn != null && an != null) {
           errors.push(an - pn);
-          seenActual.add(an);
         } else if (fin(p.errorDays)) {
           errors.push(p.errorDays);
-          if (an != null) seenActual.add(an);
         }
       });
-      if (errors.length < 5) {
-        const starts = (st.starts || []).slice().sort((a, b) => a - b);
-        for (let i = 2; i < starts.length; i++) {
-          const gap = starts[i] - starts[i - 1];
-          if (gap < 7 || gap > 90) continue;
-          if (seenActual.has(starts[i])) continue;
-          const prior = starts.slice(0, i),
-            iv = prior
-              .slice(1)
-              .map((s, j) => s - prior[j])
-              .filter(x => x >= 7 && x <= 90);
-          if (!iv.length) continue;
-          const avg = Math.round(iv.reduce((a, b) => a + b, 0) / iv.length),
-            pred = starts[i - 1] + avg;
-          errors.push(starts[i] - pred);
-        }
-      }
     }
     const scored = errors.length,
       abs = errors.map(Math.abs).sort((a, b) => a - b),
@@ -270,19 +253,21 @@ function boot_ins(core, PG) {
           ? abs[(abs.length - 1) / 2]
           : (abs[abs.length / 2 - 1] + abs[abs.length / 2]) / 2
         : null,
-      median = exactMedian != null ? Math.round(exactMedian) : null,
+      median = fmtMedian(exactMedian),
       status = scored >= 10 ? 'stable' : scored >= 5 ? 'provisional' : 'collecting',
       spread = st.iv && st.iv.length ? Math.max(...st.iv) - Math.min(...st.iv) : 0,
+      today = core.m.TODAY,
       cp = snap && snap.currentFuturePrediction ? snap.currentFuturePrediction : null,
-      cpPred = cp && cp.predictedDate ? core._data.un(cp.predictedDate) : null,
-      cpLo = cp && cp.predictedStartLower ? core._data.un(cp.predictedStartLower) : null,
-      cpHi = cp && cp.predictedStartUpper ? core._data.un(cp.predictedStartUpper) : null,
+      rawCpPred = cp && cp.predictedDate ? core._data.un(cp.predictedDate) : null,
+      cpPred = rawCpPred != null && rawCpPred > today ? rawCpPred : null,
+      rawCpLo = cp && cp.predictedStartLower ? core._data.un(cp.predictedStartLower) : null,
+      rawCpHi = cp && cp.predictedStartUpper ? core._data.un(cp.predictedStartUpper) : null,
+      validCpWin = rawCpLo != null && rawCpHi != null && rawCpLo > today && rawCpHi >= rawCpLo,
       c = core.cycleNow() || {},
-      ns = cpPred != null ? cpPred : c.ns,
-      W =
-        cpLo != null && cpHi != null
-          ? { s: cpLo, e: cpHi }
-          : (core.m.seg.pred || []).find(w => w.s > core.m.TODAY) || null,
+      ns = cpPred != null ? cpPred : (c.ns != null && c.ns > today ? c.ns : null),
+      W = validCpWin
+        ? { s: rawCpLo, e: rawCpHi }
+        : (core.m.seg.pred || []).find(w => w.s > today) || null,
       nextDate = fin(ns) ? fd(ns, { month: 'short', day: 'numeric' }) : '',
       nextWindow = W ? fd(W.s, { month: 'short', day: 'numeric' }) + '–' + fd(W.e, { month: 'short', day: 'numeric' }) : '',
       conf = nextDate ? (scored < 5 ? t('ins.confSmall') : spread <= 2 ? t('ins.confSteady') : t('ins.confVar')) : '';
@@ -345,6 +330,15 @@ function boot_ins(core, PG) {
             : delta > 0
               ? t('ins.rhrDeltaPos', { v: Math.abs(delta).toFixed(1) })
               : t('ins.rhrDeltaNeg', { v: Math.abs(delta).toFixed(1) });
+    let rhrY0 = Math.max(30, Math.floor(loV - pad)),
+      rhrY1 = Math.min(180, Math.ceil(hiV + pad));
+    if (rhrY1 < rhrY0 + 2) {
+      if (rhrY0 + 2 <= 180) rhrY1 = rhrY0 + 2;
+      else {
+        rhrY1 = 180;
+        rhrY0 = 178;
+      }
+    }
     return {
       has: true,
       pts,
@@ -359,8 +353,8 @@ function boot_ins(core, PG) {
       maxStr,
       delta,
       deltaTxt,
-      y0: Math.max(30, Math.floor(loV - pad)),
-      y1: Math.min(180, Math.ceil(hiV + pad)),
+      y0: rhrY0,
+      y1: rhrY1,
       periodDays,
       ovDay
     };
@@ -556,7 +550,8 @@ function boot_ins(core, PG) {
           ? String(Q.shortest)
           : `${Q.shortest}–${Q.longest}`
         : null;
-    const accTxt = fc && fin(fc.exactMedian) ? `±${fc.exactMedian.toFixed(1)}` : null;
+    const medStr = fc ? fmtMedian(fc.exactMedian) : null;
+    const accTxt = medStr != null ? `±${medStr}` : null;
 
     return [
       {
@@ -604,7 +599,7 @@ function boot_ins(core, PG) {
         v: null,
         txt: accTxt,
         isSpan: true,
-        unit: accTxt ? t(core.i18n.plural(Math.max(1, Math.round(fc.exactMedian)), 'ui.dayW')) : '',
+        unit: accTxt ? t(core.i18n.plural(Math.round(fc.exactMedian), 'ui.dayW')) : '',
         ok: !!accTxt,
         k: tOpt('ins.sAccK'),
         g: () => meridianGlyph(fc ? fc.exactMedian : null),
@@ -1500,7 +1495,8 @@ function boot_ins(core, PG) {
   const traceBtn = $('#x-trace-btn'),
     traceBody = $('#x-trace-body');
   let liveTrace = null,
-    liveDiag = null;
+    liveDiag = null,
+    traceReqToken = 0;
 
   const isDiagObj = v => !!(v && typeof v === 'object' && !Array.isArray(v));
   const fmtTrim = v => (typeof v === 'string' && v.trim() ? v.trim() : '');
@@ -2022,10 +2018,8 @@ function boot_ins(core, PG) {
       cs = nz(c.cs),
       ns = nz(c.ns),
       ln = fin(c.len) && c.len > 0 ? c.len : cs != null && ns != null && ns > cs ? ns - cs : 0,
-      k0 = Math.max(0, ni - 3),
       k0c = Math.max(0, ni - 5),
       base = ni ? st[k0c] : 0,
-      runs = (m.M && m.M.runs) || [],
       plot = n > 1 && ni > 1,
       pn = cw(n, 'ui.cycleW'),
       spd = Q.shortest != null && Q.longest != null ? Math.max(0, Q.longest - Q.shortest) : 0,
@@ -2046,7 +2040,14 @@ function boot_ins(core, PG) {
     state.AV = AV;
     state.NC = n;
     RG = [];
-    for (let k = k0 + 1; k <= ni; k++) RG.push({ len: iv[k - 1], per: runs[k - 1] || Q.avgPer || 0 });
+    const validVi = Array.isArray(Q.validIntervals) ? Q.validIntervals : [];
+    const viStart = Math.max(0, validVi.length - 3);
+    for (let k = viStart; k < validVi.length; k++) {
+      const v = validVi[k];
+      if (v && fin(v.len)) {
+        RG.push({ len: v.len, per: fin(v.per) && v.per > 0 ? v.per : Q.avgPer || 0 });
+      }
+    }
     RG.cd = cd;
     RG.open = !ln;
     RG.cur = cd ? Math.max(cd, ln || AV || state.T1) : 0;
@@ -2153,7 +2154,7 @@ function boot_ins(core, PG) {
           : n == 1 && iv.length
             ? [t('ins.em3T'), t('ins.em3S', { n: iv[0], d: plw(iv[0], 'ui.dayW') })]
             : [t('ins.emT'), t('ins.emS4')];
-      xe.innerHTML = emSvg + `<b>${em[0]}</b>`;
+      xe.innerHTML = emSvg + `<b>${esc(em[0])}</b>`;
       xe.hidden = false;
       tip.classList.add('x-off');
       cv.removeAttribute('tabindex');
@@ -2239,9 +2240,17 @@ function boot_ins(core, PG) {
     set('[data-fc=next-date]', nextDate);
     set('[data-fc=next-window]', nextWindow);
     set('[data-fc=confidence]', conf);
-    set('[data-fc=confidence-reason]', conf ? t('ins.confReason', { n: st.complete || 0, s: spread }) : '');
+    const compN = st.complete || 0;
+    const confReason = !conf
+      ? ''
+      : compN === 0
+        ? t('ins.confReasonZero')
+        : compN === 1
+          ? t('ins.confReasonOne')
+          : t('ins.confReason', { n: compN, s: spread });
+    set('[data-fc=confidence-reason]', confReason);
     set('[data-fc=scored]', String(scored));
-    set('[data-fc=median-error]', median == null ? '—' : String(median));
+    set('[data-fc=median-error]', median == null ? '—' : median);
 
     const byRow = { 1: [], 3: [], 5: [], 7: [] };
     errors.forEach(e => {
@@ -2435,9 +2444,15 @@ function boot_ins(core, PG) {
     rectDirty = true;
     const loc = core.i18n.locale();
     if (core.api.analysis && typeof core.api.analysis.trace === 'function') {
+      const reqTok = ++traceReqToken;
+      const isValid =
+        core._data && typeof core._data.captureAuthGuard === 'function'
+          ? core._data.captureAuthGuard()
+          : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
       core.api.analysis
         .trace(loc)
         .then(r => {
+          if (reqTok !== traceReqToken || !isValid()) return;
           if (r && r.ok && r.data) {
             liveTrace = r.data.trace || null;
             if (isDiagObj(r.data.traceDiagnostics)) liveDiag = r.data.traceDiagnostics;
@@ -2504,6 +2519,52 @@ function boot_ins(core, PG) {
     root.style.setProperty('--hp', '0');
     rectDirty = true;
     rectUntil = state.now + 0.6;
+  }
+
+  function scrubLock() {
+    traceReqToken++;
+    six = [];
+    RG = [];
+    state.CH = [];
+    state.RHR.pts = [];
+    state.rhrMiniKey = '';
+    scrubTraceDrawer();
+    closeRhrPop(true);
+    closeV2Notes(true);
+    if (sixBox) {
+      while (nodes.length) {
+        const dead = nodes.pop();
+        dead.remove();
+      }
+      sixBox.querySelectorAll('.nd').forEach(el => el.remove());
+      sixBox.dataset.stars = '0';
+    }
+    PG.querySelectorAll('#big,#capt,#h1t,#h1s,#h1k,#cet,#cht,#cap,#nxl,#nxt,#mkt,#ntk,#nl1,#nl2,#srct,#rhr-ht,#rhr-strip,#rhr-t1,#rhr-t2,#rhr-cap,#x-trace-body,#ins-v2-notes').forEach(el => {
+      el.textContent = '';
+    });
+    PG.querySelectorAll(
+      '#x-forecast [data-fc=mode], #x-forecast [data-fc=next-date], #x-forecast [data-fc=next-window], #x-forecast [data-fc=confidence], #x-forecast [data-fc=confidence-reason], #x-forecast [data-fc=scored], #x-forecast [data-fc=median-error], #x-forecast [data-fc=hit], #x-forecast [data-fc=status], #x-forecast [data-fc=dots]'
+    ).forEach(el => {
+      el.textContent = '';
+    });
+    ['#chart', '#rhr-chart'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.removeAttribute('aria-label');
+    });
+    [sky, hb, hf, cv, rhrCv, rhrMiniCv].forEach(c => {
+      if (c && c.getContext) {
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, c.width, c.height);
+        }
+      }
+    });
+    if (state.chart && typeof state.chart.resetRhr === 'function') state.chart.resetRhr(true);
+    resetView();
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('ins', scrubLock);
   }
 
   return {

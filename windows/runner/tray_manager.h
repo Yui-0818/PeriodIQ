@@ -10,7 +10,10 @@
 #include <shellapi.h>
 
 #include <functional>
+#include <memory>
 #include <string>
+
+#include "core/modal_guard.h"
 
 enum class TrayAction {
   kShow,
@@ -30,7 +33,8 @@ class TrayManager {
   static constexpr wchar_t kWakeMessageName[] =
       L"PeriodIQ.v4.WakeExistingWindow";
 
-  TrayManager();
+  explicit TrayManager(
+      std::shared_ptr<piq_win::ModalGuard> modal_guard = nullptr);
   ~TrayManager();
 
   TrayManager(const TrayManager&) = delete;
@@ -38,6 +42,7 @@ class TrayManager {
 
   bool Initialize(HWND hwnd);
   void Destroy();
+  bool is_initialized() const noexcept { return icon_added_; }
 
   void SetLocale(const std::string& locale_code);
   bool ShowNotification(const std::string& title_utf8,
@@ -49,10 +54,11 @@ class TrayManager {
  private:
   bool AddIcon();
   void ShowContextMenu(const std::function<void(TrayAction)>& on_action);
-  static std::wstring Utf8ToWide(const std::string& utf8);
 
+  std::shared_ptr<piq_win::ModalGuard> modal_guard_;
   HWND hwnd_ = nullptr;
   HICON icon_ = nullptr;
+  bool owns_icon_ = false;
   UINT taskbar_created_msg_ = 0;
   bool icon_added_ = false;
 

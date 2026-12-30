@@ -256,12 +256,24 @@ const PIQPerf = (() => {
     }
   };
 
+  const cancelPendingReads = () => {
+    if (readRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(readRaf);
+    }
+    readRaf = 0;
+    for (let i = 0; i < readKeys.length; i++) {
+      readFns[readKeys[i]] = null;
+    }
+    readKeys.length = 0;
+  };
+
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         transitioning = false;
         lastTs = 0;
         clearExpand();
+        cancelPendingReads();
       }
     });
   }
@@ -283,7 +295,8 @@ const PIQPerf = (() => {
     resetClock,
     report,
     reset,
-    scheduleRead
+    scheduleRead,
+    cancelPendingReads
   };
 })();
 

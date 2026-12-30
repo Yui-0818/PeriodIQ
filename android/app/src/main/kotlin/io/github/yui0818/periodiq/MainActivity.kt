@@ -19,11 +19,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -33,6 +35,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebMessagePortCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -41,8 +45,11 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
@@ -50,22 +57,35 @@ import java.security.SecureRandom
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
-import androidx.webkit.WebMessageCompat
-import androidx.webkit.WebMessagePortCompat
-import org.json.JSONObject
 
 class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
     companion object {
         private const val TAG = "PIQ_ANDROID"
         private const val ORIGIN = "https://appassets.androidplatform.net"
+        private const val HOST = "appassets.androidplatform.net"
         private const val PATH_WWW = "/www/"
+        private const val PATH_FAVICON = "/favicon.ico"
         private const val BRIDGE_CHANNEL = "io.github.yui0818.periodiq/bridge"
+        private const val WINDOW_CHANNEL = "io.github.yui0818.periodiq/window"
         private const val JS_BRIDGE_NAME = "PIQBridge"
         private const val MAX_PENDING_RPC = 64
+        private const val MAX_RAW_RPC_UTF8_BYTES = 32 * 1024 * 1024
+        private const val MAX_UI_PREFS_BYTES = 64 * 1024
         private val ALLOWED_LOCALES = setOf("zh-CN", "en", "es")
-        private val NO_STORE = mapOf("Cache-Control" to "no-store, no-cache, must-revalidate")
+        private val VALID_THEME_SLUG = Regex("^[a-z0-9_-]{1,32}$")
+        private val RESERVED_THEME_SLUGS = setOf("__proto__", "constructor", "prototype")
+        private val SECURITY_HEADERS = mapOf(
+            "Cache-Control" to "no-store, no-cache, must-revalidate",
+            "X-Content-Type-Options" to "nosniff",
+            "Content-Security-Policy" to
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+                "img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; " +
+                "frame-ancestors 'none'; child-src 'none'; object-src 'none'; media-src 'none'; " +
+                "worker-src 'none'; base-uri 'none'; form-action 'none'",
+        )
     }
 
     private data class BootUiPrefs(
@@ -78,16 +98,19 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         val right: Int,
         val bottom: Int,
         val left: Int,
+        val imeBottom: Int,
         val imeVisible: Boolean,
     )
 
     private data class PendingRpc(
         val rawJson: String,
         val reqId: String?,
+        val navEpochSnapshot: Long,
     )
 
     private var flutterEngine: FlutterEngine? = null
     private var bridgeChannel: MethodChannel? = null
+    private var windowChannel: MethodChannel? = null
     private var secureStoreHandler: SecureStoreHandler? = null
     private var storagePathsHandler: StoragePathsHandler? = null
     private var pbkdf2Handler: Pbkdf2Handler? = null
@@ -99,6 +122,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
     private lateinit var rootView: FrameLayout
     private lateinit var webView: WebView
+    private lateinit var privacyCurtainView: View
     private lateinit var assetLoader: WebViewAssetLoader
     private lateinit var backCallback: OnBackPressedCallback
 
@@ -107,7 +131,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private val bridgeToken: String = ByteArray(16).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
     private val bridgeTokenBytes: ByteArray = bridgeToken.toByteArray(Charsets.UTF_8)
+    private val navEpoch = AtomicLong(0L)
 
+    private var useWebMessageListener: Boolean = false
     private var bridgeReady: Boolean = false
     private var pageLoaded: Boolean = false
     private var currentPageUrl: String = ""
@@ -131,6 +157,12 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // AND-001 Layer 2 (API 33+): disable Recents task-switcher snapshots without
+        // blocking user manual screenshots or foreground screen recording.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        }
+
         val bootPrefs = readBootUiPrefsSync()
         lastNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val systemDark = lastNightMode == Configuration.UI_MODE_NIGHT_YES
@@ -151,6 +183,23 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+
+        // AND-001 Layer 3: pure monochrome privacy curtain above WebView (zero wordmark).
+        privacyCurtainView = View(this).apply {
+            setBackgroundColor(if (currentIsDark) Color.BLACK else Color.WHITE)
+            elevation = 100f
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+        }
+        rootView.addView(
+            privacyCurtainView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
         applyHostThemeSurface(currentIsDark)
 
         startHeadlessEngine()
@@ -160,7 +209,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         configureWebView(bootPrefs, systemDark)
         registerBackDispatcher()
 
-        pendingNavTarget = extractNavTarget(intent)
+        pendingNavTarget = extractAndConsumeNavTarget(intent)
         webView.loadUrl("$ORIGIN${PATH_WWW}index.html")
     }
 
@@ -245,6 +294,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         if (::webView.isInitialized) {
             webView.setBackgroundColor(bgColor)
         }
+        if (::privacyCurtainView.isInitialized) {
+            privacyCurtainView.setBackgroundColor(bgColor)
+        }
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = !isDark
         controller.isAppearanceLightNavigationBars = !isDark
@@ -272,11 +324,42 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         val channel = MethodChannel(messenger, BRIDGE_CHANNEL)
         channel.setMethodCallHandler(this)
         bridgeChannel = channel
+
+        val winChannel = MethodChannel(messenger, WINDOW_CHANNEL)
+        winChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setBackInterceptEnabled" -> {
+                    val enabled = when (val arg = call.arguments) {
+                        is Boolean -> arg
+                        is Map<*, *> -> arg["enabled"] == true
+                        else -> false
+                    }
+                    setBackInterceptEnabled(enabled)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        windowChannel = winChannel
+
         flutterEngine = engine
 
         engine.dartExecutor.executeDartEntrypoint(
             DartExecutor.DartEntrypoint.createDefault(),
         )
+    }
+
+    private fun setBackInterceptEnabled(enabled: Boolean) {
+        val apply = {
+            if (::backCallback.isInitialized) {
+                backCallback.isEnabled = enabled
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply()
+        } else {
+            mainHandler.post(apply)
+        }
     }
 
     private fun setupInsets() {
@@ -290,7 +373,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             val bottom = ceil(bars.bottom / density).toInt()
             val left = ceil(bars.left / density).toInt()
             val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
-            val state = InsetsState(top, right, bottom, left, imeVisible)
+            val imePx = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val imeBottom = if (imePx > 0) ceil(imePx / density).toInt() else 0
+            val state = InsetsState(top, right, bottom, left, imeBottom, imeVisible)
             lastInsets = state
             if (pageLoaded) {
                 pushInsetsAndIme(state)
@@ -318,6 +403,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 r.style.setProperty('--piq-inset-right','${state.right}px');
                 r.style.setProperty('--piq-inset-bottom','${state.bottom}px');
                 r.style.setProperty('--piq-inset-left','${state.left}px');
+                r.style.setProperty('--piq-inset-ime','${state.imeBottom}px');
               }
               $imeScript
             })();
@@ -343,7 +429,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 } else {
                     "binary"
                 }
-                WebResourceResponse(mime, encoding, 200, "OK", NO_STORE, stream)
+                WebResourceResponse(mime, encoding, 200, "OK", SECURITY_HEADERS, stream)
             } catch (_: FileNotFoundException) {
                 Log.w(TAG, "asset_404=$assetPath")
                 textResponse(404, "Not Found", "")
@@ -369,6 +455,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             domStorageEnabled = false
             allowFileAccess = false
             allowContentAccess = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
             @Suppress("DEPRECATION")
             allowFileAccessFromFileURLs = false
             @Suppress("DEPRECATION")
@@ -398,7 +485,25 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             Log.w(TAG, "document_start_script_unsupported")
         }
 
-        webView.addJavascriptInterface(PiqJsBridge(), JS_BRIDGE_NAME)
+        // SEAM3-001: Prefer origin-locked, main-frame WebMessageListener over all-frame @JavascriptInterface.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(
+                webView,
+                JS_BRIDGE_NAME,
+                setOf(ORIGIN),
+            ) { _, message, sourceOrigin, isMainFrame, _ ->
+                if (!isMainFrame || !isTrustedOriginUri(sourceOrigin)) {
+                    Log.w(TAG, "rejected_web_message main=$isMainFrame")
+                    return@addWebMessageListener
+                }
+                val rawJson = message.data ?: return@addWebMessageListener
+                handleIncomingBridgeJson(rawJson, sourceAlreadyVerified = true)
+            }
+            useWebMessageListener = true
+        } else {
+            webView.addJavascriptInterface(PiqJsBridge(), JS_BRIDGE_NAME)
+            useWebMessageListener = false
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -406,6 +511,16 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 request: WebResourceRequest,
             ): WebResourceResponse {
                 val url = request.url
+                if (isFaviconUri(url)) {
+                    return WebResourceResponse(
+                        "image/x-icon",
+                        "binary",
+                        204,
+                        "No Content",
+                        SECURITY_HEADERS,
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
                 if (isTrustedUri(url)) {
                     val intercepted = assetLoader.shouldInterceptRequest(url)
                     if (intercepted != null) {
@@ -419,13 +534,16 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 val allowed = isTrustedUri(uri)
-                if (allowed) {
+                if (allowed && request.isForMainFrame) {
                     currentPageUrl = uri.toString()
                 }
                 return !allowed
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                navEpoch.incrementAndGet()
+                pendingRpcQueue.clear()
+                setBackInterceptEnabled(false)
                 closeTiltPort()
                 currentPageUrl = url
                 pageLoaded = false
@@ -448,20 +566,23 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     }
 
     private fun registerBackDispatcher() {
-        backCallback = object : OnBackPressedCallback(true) {
+        // RTD-006: default disabled so Android 13–16 predictive back runs on root views;
+        // frontend pushes `window.setBackInterceptEnabled(true)` only while overlays/subpages are open.
+        backCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
                 if (!::webView.isInitialized) {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                     return
                 }
+                val capturedEpoch = navEpoch.get()
                 webView.evaluateJavascript("Boolean(window.__piqHandleBack&&window.__piqHandleBack())") { res ->
+                    if (capturedEpoch != navEpoch.get()) {
+                        return@evaluateJavascript
+                    }
                     if (res != "true") {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
-                        if (!isFinishing && !isDestroyed) {
-                            isEnabled = true
-                        }
                     }
                 }
             }
@@ -504,8 +625,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             }
             val parsed = runCatching { JSONObject(eventJson) }.getOrNull()
             val eventName = parsed?.optString("event", "")
-            val reason = parsed?.optJSONObject("payload")?.optString("reason", "")
-            if (eventName == "vault:locked" && reason == "wipe") {
+            if (eventName == "vault:locked") {
+                setBackInterceptEnabled(false)
                 wipeNativeWebViewData()
             }
         }
@@ -528,13 +649,64 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     }
 
     private fun flushPendingRpcQueue() {
+        val currentEpoch = navEpoch.get()
         while (pendingRpcQueue.isNotEmpty()) {
             val item = pendingRpcQueue.removeFirst()
-            invokeDispatchJson(item.rawJson, item.reqId)
+            if (item.navEpochSnapshot != currentEpoch) {
+                continue
+            }
+            invokeDispatchJson(item.rawJson, item.reqId, item.navEpochSnapshot)
         }
     }
 
-    private fun handleValidatedRpcOnMain(rawJson: String, reqId: String, parsed: JSONObject) {
+    private fun handleIncomingBridgeJson(rawJson: String, sourceAlreadyVerified: Boolean) {
+        if (exceedsUtf8Limit(rawJson, MAX_RAW_RPC_UTF8_BYTES)) {
+            Log.w(TAG, "rejected_oversized_rpc")
+            return
+        }
+        val parsed = runCatching { JSONObject(rawJson) }.getOrNull()
+        if (parsed == null) {
+            Log.w(TAG, "malformed_bridge_json")
+            return
+        }
+        val reqId = parsed.optString("id", "")
+        val token = parsed.optString("bridgeToken", "")
+        val capturedEpoch = navEpoch.get()
+        if (token.isEmpty() || !MessageDigest.isEqual(token.toByteArray(Charsets.UTF_8), bridgeTokenBytes)) {
+            Log.w(TAG, "rejected_bridge_token")
+            if (reqId.isNotEmpty()) {
+                val postErr = {
+                    if (capturedEpoch == navEpoch.get()) {
+                        val activeUrl = if (::webView.isInitialized) webView.url ?: currentPageUrl else currentPageUrl
+                        if (sourceAlreadyVerified || isTrustedOrigin(activeUrl)) {
+                            deliverErrorResponse(reqId, "UNAUTHORIZED", "Invalid bridge token.")
+                        } else {
+                            Log.w(TAG, "untrusted_origin=$activeUrl")
+                        }
+                    }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) postErr() else mainHandler.post(postErr)
+            }
+            return
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            handleValidatedRpcOnMain(rawJson, reqId, parsed, capturedEpoch)
+        } else {
+            mainHandler.post {
+                handleValidatedRpcOnMain(rawJson, reqId, parsed, capturedEpoch)
+            }
+        }
+    }
+
+    private fun handleValidatedRpcOnMain(
+        rawJson: String,
+        reqId: String,
+        parsed: JSONObject,
+        capturedEpoch: Long,
+    ) {
+        if (capturedEpoch != navEpoch.get()) {
+            return
+        }
         val activeUrl = if (::webView.isInitialized) webView.url ?: currentPageUrl else currentPageUrl
         if (!isTrustedOrigin(activeUrl)) {
             Log.w(TAG, "untrusted_origin=$activeUrl")
@@ -554,11 +726,13 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 }
                 return
             }
-            pendingRpcQueue.addLast(PendingRpc(rawJson, reqId.takeIf { it.isNotEmpty() }))
+            pendingRpcQueue.addLast(
+                PendingRpc(rawJson, reqId.takeIf { it.isNotEmpty() }, capturedEpoch),
+            )
             return
         }
 
-        invokeDispatchJson(rawJson, reqId.takeIf { it.isNotEmpty() })
+        invokeDispatchJson(rawJson, reqId.takeIf { it.isNotEmpty() }, capturedEpoch)
     }
 
     private fun syncHostStateFromRpc(parsed: JSONObject) {
@@ -583,13 +757,18 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                     applyHostThemeSurface(isDark)
                 }
             }
+            "window.setBackInterceptEnabled" -> {
+                if (params.has("enabled")) {
+                    setBackInterceptEnabled(params.optBoolean("enabled", false))
+                }
+            }
         }
     }
 
-    private fun invokeDispatchJson(rawJson: String, reqId: String?) {
+    private fun invokeDispatchJson(rawJson: String, reqId: String?, capturedEpoch: Long) {
         val channel = bridgeChannel
         if (channel == null) {
-            if (!reqId.isNullOrEmpty()) {
+            if (!reqId.isNullOrEmpty() && capturedEpoch == navEpoch.get()) {
                 deliverErrorResponse(reqId, "BRIDGE_UNAVAILABLE", "Native bridge unavailable.")
             }
             return
@@ -599,18 +778,27 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             rawJson,
             object : MethodChannel.Result {
                 override fun success(res: Any?) {
+                    if (capturedEpoch != navEpoch.get()) {
+                        return
+                    }
                     if (res is String && ::webView.isInitialized) {
                         deliverJsBridgeCallback("__onNativeResponse", res, "response")
                     }
                 }
 
                 override fun error(code: String, message: String?, details: Any?) {
+                    if (capturedEpoch != navEpoch.get()) {
+                        return
+                    }
                     if (!reqId.isNullOrEmpty()) {
                         deliverErrorResponse(reqId, code, message ?: code)
                     }
                 }
 
                 override fun notImplemented() {
+                    if (capturedEpoch != navEpoch.get()) {
+                        return
+                    }
                     if (!reqId.isNullOrEmpty()) {
                         deliverErrorResponse(reqId, "METHOD_NOT_FOUND", "Bridge method not implemented.")
                     }
@@ -705,19 +893,23 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         webView.evaluateJavascript("window.__piqNavigate&&window.__piqNavigate($safeTarget);", null)
     }
 
-    private fun extractNavTarget(intent: Intent?): String? {
-        return intent?.getStringExtra(ReminderScheduler.EXTRA_NAV_TARGET)
+    private fun extractAndConsumeNavTarget(intent: Intent?): String? {
+        val target = intent?.getStringExtra(ReminderScheduler.EXTRA_NAV_TARGET)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+        // AND-011: clear consumed deep-link extra so Activity recreation does not replay it.
+        intent?.removeExtra(ReminderScheduler.EXTRA_NAV_TARGET)
+        return target
     }
 
     private fun readBootUiPrefsSync(): BootUiPrefs {
         return try {
             val prefsFile = File(File(applicationContext.filesDir, "data"), "ui_prefs.json")
-            if (!prefsFile.isFile) {
+            if (!prefsFile.isFile || prefsFile.length() > MAX_UI_PREFS_BYTES.toLong()) {
                 return BootUiPrefs()
             }
-            val raw = prefsFile.readText(Charsets.UTF_8)
+            val rawBytes = readFileCapped(prefsFile, MAX_UI_PREFS_BYTES) ?: return BootUiPrefs()
+            val raw = String(rawBytes, Charsets.UTF_8)
             if (raw.isBlank()) {
                 return BootUiPrefs()
             }
@@ -743,17 +935,59 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
+    private fun readFileCapped(file: File, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        var total = 0
+        FileInputStream(file).use { fis ->
+            while (true) {
+                val n = fis.read(buf)
+                if (n < 0) break
+                if (n == 0) continue
+                total += n
+                if (total > maxBytes) {
+                    return null
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
+
     private fun normalizeThemeId(raw: String): String? = when (raw) {
-        "astral_night", "dark" -> "astral_night"
-        "astral_day", "light" -> "astral_day"
-        "system" -> "system"
-        else -> null
+        "dark" -> "astral_night"
+        "light" -> "astral_day"
+        else -> {
+            if (raw !in RESERVED_THEME_SLUGS && VALID_THEME_SLUG.matches(raw)) raw else null
+        }
     }
 
     private fun resolveDarkTheme(themeId: String, systemDark: Boolean): Boolean = when (themeId) {
         "astral_day" -> false
         "system" -> systemDark
         else -> true
+    }
+
+    private fun exceedsUtf8Limit(value: String, maxBytes: Int): Boolean {
+        if (value.length > maxBytes) return true
+        var bytes = 0
+        var i = 0
+        val len = value.length
+        while (i < len) {
+            val ch = value[i]
+            bytes += when {
+                ch.code < 0x80 -> 1
+                ch.code < 0x800 -> 2
+                Character.isHighSurrogate(ch) && i + 1 < len && Character.isLowSurrogate(value[i + 1]) -> {
+                    i += 1
+                    4
+                }
+                else -> 3
+            }
+            if (bytes > maxBytes) return true
+            i += 1
+        }
+        return false
     }
 
     private fun isUnsafeAssetPath(cleanPath: String): Boolean {
@@ -768,8 +1002,22 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         return isTrustedUri(uri)
     }
 
+    private fun isTrustedOriginUri(uri: Uri): Boolean {
+        return uri.scheme == "https" &&
+            uri.host == HOST &&
+            uri.port == -1 &&
+            uri.encodedUserInfo == null &&
+            uri.userInfo == null
+    }
+
+    private fun isFaviconUri(uri: Uri): Boolean {
+        return isTrustedOriginUri(uri) && uri.path == PATH_FAVICON
+    }
+
     private fun isTrustedUri(uri: Uri): Boolean {
-        return uri.scheme == "https" && uri.host == "appassets.androidplatform.net" && uri.port == -1
+        if (!isTrustedOriginUri(uri)) return false
+        val path = uri.path ?: return false
+        return path.startsWith(PATH_WWW) || path == PATH_FAVICON
     }
 
     private fun textResponse(status: Int, reason: String, body: String): WebResourceResponse {
@@ -778,7 +1026,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             "utf-8",
             status,
             reason,
-            NO_STORE,
+            SECURITY_HEADERS,
             ByteArrayInputStream(body.toByteArray(Charsets.UTF_8)),
         )
     }
@@ -800,30 +1048,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     inner class PiqJsBridge {
         @JavascriptInterface
         fun postMessage(rawJson: String) {
-            val parsed = runCatching { JSONObject(rawJson) }.getOrNull()
-            if (parsed == null) {
-                Log.w(TAG, "malformed_bridge_json")
-                return
-            }
-            val reqId = parsed.optString("id", "")
-            val token = parsed.optString("bridgeToken", "")
-            if (token.isEmpty() || !MessageDigest.isEqual(token.toByteArray(Charsets.UTF_8), bridgeTokenBytes)) {
-                Log.w(TAG, "rejected_bridge_token")
-                if (reqId.isNotEmpty()) {
-                    mainHandler.post {
-                        val activeUrl = if (::webView.isInitialized) webView.url ?: currentPageUrl else currentPageUrl
-                        if (isTrustedOrigin(activeUrl)) {
-                            deliverErrorResponse(reqId, "UNAUTHORIZED", "Invalid bridge token.")
-                        } else {
-                            Log.w(TAG, "untrusted_origin=$activeUrl")
-                        }
-                    }
-                }
-                return
-            }
-            mainHandler.post {
-                handleValidatedRpcOnMain(rawJson, reqId, parsed)
-            }
+            handleIncomingBridgeJson(rawJson, sourceAlreadyVerified = false)
         }
     }
 
@@ -832,8 +1057,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         requestHighRefreshRate()
         if (::webView.isInitialized) {
             webView.onResume()
+            webView.resumeTimers()
         }
-        tiltSensorHandler?.onHostStart()
         if (bridgeReady) {
             bridgeChannel?.invokeMethod("hostLifecycle", "resumed")
         }
@@ -842,10 +1067,19 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     override fun onResume() {
         super.onResume()
         requestHighRefreshRate()
+        // AND-001: clear transient pause FLAG_SECURE on API 26–32 and remove curtain.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if (::privacyCurtainView.isInitialized) {
+            privacyCurtainView.visibility = View.GONE
+        }
+        tiltSensorHandler?.onHostStart()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // AND-001: NEVER show privacyCurtainView on focus loss (exempts screenshot toolbars & dialogs).
         if (hasFocus) {
             requestHighRefreshRate()
             applyHostThemeSurface(currentIsDark)
@@ -853,6 +1087,19 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     }
 
     override fun onPause() {
+        // AND-001: show monochrome privacy curtain synchronously on pause (and FLAG_SECURE on API 26–32).
+        if (!isChangingConfigurations && !isFinishing) {
+            if (::privacyCurtainView.isInitialized) {
+                privacyCurtainView.setBackgroundColor(if (currentIsDark) Color.BLACK else Color.WHITE)
+                privacyCurtainView.visibility = View.VISIBLE
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+        // AND-003: stop hardware tilt sensor immediately on pause, not only onStop.
+        tiltSensorHandler?.onHostStop()
+        pushTilt(0.0, 0.0)
         ppgCameraHandler?.onHostPause()
         super.onPause()
     }
@@ -865,6 +1112,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         tiltSensorHandler?.onHostStop()
         pushTilt(0.0, 0.0)
         if (::webView.isInitialized) {
+            webView.pauseTimers()
             webView.onPause()
         }
         super.onStop()
@@ -873,7 +1121,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val target = extractNavTarget(intent) ?: return
+        val target = extractAndConsumeNavTarget(intent) ?: return
         if (pageLoaded && ::webView.isInitialized) {
             dispatchNavTarget(target)
         } else {
@@ -900,15 +1148,6 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
-    @Deprecated("Required for pre-AndroidX SAF activity result forwarding")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (fileIoHandler?.onActivityResult(requestCode, resultCode, data) == true) {
-            return
-        }
-        @Suppress("DEPRECATION")
-        super.onActivityResult(requestCode, resultCode, data)
-    }
-
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -924,6 +1163,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     }
 
     override fun onDestroy() {
+        navEpoch.incrementAndGet()
+        setBackInterceptEnabled(false)
         mainHandler.removeCallbacksAndMessages(null)
         tiltDispatchPending.set(false)
         closeTiltPort()
@@ -932,9 +1173,20 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         pageLoaded = false
         if (::webView.isInitialized) {
             webView.stopLoading()
-            webView.removeJavascriptInterface(JS_BRIDGE_NAME)
+            if (useWebMessageListener &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+            ) {
+                WebViewCompat.removeWebMessageListener(webView, JS_BRIDGE_NAME)
+            } else {
+                webView.removeJavascriptInterface(JS_BRIDGE_NAME)
+            }
+            if (::rootView.isInitialized) {
+                rootView.removeView(webView)
+            }
             webView.destroy()
         }
+        windowChannel?.setMethodCallHandler(null)
+        windowChannel = null
         bridgeChannel?.setMethodCallHandler(null)
         bridgeChannel = null
         secureStoreHandler?.shutdown()

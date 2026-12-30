@@ -58,6 +58,9 @@ abstract final class ImportBodyGate {
   static const int maxImportCycles = 1000;
   static const int maxImportPredictions = 2000;
   static const int maxImportDailyRecords = 4000;
+  static const int maxImportWeightLogs = 4000;
+  static const int maxImportCycleSignals = 8000;
+  static const int maxNestingDepth = 64;
 
   static const String _bom = '\uFEFF';
   static const String _replacementChar = '\uFFFD';
@@ -106,14 +109,17 @@ abstract final class ImportBodyGate {
       );
     }
 
-    if (text.contains(_replacementChar)) {
+    if (text.contains(_replacementChar) || containsLoneSurrogate(text)) {
       throw const DomainError(
         code: DomainErrorCode.invalidImport,
         message:
-            'Import text contains U+FFFD replacement characters; save as UTF-8.',
+            'Import text contains U+FFFD replacement characters or lone '
+            'UTF-16 surrogates; save as valid UTF-8.',
         field: 'body',
       );
     }
+
+    enforceJsonNestingDepth(text, maxNestingDepth);
 
     final Object? decoded;
     try {
@@ -134,6 +140,8 @@ abstract final class ImportBodyGate {
       );
     }
 
+    _validateDecodedTree(decoded, maxNestingDepth);
+
     final cycles = _listOrAbsent(decoded, 'cycles') ?? const <Object?>[];
     final predictions =
         _listOrAbsent(decoded, 'predictions') ?? const <Object?>[];
@@ -149,15 +157,6 @@ abstract final class ImportBodyGate {
     final dailyRecords = _listOrAbsent(decoded, 'daily_records');
     final modelParams = _mapOrAbsent(decoded, 'model_params');
     final appSettings = _mapOrAbsent(decoded, 'app_settings');
-
-    if (_containsReplacementChar(decoded)) {
-      throw const DomainError(
-        code: DomainErrorCode.invalidImport,
-        message:
-            'Import JSON contains U+FFFD replacement characters; save as UTF-8.',
-        field: 'body',
-      );
-    }
 
     if (cycles.isEmpty) {
       throw const DomainError(
@@ -205,8 +204,71 @@ abstract final class ImportBodyGate {
       appSettings: appSettings == null
           ? null
           : Map<String, Object?>.unmodifiable(appSettings),
-      allowAnomalies: decoded['allow_anomalies'] == true,
+      // Never honor untrusted allow_anomalies flags inside imported JSON (BKR-008).
+      allowAnomalies: false,
     );
+  }
+
+  /// Returns `true` if [text] contains any unpaired UTF-16 surrogate code unit.
+  static bool containsLoneSurrogate(String text) {
+    for (var i = 0; i < text.length; i++) {
+      final cu = text.codeUnitAt(i);
+      if (cu >= 0xD800 && cu <= 0xDBFF) {
+        if (i + 1 >= text.length) {
+          return true;
+        }
+        final next = text.codeUnitAt(i + 1);
+        if (next < 0xDC00 || next > 0xDFFF) {
+          return true;
+        }
+        i++;
+      } else if (cu >= 0xDC00 && cu <= 0xDFFF) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Fast O(n) pre-`jsonDecode` nesting-depth guard preventing call-stack
+  /// exhaustion on deeply nested arrays/objects (`BKR-004`).
+  static void enforceJsonNestingDepth(
+    String text,
+    int maxDepth, {
+    String field = 'body',
+  }) {
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = 0; i < text.length; i++) {
+      final cu = text.codeUnitAt(i);
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (cu == 0x5C) {
+          escaped = true;
+        } else if (cu == 0x22) {
+          inString = false;
+        }
+        continue;
+      }
+      if (cu == 0x22) {
+        inString = true;
+      } else if (cu == 0x7B || cu == 0x5B) {
+        depth++;
+        if (depth > maxDepth) {
+          throw DomainError(
+            code: DomainErrorCode.validationError,
+            message:
+                'Import JSON exceeds maximum nesting depth ($maxDepth).',
+            field: field,
+          );
+        }
+      } else if (cu == 0x7D || cu == 0x5D) {
+        if (depth > 0) {
+          depth--;
+        }
+      }
+    }
   }
 
   /// Computes exact UTF-8 byte length of [text] without allocating a buffer.
@@ -271,25 +333,55 @@ abstract final class ImportBodyGate {
     return value;
   }
 
-  static bool _containsReplacementChar(Object? node) {
-    if (node is String) {
-      return node.contains(_replacementChar);
-    }
-    if (node is List<Object?>) {
-      for (final item in node) {
-        if (_containsReplacementChar(item)) return true;
-      }
-      return false;
-    }
-    if (node is Map<String, Object?>) {
-      for (final entry in node.entries) {
-        if (entry.key.contains(_replacementChar) ||
-            _containsReplacementChar(entry.value)) {
-          return true;
+  /// Iterative DFS validating nesting depth (`<= maxDepth`), U+FFFD, and lone
+  /// UTF-16 surrogates without recursive call-stack frames (`BKR-004`, `BKR-018`).
+  static void _validateDecodedTree(Object? root, int maxDepth) {
+    final stack = <(Object?, int)>[(root, 0)];
+    while (stack.isNotEmpty) {
+      final (node, depth) = stack.removeLast();
+      if (node is String) {
+        if (node.contains(_replacementChar) || containsLoneSurrogate(node)) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message:
+                'Import JSON contains U+FFFD replacement characters or lone '
+                'UTF-16 surrogates; save as valid UTF-8.',
+            field: 'body',
+          );
+        }
+      } else if (node is List<Object?>) {
+        if (depth >= maxDepth) {
+          throw DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'Import JSON exceeds maximum nesting depth ($maxDepth).',
+            field: 'body',
+          );
+        }
+        for (var i = node.length - 1; i >= 0; i--) {
+          stack.add((node[i], depth + 1));
+        }
+      } else if (node is Map<String, Object?>) {
+        if (depth >= maxDepth) {
+          throw DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'Import JSON exceeds maximum nesting depth ($maxDepth).',
+            field: 'body',
+          );
+        }
+        for (final entry in node.entries) {
+          if (entry.key.contains(_replacementChar) ||
+              containsLoneSurrogate(entry.key)) {
+            throw const DomainError(
+              code: DomainErrorCode.invalidImport,
+              message:
+                  'Import JSON contains U+FFFD replacement characters or lone '
+                  'UTF-16 surrogates; save as valid UTF-8.',
+              field: 'body',
+            );
+          }
+          stack.add((entry.value, depth + 1));
         }
       }
-      return false;
     }
-    return false;
   }
 }

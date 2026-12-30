@@ -20,8 +20,9 @@ function boot_cal(core, PG) {
     );
   };
 
-  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches,
-    clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
+  const mqReduce = matchMedia('(prefers-reduced-motion:reduce)');
+  let reduce = mqReduce.matches;
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
     lerp = (a, b, t) => a + (b - a) * t,
     rnd = (i, k = 1) => {
       const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
@@ -305,6 +306,12 @@ function boot_cal(core, PG) {
   syncTodayAnchor();
   state.view = { y: state.TDY, m: state.TDM };
   state.reduce = reduce;
+  if (mqReduce.addEventListener) {
+    mqReduce.addEventListener('change', e => {
+      reduce = e.matches;
+      state.reduce = reduce;
+    });
+  }
   state.ik = ik;
   state.sp = sp;
   state.clamp = clamp;
@@ -598,21 +605,35 @@ function boot_cal(core, PG) {
 
   function commitOrbital(immediate) {
     clearTimeout(orbSaveTm);
+    orbSaveTm = 0;
+    const daysSnap = orbDays;
+    const regSnap = orbReg;
+    const isValid =
+      core._data && typeof core._data.captureAuthGuard === 'function'
+        ? core._data.captureAuthGuard()
+        : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
     const run = async () => {
+      orbSaveTm = 0;
+      if (!isValid()) return;
       if (!core.api || !core.api.auth || typeof core.api.auth.updateProfile !== 'function') return;
       await core.api.auth.updateProfile({
-        typicalCycleDays: orbDays,
-        selfRegularity: orbReg
+        typicalCycleDays: daysSnap,
+        selfRegularity: regSnap
       });
     };
     if (immediate) run();
     else orbSaveTm = setTimeout(run, 220);
   }
 
-  function closeOrbital(instant) {
+  function closeOrbital(instant, opts) {
     if (!orbPanel || !orbBtn) return;
     orbOpen = false;
-    clearTimeout(orbSaveTm);
+    const cancel = !!(opts && opts.cancel);
+    if (orbSaveTm) {
+      clearTimeout(orbSaveTm);
+      orbSaveTm = 0;
+      if (!cancel) commitOrbital(true);
+    }
     closePpgInfo(true);
     if (instant) {
       orbPanel.hidden = true;
@@ -832,6 +853,14 @@ function boot_cal(core, PG) {
       if (wrap) wrap.hidden = !showPpg;
       const trig = document.getElementById('ppg-trigger');
       if (trig) trig.hidden = !showPpg;
+      if (!showPpg) {
+        const bpmNum = document.getElementById('ppg-bpm-num');
+        if (bpmNum) {
+          bpmNum.hidden = true;
+          bpmNum.textContent = '';
+        }
+      }
+      if (typeof core.emit === 'function') core.emit('profile');
     });
   }
 
@@ -1003,8 +1032,8 @@ function boot_cal(core, PG) {
   const cfEl = PG.querySelector('#cf');
   core.on('tilt', ({ x, y }) => {
     if (core.isCur(PGID)) {
-      state.px = x;
-      state.py = y;
+      state.px = clamp(x, 0.04, 0.96);
+      state.py = clamp(y, 0.04, 0.96);
       state.lastMove = state.now;
     }
   });
@@ -1237,6 +1266,50 @@ function boot_cal(core, PG) {
     } else state.grid.layout();
     scrollY = 0;
     rectDirty = true;
+  }
+
+  function scrubLock() {
+    clearTimeout(orbSaveTm);
+    orbSaveTm = 0;
+    orbDays = null;
+    orbReg = null;
+    closeOrbital(true, { cancel: true });
+    if (state.L3 && state.L3.length) {
+      state.L3.forEach(L => {
+        if (L && L.el) {
+          L.el.querySelectorAll('.c[aria-label]').forEach(b => b.removeAttribute('aria-label'));
+          L.el.querySelectorAll('canvas').forEach(cv => {
+            if (cv && cv.getContext) {
+              const g = cv.getContext('2d');
+              if (g) {
+                g.setTransform(1, 0, 0, 1, 0, 0);
+                g.clearRect(0, 0, cv.width, cv.height);
+              }
+            }
+          });
+        }
+      });
+    }
+    PG.querySelectorAll('#mt,#unm,#dd,#dt,#ds,#s1,#s2,#s3,#lqt,#bxs,#bxm,#sv,#fv,#fc,#pn,#pc,#mv,#mc,#mucus-val,#mucus-sub,#druler,#mtags').forEach(el => {
+      el.textContent = '';
+    });
+    const ntEl = PG.querySelector('#nt');
+    if (ntEl) ntEl.value = '';
+    [sky, PG.querySelector('#gt'), PG.querySelector('#rf'), PG.querySelector('#rp'), PG.querySelector('#rm'), PG.querySelector('#nc')].forEach(c => {
+      if (c && c.getContext) {
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, c.width, c.height);
+        }
+      }
+    });
+    if (state.detail && state.detail.cancelQlTimer) state.detail.cancelQlTimer();
+    if (state.detail && state.detail.resetDetailScrub) state.detail.resetDetailScrub();
+    resetView();
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('cal', scrubLock);
   }
 
   return {

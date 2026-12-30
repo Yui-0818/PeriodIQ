@@ -48,6 +48,7 @@ const YouTransfer = (core, PG, state) => {
     return '\uFEFF' + rows.join('\r\n');
   }
 
+  let exportTimer = 0;
   function runExport(kind, btn) {
     const bar = state.$('#exr'),
       p = state.pos(btn);
@@ -55,7 +56,14 @@ const YouTransfer = (core, PG, state) => {
     void bar.offsetWidth;
     bar.classList.add('x-go');
     state.say('#exs', t('tra.packing'));
-    setTimeout(async () => {
+    clearTimeout(exportTimer);
+    const ok =
+      core._data && typeof core._data.captureAuthGuard === 'function'
+        ? core._data.captureAuthGuard()
+        : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
+    exportTimer = setTimeout(async () => {
+      exportTimer = 0;
+      if (!ok()) return;
       const cycCount = core.m.CYC.length;
       const dailyCount = Object.keys(core.m.DAILY).length;
       const suggested = kind === 'json' ? 'periodiq-backup.json' : 'periodiq-cycles.csv';
@@ -299,6 +307,32 @@ const YouTransfer = (core, PG, state) => {
 
   let csvCache = { txt: null, rows: null, daily: null, err: null },
     jsCache = { txt: null, doc: null, err: null };
+  function scrubTransferCaches() {
+    clearTimeout(exportTimer);
+    exportTimer = 0;
+    csvCache = { txt: null, rows: null, daily: null, err: null };
+    jsCache = { txt: null, doc: null, err: null };
+    lastAnom = [];
+    imTxt = '';
+    imName = '';
+    imSz = 0;
+    snapCount = null;
+    const fi = state.$('#fi');
+    if (fi) fi.value = '';
+    const fl = state.$('#fline');
+    if (fl) fl.textContent = '';
+    const ano = state.$('#imano');
+    if (ano) ano.textContent = '';
+    const exs = state.$('#exs');
+    if (exs) exs.textContent = '';
+    const ims = state.$('#ims');
+    if (ims) ims.textContent = '';
+    if (snapCntEl) snapCntEl.textContent = '';
+    if (typeof air !== 'undefined' && air && typeof airx !== 'undefined' && airx) {
+      airx.setTransform(1, 0, 0, 1, 0, 0);
+      airx.clearRect(0, 0, air.width, air.height);
+    }
+  }
   const csvParse = txt => {
     if (csvCache.txt === txt) return csvCache;
     let rows = null,
@@ -396,9 +430,16 @@ const YouTransfer = (core, PG, state) => {
     };
   });
 
-  state.$('#imp-x1').onclick = () => imStep(0);
-  state.$('#imp-back').onclick = () => imStep(1);
+  state.$('#imp-x1').onclick = () => {
+    scrubTransferCaches();
+    imStep(0);
+  };
+  state.$('#imp-back').onclick = () => {
+    scrubTransferCaches();
+    imStep(1);
+  };
   state.$('#imp-x2').onclick = () => {
+    scrubTransferCaches();
     state.$('#ipa').classList.remove('on');
   };
 
@@ -422,7 +463,12 @@ const YouTransfer = (core, PG, state) => {
       }
       imTxt = d.content;
       imName = d.fileName || (imK === 'json' ? 'backup.json' : 'cycles.csv');
-      imSz = typeof d.sizeBytes === 'number' ? d.sizeBytes : imTxt.length;
+      imSz =
+        typeof d.sizeBytes === 'number'
+          ? d.sizeBytes
+          : typeof TextEncoder === 'function'
+            ? new TextEncoder().encode(imTxt).length
+            : imTxt.length;
       fileLine();
       state.$('#ipa').classList.remove('on');
       state.say('#ims', '');
@@ -569,25 +615,31 @@ const YouTransfer = (core, PG, state) => {
       const cycN = d.cyclesCount != null ? d.cyclesCount : d.imported_cycles || 0;
       const predN = d.predictionsCount != null ? d.predictionsCount : d.imported_predictions || 0;
       const dailyN = d.dailyRecordsCount != null ? d.dailyRecordsCount : d.imported_daily_records || 0;
+      const weightN = d.weightLogsCount != null ? d.weightLogsCount : d.imported_weight_logs || 0;
+      const sigN = d.cycleSignalsCount != null ? d.cycleSignalsCount : d.imported_cycle_signals || 0;
       lastAnom = [];
+      csvCache = { txt: null, rows: null, daily: null, err: null };
+      jsCache = { txt: null, doc: null, err: null };
       state.syncDB();
       state.stamp();
       imName = '';
       imTxt = '';
+      imSz = 0;
       fileLine();
       imStep(0);
       state.$('#ipr').classList.add('on');
       countUp('#e1', cycN);
       countUp('#e2', predN);
       countUp('#e3', dailyN);
-      state.say(
-        '#ims',
-        t('tra.imported', {
-          c: state.pl(cycN, 'cycle'),
-          p: state.pl(predN, 'prediction'),
-          d: state.pl(dailyN, 'daily record')
-        })
-      );
+      const baseSummary = t('tra.imported', {
+        c: state.pl(cycN, 'cycle'),
+        p: state.pl(predN, 'prediction'),
+        d: state.pl(dailyN, 'daily record')
+      });
+      const extraParts = [];
+      if (weightN > 0) extraParts.push(t('tra.importedWeight', { n: weightN }));
+      if (sigN > 0) extraParts.push(t('tra.importedSignals', { n: sigN }));
+      state.say('#ims', extraParts.length ? `${baseSummary} · ${extraParts.join(' · ')}` : baseSummary);
       state.wipeT = state.now;
       state.wave(innerWidth / 2, innerHeight * 0.4);
       core.fx({ type: 'bloom', x: innerWidth / 2, y: innerHeight * 0.4, dur: 1100 });
@@ -635,10 +687,15 @@ const YouTransfer = (core, PG, state) => {
     });
     function syncLangTra() {
       if (imSt === 2) state.$('#imp-file').textContent = t('tra.chooseFmt', { fmt: imK.toUpperCase() });
+      const imanoEl = state.$('#imano');
+      if (imanoEl) imanoEl.dataset.lbl = t('tra.unusualTitle');
+      const echoEl = state.$('#echo');
+      if (echoEl) echoEl.dataset.lbl = t('tra.importedTitle');
       fileLine();
       paintSnapCount();
       if (state.$('#ipa').classList.contains('on')) paintAnomalies();
     }
+    syncLangTra();
     core.on('lang', syncLangTra);
   } catch (_) {}
 
@@ -730,12 +787,14 @@ const YouTransfer = (core, PG, state) => {
       c.stroke();
     }
     c.setLineDash([]);
-    c.font = '700 8px Inter,system-ui,sans-serif';
+    const isZh = (core.i18n.locale() || '').indexOf('zh') === 0;
+    c.font = core.canvasFont(700, isZh ? 9 : 8, 'Inter,system-ui,sans-serif');
     c.textAlign = 'center';
     c.textBaseline = 'alphabetic';
-    ['Format', 'File', 'Confirm'].forEach((l, i) => {
+    [t('tra.stepFormat'), t('tra.stepFile'), t('tra.stepConfirm')].forEach((l, i) => {
       c.fillStyle = state.ik(0.3 + 0.6 * (1 - state.clamp(Math.abs(s - i))));
-      c.fillText(l.toUpperCase().split('').join(String.fromCharCode(8202)), cx, cy + R[i] * Y + 9);
+      const lbl = isZh ? l : l.toUpperCase().split('').join(String.fromCharCode(8202));
+      c.fillText(lbl, cx, cy + R[i] * Y + 9);
     });
     const front = Math.sin(airA) >= 0;
     if (!front) body(0.5);
@@ -765,5 +824,9 @@ const YouTransfer = (core, PG, state) => {
     }
   }
 
-  return { drawAir, air, refreshSnapshots };
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('you.transfer', scrubTransferCaches);
+  }
+
+  return { drawAir, air, refreshSnapshots, scrubTransferCaches };
 };

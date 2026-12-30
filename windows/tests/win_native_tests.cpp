@@ -1,0 +1,527 @@
+// Copyright (c) 2026 Yui_0818 (aaaj6719@gmail.com)
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+// Commercial use is prohibited without separate written authorization.
+// See LICENSE and COMMERCIAL.md in the repository root.
+
+#include <windows.h>
+#include <shlobj.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "core/bridge_json_parser.h"
+#include "core/dpapi_raii.h"
+#include "core/modal_guard.h"
+#include "core/win_frame_calc.h"
+#include "core/win_path_security.h"
+#include "core/win_utf.h"
+
+namespace {
+
+int g_passed = 0;
+int g_failed = 0;
+
+void Check(bool cond, const char* expr, int line) {
+  if (cond) {
+    ++g_passed;
+  } else {
+    ++g_failed;
+    std::fprintf(stderr, "FAIL line %d: %s\n", line, expr);
+  }
+}
+
+#define CHECK(expr) Check((expr), #expr, __LINE__)
+
+std::wstring GetTempRootW() {
+  wchar_t buf[MAX_PATH + 1]{};
+  const DWORD n = ::GetTempPathW(ARRAYSIZE(buf), buf);
+  return (n > 0 && n < ARRAYSIZE(buf)) ? std::wstring(buf, n) : std::wstring();
+}
+
+void RemoveDirectoryRecursiveBestEffort(const std::wstring& dir) {
+  if (dir.empty()) return;
+  const DWORD attrs = ::GetFileAttributesW(dir.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES) return;
+  if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    // Only remove the junction itself, never recurse into its target.
+    ::RemoveDirectoryW(dir.c_str());
+    return;
+  }
+  const std::wstring pattern = piq_win::JoinPath(dir, L"*");
+  WIN32_FIND_DATAW fd{};
+  HANDLE h = ::FindFirstFileW(pattern.c_str(), &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) {
+        continue;
+      }
+      const std::wstring child = piq_win::JoinPath(dir, fd.cFileName);
+      if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        RemoveDirectoryRecursiveBestEffort(child);
+      } else {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY) != 0) {
+          ::SetFileAttributesW(
+              child.c_str(), fd.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY);
+        }
+        ::DeleteFileW(child.c_str());
+      }
+    } while (::FindNextFileW(h, &fd));
+    ::FindClose(h);
+  }
+  ::RemoveDirectoryW(dir.c_str());
+}
+
+struct ScopedTempDir {
+  std::wstring path;
+
+  explicit ScopedTempDir(const std::wstring& prefix) {
+    std::string hex;
+    if (!piq_win::GenerateRandomHex(8, &hex)) {
+      return;
+    }
+    const std::wstring root = GetTempRootW();
+    if (root.empty()) return;
+    const std::wstring candidate =
+        piq_win::JoinPath(root, prefix + std::wstring(hex.begin(), hex.end()));
+    if (::CreateDirectoryW(candidate.c_str(), nullptr)) {
+      path = candidate;
+    }
+  }
+
+  ~ScopedTempDir() { RemoveDirectoryRecursiveBestEffort(path); }
+};
+
+bool WriteRawFile(const std::wstring& path, const std::vector<uint8_t>& data) {
+  HANDLE h = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  DWORD written = 0;
+  const bool ok =
+      data.empty() ||
+      (::WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written,
+                   nullptr) != FALSE &&
+       written == data.size());
+  ::CloseHandle(h);
+  return ok;
+}
+
+bool CreateDirectoryJunctionViaCmd(const std::wstring& link_dir,
+                                   const std::wstring& target_dir) {
+  std::wstring cmd = L"cmd.exe /c mklink /J \"" + link_dir + L"\" \"" +
+                     target_dir + L"\" >nul 2>nul";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  if (!::CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    return false;
+  }
+  ::WaitForSingleObject(pi.hProcess, 5000);
+  DWORD exit_code = 1;
+  ::GetExitCodeProcess(pi.hProcess, &exit_code);
+  ::CloseHandle(pi.hThread);
+  ::CloseHandle(pi.hProcess);
+  return exit_code == 0;
+}
+
+void TestUtfStrictAndTruncation() {
+  // Valid round-trip including CJK and 4-byte emoji.
+  const std::wstring sample = L"PeriodIQ-\u5468\u671F-\U0001F600";
+  const std::string utf8 = piq_win::WideToUtf8Strict(sample);
+  CHECK(!utf8.empty());
+  CHECK(piq_win::Utf8ToWideStrict(utf8) == sample);
+
+  size_t measured = 0;
+  CHECK(piq_win::MeasureUtf8LengthCapped(sample, utf8.size(), &measured));
+  CHECK(measured == utf8.size());
+  CHECK(!piq_win::MeasureUtf8LengthCapped(sample, utf8.size() - 1, &measured));
+
+  // Lone surrogates must fail strict UTF-16 validation.
+  std::wstring lone_hi(1, static_cast<wchar_t>(0xD83D));
+  CHECK(piq_win::WideToUtf8Strict(lone_hi).empty());
+  CHECK(!piq_win::MeasureUtf8LengthCapped(lone_hi, 64, &measured));
+
+  // Invalid UTF-8 sequence must fail strict UTF-8 validation.
+  const std::string bad_cesu8 = "\xED\xA0\xBD\xED\xB8\x80";
+  CHECK(piq_win::Utf8ToWideStrict(bad_cesu8).empty());
+
+  // CopyWideTruncatedSafe must never bisect a surrogate pair.
+  std::wstring emoji_pair = L"a\U0001F600";  // length 3: 'a', 0xD83D, 0xDE00
+  wchar_t dest[3]{};  // room for 2 code units + NUL -> must drop high surrogate
+  piq_win::CopyWideTruncatedSafe(dest, 3, emoji_pair);
+  CHECK(wcslen(dest) == 1);
+  CHECK(dest[0] == L'a');
+}
+
+void TestJsonDuplicateKeysAndSurrogates() {
+  // WIN-014: duplicate top-level key MUST be rejected (eliminates differential).
+  const std::string dup_top =
+      "{\"event\":\"noop\",\"event\":\"vault:locked\"}";
+  std::string val;
+  bool is_str = false;
+  CHECK(!piq_win::FindUniqueTopLevelJsonField(dup_top, "event", nullptr, &val,
+                                              &is_str, nullptr));
+
+  // Duplicate nested key MUST also be rejected.
+  const std::string dup_nested =
+      "{\"id\":\"r1\",\"params\":{\"a\":1,\"a\":2}}";
+  std::map<std::string, piq_win::JsonTopLevelField> fields;
+  CHECK(!piq_win::ParseTopLevelJsonObject(dup_nested, &fields));
+
+  // UTF-16 surrogate pair decodes to valid 4-byte UTF-8 (NOT CESU-8).
+  const std::string emoji_json = "{\"id\":\"\\uD83D\\uDE00\"}";
+  CHECK(piq_win::FindUniqueTopLevelJsonField(emoji_json, "id", nullptr, &val,
+                                             &is_str, nullptr));
+  CHECK(is_str);
+  CHECK(val.size() == 4);
+  CHECK(static_cast<unsigned char>(val[0]) == 0xF0);
+  CHECK(static_cast<unsigned char>(val[1]) == 0x9F);
+  CHECK(static_cast<unsigned char>(val[2]) == 0x98);
+  CHECK(static_cast<unsigned char>(val[3]) == 0x80);
+
+  // Unpaired surrogates, unknown escapes, and raw control chars MUST fail.
+  CHECK(!piq_win::ParseTopLevelJsonObject("{\"id\":\"\\uD83D\"}", &fields));
+  CHECK(!piq_win::ParseTopLevelJsonObject("{\"id\":\"\\uDE00\"}", &fields));
+  CHECK(!piq_win::ParseTopLevelJsonObject("{\"id\":\"\\x41\"}", &fields));
+  CHECK(!piq_win::ParseTopLevelJsonObject("{\"id\":\"a\nb\"}", &fields));
+  CHECK(!piq_win::ParseTopLevelJsonObject("{\"id\":\"ok\"} trailing", &fields));
+
+  // Nesting depth cap (>128) rejected.
+  std::string deep(140, '[');
+  deep += std::string(140, ']');
+  CHECK(!piq_win::ParseTopLevelJsonObject("{\"p\":" + deep + "}", &fields));
+
+  // Byte cap enforced (test custom small cap and verify 32 MiB constant).
+  CHECK(piq_win::kMaxBridgeMessageUtf8Bytes == 32U * 1024U * 1024U);
+  const std::string small_obj = "{\"a\":\"123456\"}";
+  CHECK(piq_win::ParseTopLevelJsonObject(small_obj, &fields, small_obj.size()));
+  CHECK(!piq_win::ParseTopLevelJsonObject(small_obj, &fields,
+                                          small_obj.size() - 1));
+
+  // Constant-time equality.
+  CHECK(piq_win::ConstantTimeEquals("abc123", "abc123"));
+  CHECK(!piq_win::ConstantTimeEquals("abc123", "abc124"));
+  CHECK(!piq_win::ConstantTimeEquals("abc123", "abc12"));
+  CHECK(!piq_win::ConstantTimeEquals("", ""));
+}
+
+void TestKeyStemCompatAndReservedNames() {
+  // v4.1.0 upgrade compatibility: periodiq_vault_dek stays verbatim!
+  CHECK(piq_win::SanitizeKeyToWideStem("periodiq_vault_dek") ==
+        L"periodiq_vault_dek");
+  CHECK(piq_win::SanitizeKeyToWideStem("simple_key-01") == L"simple_key-01");
+
+  // Windows reserved device names MUST be hashed.
+  const char* reserved[] = {"con",  "CON",  "prn",  "aux",  "nul",
+                            "com1", "COM9", "lpt1", "LPT9", "con.txt"};
+  for (const char* name : reserved) {
+    const std::wstring stem = piq_win::SanitizeKeyToWideStem(name);
+    CHECK(stem.rfind(L"k_", 0) == 0);
+    CHECK(stem.size() == 66);
+  }
+
+  // Old h_612e vs "a." collision eliminated.
+  const std::wstring safe_h = piq_win::SanitizeKeyToWideStem("h_612e");
+  const std::wstring dot_key = piq_win::SanitizeKeyToWideStem("a.");
+  CHECK(safe_h == L"h_612e");
+  CHECK(dot_key.rfind(L"k_", 0) == 0);
+  CHECK(dot_key.size() == 66);
+  CHECK(safe_h != dot_key);
+
+  // Uppercase and >64 chars hashed.
+  const std::wstring upper = piq_win::SanitizeKeyToWideStem("VaultKey");
+  CHECK(upper.rfind(L"k_", 0) == 0 && upper.size() == 66);
+  const std::string long_key(65, 'a');
+  const std::wstring long_stem = piq_win::SanitizeKeyToWideStem(long_key);
+  CHECK(long_stem.rfind(L"k_", 0) == 0 && long_stem.size() == 66);
+}
+
+void TestPathSecurityAndSandboxValidation() {
+  CHECK(!piq_win::IsAbsoluteLocalDrivePath(L"\\\\server\\share\\app.db"));
+  CHECK(!piq_win::IsAbsoluteLocalDrivePath(L"\\\\?\\UNC\\server\\share\\a"));
+  CHECK(!piq_win::IsAbsoluteLocalDrivePath(L"relative\\app.db"));
+  CHECK(!piq_win::IsAbsoluteLocalDrivePath(L"C:app.db"));
+  CHECK(!piq_win::IsAbsoluteLocalDrivePath(L"C:\\dir\\app.db:stream"));
+  CHECK(piq_win::IsAbsoluteLocalDrivePath(L"C:\\dir\\app.db"));
+
+  const std::wstring temp_root = GetTempRootW();
+  CHECK(!temp_root.empty());
+
+  const std::wstring valid_sb =
+      piq_win::JoinPath(temp_root, L"piq_win_test_12345678-abcd-ef01-234567");
+  std::wstring canon_sb;
+  CHECK(piq_win::ValidateSandboxRoot(valid_sb, temp_root, &canon_sb));
+  CHECK(!piq_win::ValidateSandboxRoot(L"C:\\not_temp\\piq_win_test_12345678",
+                                      temp_root, &canon_sb));
+  CHECK(!piq_win::ValidateSandboxRoot(
+      piq_win::JoinPath(temp_root, L"wrong_prefix_12345678"), temp_root,
+      &canon_sb));
+  CHECK(!piq_win::ValidateSandboxRoot(
+      piq_win::JoinPath(temp_root, L"sub\\piq_win_test_12345678"), temp_root,
+      &canon_sb));
+  CHECK(!piq_win::ValidateSandboxRoot(
+      piq_win::JoinPath(temp_root, L"piq_win_test_short"), temp_root,
+      &canon_sb));
+
+  // WIN-013 legacy override checks.
+  const std::wstring ok_db =
+      piq_win::JoinPath(piq_win::JoinPath(valid_sb, L"PeriodIQ"),
+                        L"data\\app.db");
+  CHECK(piq_win::IsValidLegacyDbOverridePath(ok_db, valid_sb));
+  CHECK(!piq_win::IsValidLegacyDbOverridePath(
+      L"\\\\evil\\share\\app.db", valid_sb));
+  CHECK(!piq_win::IsValidLegacyDbOverridePath(
+      piq_win::JoinPath(valid_sb, L"other.db"), valid_sb));
+  CHECK(!piq_win::IsValidLegacyDbOverridePath(
+      L"C:\\Windows\\System32\\app.db", valid_sb));
+  CHECK(!piq_win::IsValidLegacyDbOverridePath(
+      piq_win::JoinPath(valid_sb, L"..\\escape\\app.db"), valid_sb));
+
+  // Offline URI checks.
+  CHECK(piq_win::IsAllowedAppUri(L"https://appassets.periodiq.local/index.html"));
+  CHECK(!piq_win::IsAllowedAppUri(L"https://example.com/"));
+  CHECK(!piq_win::IsAllowedAppUri(
+      L"https://appassets.periodiq.local.evil.com/index.html"));
+  CHECK(!piq_win::IsAllowedAppUri(
+      L"https://user@appassets.periodiq.local/index.html"));
+  CHECK(!piq_win::IsAllowedAppUri(
+      L"https://appassets.periodiq.local\\index.html"));
+
+  // Static asset path traversal defense.
+  ScopedTempDir web_dir(L"piq_ut_web_");
+  CHECK(!web_dir.path.empty());
+  const std::wstring index_file = piq_win::JoinPath(web_dir.path, L"index.html");
+  CHECK(WriteRawFile(index_file, {'o', 'k'}));
+  std::wstring resolved;
+  std::wstring mime;
+  CHECK(piq_win::ResolveStaticWebAssetPath(
+      web_dir.path, L"https://appassets.periodiq.local/index.html", &resolved,
+      &mime));
+  CHECK(mime == L"text/html; charset=utf-8");
+  CHECK(!piq_win::ResolveStaticWebAssetPath(
+      web_dir.path, L"https://appassets.periodiq.local/../secret.txt",
+      &resolved, &mime));
+  CHECK(!piq_win::ResolveStaticWebAssetPath(
+      web_dir.path, L"https://appassets.periodiq.local/%2e%2e/secret.txt",
+      &resolved, &mime));
+
+  CHECK(piq_win::IsValidThemeId("astral_night"));
+  CHECK(!piq_win::IsValidThemeId("../bad"));
+  CHECK(piq_win::IsAllowedLocale("zh-CN"));
+  CHECK(!piq_win::IsAllowedLocale("fr-FR"));
+}
+
+void TestZeroAndDeleteHardLinkAndJunction() {
+  ScopedTempDir tmp(L"piq_ut_wipe_");
+  CHECK(!tmp.path.empty());
+
+  // Hard-link physical zero-overwrite proof (WIN-004).
+  const std::wstring file_a = piq_win::JoinPath(tmp.path, L"secret_a.bin");
+  const std::wstring file_b = piq_win::JoinPath(tmp.path, L"secret_b.bin");
+  const std::vector<uint8_t> secret(4096, 0xA5);
+  CHECK(WriteRawFile(file_a, secret));
+  CHECK(::CreateHardLinkW(file_b.c_str(), file_a.c_str(), nullptr) != FALSE);
+
+  CHECK(piq_win::ZeroAndDeleteFile(file_a, false));
+  CHECK(::GetFileAttributesW(file_a.c_str()) == INVALID_FILE_ATTRIBUTES);
+
+  std::vector<uint8_t> b_after;
+  int64_t b_size = 0;
+  CHECK(piq_win::StreamReadFileCapped(file_b, 8192, &b_after, &b_size) ==
+        piq_win::StreamReadStatus::kOk);
+  CHECK(b_size == static_cast<int64_t>(secret.size()));
+  bool all_zero = true;
+  for (uint8_t byte : b_after) {
+    if (byte != 0) all_zero = false;
+  }
+  CHECK(all_zero);
+
+  // Read-only regular file must still zero and delete cleanly.
+  const std::wstring ro_file = piq_win::JoinPath(tmp.path, L"ro.bin");
+  CHECK(WriteRawFile(ro_file, {1, 2, 3, 4}));
+  CHECK(::SetFileAttributesW(ro_file.c_str(), FILE_ATTRIBUTE_READONLY) != FALSE);
+  CHECK(piq_win::ZeroAndDeleteFile(ro_file, false));
+  CHECK(::GetFileAttributesW(ro_file.c_str()) == INVALID_FILE_ATTRIBUTES);
+
+  // Missing file return semantics.
+  const std::wstring missing = piq_win::JoinPath(tmp.path, L"nope.bin");
+  CHECK(piq_win::ZeroAndDeleteFile(missing, true));
+  CHECK(!piq_win::ZeroAndDeleteFile(missing, false));
+
+  // Junction / reparse point MUST be refused without touching target!
+  const std::wstring target_dir = piq_win::JoinPath(tmp.path, L"real_target");
+  const std::wstring junction_dir = piq_win::JoinPath(tmp.path, L"junc_link");
+  CHECK(::CreateDirectoryW(target_dir.c_str(), nullptr) != FALSE);
+  const std::wstring victim_file = piq_win::JoinPath(target_dir, L"app.db");
+  CHECK(WriteRawFile(victim_file, {'k', 'e', 'e', 'p'}));
+  if (CreateDirectoryJunctionViaCmd(junction_dir, target_dir)) {
+    CHECK(piq_win::IsReparsePointPath(junction_dir));
+    CHECK(!piq_win::ZeroAndDeleteFile(junction_dir, false));
+    CHECK(!piq_win::WriteFileAtomic(junction_dir, {'x'}));
+    // Legacy DB override through junction parent MUST be rejected (WIN-013).
+    const std::wstring via_junction =
+        piq_win::JoinPath(junction_dir, L"app.db");
+    CHECK(!piq_win::IsValidLegacyDbOverridePath(via_junction, tmp.path));
+    CHECK(::GetFileAttributesW(victim_file.c_str()) != INVALID_FILE_ATTRIBUTES);
+    ::RemoveDirectoryW(junction_dir.c_str());
+  }
+}
+
+void TestWriteFileAtomicAndStreamCap() {
+  ScopedTempDir tmp(L"piq_ut_io_");
+  CHECK(!tmp.path.empty());
+
+  const std::wstring target = piq_win::JoinPath(tmp.path, L"atomic.bin");
+  const std::vector<uint8_t> first = {'h', 'e', 'l', 'l', 'o'};
+  const std::vector<uint8_t> second = {'w', 'o', 'r', 'l', 'd', '!'};
+  CHECK(piq_win::WriteFileAtomic(target, first));
+  CHECK(piq_win::WriteFileAtomic(target, second));
+
+  std::vector<uint8_t> read_back;
+  int64_t actual = 0;
+  CHECK(piq_win::StreamReadFileCapped(target, 64, &read_back, &actual) ==
+        piq_win::StreamReadStatus::kOk);
+  CHECK(read_back == second);
+
+  // Confirm ZERO leftover .tmp files in directory.
+  WIN32_FIND_DATAW fd{};
+  HANDLE h = ::FindFirstFileW(
+      piq_win::JoinPath(tmp.path, L"*.tmp").c_str(), &fd);
+  CHECK(h == INVALID_HANDLE_VALUE);
+  if (h != INVALID_HANDLE_VALUE) ::FindClose(h);
+
+  // Enforce strict cap on streaming reader.
+  CHECK(piq_win::StreamReadFileCapped(target, 5, &read_back, &actual) ==
+        piq_win::StreamReadStatus::kTooLarge);
+  CHECK(read_back.empty());
+  CHECK(actual == 6);
+  CHECK(piq_win::StreamReadFileCapped(
+            piq_win::JoinPath(tmp.path, L"absent.bin"), 64, &read_back,
+            &actual) == piq_win::StreamReadStatus::kNotFound);
+}
+
+void TestDpapiEntropyFallbackAndRaii() {
+  const std::vector<uint8_t> secret = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+  std::vector<uint8_t> ct;
+  CHECK(piq_win::DpapiProtectWithEntropy(secret, "periodiq_vault_dek", &ct));
+  CHECK(!ct.empty());
+
+  // Right key decrypts without legacy fallback.
+  std::vector<uint8_t> pt;
+  bool used_legacy = true;
+  CHECK(piq_win::DpapiUnprotectWithFallback(ct, "periodiq_vault_dek", &pt,
+                                            &used_legacy));
+  CHECK(!used_legacy);
+  CHECK(pt == secret);
+
+  // Wrong key MUST fail (cross-key swap blocked).
+  std::vector<uint8_t> wrong_pt;
+  CHECK(!piq_win::DpapiUnprotectWithFallback(ct, "other_key", &wrong_pt,
+                                             &used_legacy));
+  CHECK(wrong_pt.empty());
+
+  // Legacy v4.1.0 blob (nullptr entropy) falls back cleanly and flags re-seal.
+  std::vector<uint8_t> legacy_ct;
+  CHECK(piq_win::DpapiProtectLegacyNoEntropy(secret, &legacy_ct));
+  std::vector<uint8_t> legacy_pt;
+  used_legacy = false;
+  CHECK(piq_win::DpapiUnprotectWithFallback(legacy_ct, "periodiq_vault_dek",
+                                            &legacy_pt, &used_legacy));
+  CHECK(used_legacy);
+  CHECK(legacy_pt == secret);
+
+  // Re-sealed blob opens without fallback.
+  std::vector<uint8_t> resealed_ct;
+  CHECK(piq_win::DpapiProtectWithEntropy(legacy_pt, "periodiq_vault_dek",
+                                         &resealed_ct));
+  used_legacy = true;
+  CHECK(piq_win::DpapiUnprotectWithFallback(resealed_ct, "periodiq_vault_dek",
+                                            &pt, &used_legacy));
+  CHECK(!used_legacy);
+  CHECK(pt == secret);
+
+  // RAII SecureClear helpers wipe buffers.
+  piq_win::SecureClearBytes(&pt);
+  CHECK(pt.empty());
+  std::string s = "top-secret";
+  piq_win::SecureClearString(&s);
+  CHECK(s.empty());
+}
+
+void TestModalGuardReentrancy() {
+  piq_win::ModalGuard guard;
+  CHECK(guard.is_alive());
+  CHECK(!guard.is_modal_active());
+  const uint64_t e0 = guard.lock_epoch();
+  CHECK(guard.CanCommitExport(e0));
+
+  {
+    piq_win::ModalScope outer(&guard);
+    CHECK(guard.is_modal_active());
+    CHECK(guard.modal_depth() == 1);
+    {
+      piq_win::ModalScope inner(&guard);
+      CHECK(guard.modal_depth() == 2);
+      CHECK(guard.DeferCloseIfModal());
+      // Lock occurs while modal Save dialog is open.
+      guard.BumpLockEpoch();
+      CHECK(!guard.CanCommitExport(e0));
+    }
+    CHECK(guard.modal_depth() == 1);
+    CHECK(!guard.ConsumeDeferredClose());
+  }
+  CHECK(guard.modal_depth() == 0);
+  CHECK(guard.ConsumeDeferredClose());
+  CHECK(!guard.ConsumeDeferredClose());
+
+  guard.MarkDestroyed();
+  CHECK(!guard.CanCommitExport(guard.lock_epoch()));
+}
+
+void TestFrameCalcAutoHideMargins() {
+  const RECT full{0, 0, 1920, 1080};
+  RECT r = piq_win::ComputeMaximizedWorkRect(full, {false, false, false, false});
+  CHECK(r.left == 0 && r.top == 0 && r.right == 1920 && r.bottom == 1080);
+
+  r = piq_win::ComputeMaximizedWorkRect(full, {true, false, false, false});
+  CHECK(r.left == 1 && r.top == 0 && r.right == 1920 && r.bottom == 1080);
+
+  r = piq_win::ComputeMaximizedWorkRect(full, {false, true, false, false});
+  CHECK(r.left == 0 && r.top == 1 && r.right == 1920 && r.bottom == 1080);
+
+  r = piq_win::ComputeMaximizedWorkRect(full, {false, false, true, false});
+  CHECK(r.left == 0 && r.top == 0 && r.right == 1919 && r.bottom == 1080);
+
+  r = piq_win::ComputeMaximizedWorkRect(full, {false, false, false, true});
+  CHECK(r.left == 0 && r.top == 0 && r.right == 1920 && r.bottom == 1079);
+
+  r = piq_win::ComputeMaximizedWorkRect(full, {true, true, true, true});
+  CHECK(r.left == 1 && r.top == 1 && r.right == 1919 && r.bottom == 1079);
+
+  const RECT tiny{10, 10, 12, 12};
+  r = piq_win::ComputeMaximizedWorkRect(tiny, {true, true, true, true});
+  CHECK(r.left <= r.right && r.top <= r.bottom);
+}
+
+}  // namespace
+
+int main() {
+  TestUtfStrictAndTruncation();
+  TestJsonDuplicateKeysAndSurrogates();
+  TestKeyStemCompatAndReservedNames();
+  TestPathSecurityAndSandboxValidation();
+  TestZeroAndDeleteHardLinkAndJunction();
+  TestWriteFileAtomicAndStreamCap();
+  TestDpapiEntropyFallbackAndRaii();
+  TestModalGuardReentrancy();
+  TestFrameCalcAutoHideMargins();
+
+  std::printf("periodiq_win_native_tests: %d checks passed, %d failed\n",
+              g_passed, g_failed);
+  return g_failed == 0 ? 0 : 1;
+}

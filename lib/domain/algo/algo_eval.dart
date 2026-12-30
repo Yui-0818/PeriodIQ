@@ -21,6 +21,7 @@ final class PredictionEvaluationInput {
   final CalendarDate predictedStartUpper;
   final CalendarDate? actualDate;
   final String? createdAt;
+  final int? actualCycleGapDays;
 
   const PredictionEvaluationInput({
     this.id,
@@ -29,6 +30,7 @@ final class PredictionEvaluationInput {
     required this.predictedStartUpper,
     this.actualDate,
     this.createdAt,
+    this.actualCycleGapDays,
   });
 }
 
@@ -96,12 +98,14 @@ final class BacktestSample {
   final CalendarDate actualDate;
   final int signedErrorDays;
   final String source;
+  final int? actualCycleGapDays;
 
   const BacktestSample({
     required this.predictedDate,
     required this.actualDate,
     required this.signedErrorDays,
     required this.source,
+    this.actualCycleGapDays,
   });
 
   Map<String, Object?> toJsonMap() => <String, Object?>{
@@ -109,6 +113,8 @@ final class BacktestSample {
         'actualDate': actualDate.toIso(),
         'signedErrorDays': signedErrorDays,
         'source': source,
+        if (actualCycleGapDays != null)
+          'actualCycleGapDays': actualCycleGapDays,
       };
 
   @override
@@ -118,11 +124,17 @@ final class BacktestSample {
           predictedDate == other.predictedDate &&
           actualDate == other.actualDate &&
           signedErrorDays == other.signedErrorDays &&
-          source == other.source;
+          source == other.source &&
+          actualCycleGapDays == other.actualCycleGapDays;
 
   @override
-  int get hashCode =>
-      Object.hash(predictedDate, actualDate, signedErrorDays, source);
+  int get hashCode => Object.hash(
+        predictedDate,
+        actualDate,
+        signedErrorDays,
+        source,
+        actualCycleGapDays,
+      );
 }
 
 /// Pure-Dart 1:1 port of `AlgoEval.kt` / `app/algo/eval.py`.
@@ -130,9 +142,42 @@ abstract final class AlgoEval {
   static const List<int> defaultNDays = <int>[1, 2, 3, 5, 7];
   static const int maxReplayCycles = 120;
 
-  /// Builds a leak-free walk-forward backtest combining all verified persisted
-  /// predictions verbatim (`source: 'persisted'`) with replayed predictions
+  /// Returns `true` when [gapDays] is known and falls outside the legal
+  /// `[AlgoConfig.minCycleDays, AlgoConfig.maxCycleDays]` (`7..90`) interval.
+  static bool isAbnormalCycleGap(int? gapDays) =>
+      gapDays != null &&
+      (gapDays < AlgoConfig.minCycleDays || gapDays > AlgoConfig.maxCycleDays);
+
+  /// Maps each cycle's `periodStart` (except the first cycle) to the day gap
+  /// from the immediately preceding cycle's `periodStart`.
+  ///
+  /// Does not mutate [cyclesAsc]. Duplicate `periodStart` rows resolve to `0`,
+  /// which is treated as an abnormal `<7d` gap.
+  static Map<CalendarDate, int> resolveActualCycleGapDays(
+    List<Cycle> cyclesAsc,
+  ) {
+    final sorted = _sortCyclesDeterministically(cyclesAsc);
+    if (sorted.length < 2) {
+      return const <CalendarDate, int>{};
+    }
+    final gaps = <CalendarDate, int>{};
+    for (var i = 1; i < sorted.length; i++) {
+      final prev = sorted[i - 1];
+      final curr = sorted[i];
+      gaps[curr.periodStart] =
+          PyMath.daysBetween(prev.periodStart, curr.periodStart);
+    }
+    return Map<CalendarDate, int>.unmodifiable(gaps);
+  }
+
+  /// Builds a leak-free walk-forward backtest combining verified persisted
+  /// predictions (`source: 'persisted'`) with replayed predictions
   /// (`source: 'replay'`) for uncovered legal historical cycle transitions.
+  ///
+  /// Persisted rows spanning abnormal `<7 || >90d` tracking gaps (determined
+  /// from [PredictionEvaluationInput.actualCycleGapDays] or derived from
+  /// [cyclesAsc]) are excluded from returned accuracy metrics while leaving
+  /// persisted database rows intact (`V4-I03`).
   ///
   /// Does not mutate [cyclesAsc] or [persistedPredictions].
   static List<BacktestSample> buildWalkForwardBacktest({
@@ -140,6 +185,8 @@ abstract final class AlgoEval {
     required List<PredictionEvaluationInput> persistedPredictions,
     required CyclePredictionEngine engine,
   }) {
+    final sorted = _sortCyclesDeterministically(cyclesAsc);
+    final gapByActualDate = resolveActualCycleGapDays(sorted);
     final samples = <BacktestSample>[];
     final coveredActualDates = <CalendarDate>{};
 
@@ -147,22 +194,20 @@ abstract final class AlgoEval {
       final actual = p.actualDate;
       if (actual == null) continue;
       coveredActualDates.add(actual);
+      final gapDays = p.actualCycleGapDays ?? gapByActualDate[actual];
+      if (isAbnormalCycleGap(gapDays)) {
+        continue;
+      }
       samples.add(
         BacktestSample(
           predictedDate: p.predictedDate,
           actualDate: actual,
           signedErrorDays: PyMath.daysBetween(p.predictedDate, actual),
           source: 'persisted',
+          actualCycleGapDays: gapDays,
         ),
       );
     }
-
-    final sorted = List<Cycle>.of(cyclesAsc)
-      ..sort((Cycle a, Cycle b) {
-        final cmp = a.periodStart.compareTo(b.periodStart);
-        if (cmp != 0) return cmp;
-        return (a.id ?? 0).compareTo(b.id ?? 0);
-      });
 
     if (sorted.length >= 3) {
       final startIdx = math.max(2, sorted.length - maxReplayCycles);
@@ -185,12 +230,11 @@ abstract final class AlgoEval {
           continue;
         }
 
-        final pred = engine.predict(
-          PredictionContext(
-            referenceDate: prev.periodStart,
-            cycles: prefix,
-          ),
-        );
+        final safeContext = PredictionContext(
+          referenceDate: prev.periodStart,
+          cycles: prefix,
+        ).asOfReferenceDate();
+        final pred = engine.predict(safeContext);
         if (pred == null) {
           continue;
         }
@@ -202,6 +246,7 @@ abstract final class AlgoEval {
             signedErrorDays:
                 PyMath.daysBetween(pred.predictedDate, curr.periodStart),
             source: 'replay',
+            actualCycleGapDays: gap,
           ),
         );
       }
@@ -221,7 +266,10 @@ abstract final class AlgoEval {
     List<int> nDays = defaultNDays,
   }) {
     final evaluated = predictions
-        .where((PredictionEvaluationInput p) => p.actualDate != null)
+        .where(
+          (PredictionEvaluationInput p) =>
+              p.actualDate != null && !isAbnormalCycleGap(p.actualCycleGapDays),
+        )
         .toList()
       ..sort((PredictionEvaluationInput a, PredictionEvaluationInput b) {
         final dateCmp =
@@ -285,11 +333,16 @@ abstract final class AlgoEval {
       for (var i = half; i < total; i++) {
         lateSum += errors[i];
       }
-      final maeEarly = earlySum.toDouble() / half;
-      final maeLate = lateSum.toDouble() / (total - half);
-      if (maeLate <= maeEarly - 0.5) {
+      // Exact rational comparison avoids binary64 drift at +/-0.5 MAE delta.
+      final earlyCount = BigInt.from(half);
+      final lateCount = BigInt.from(total - half);
+      final threshold = earlyCount * lateCount;
+      final diff = BigInt.from(2) *
+          (BigInt.from(earlySum) * lateCount -
+              BigInt.from(lateSum) * earlyCount);
+      if (diff >= threshold) {
         trend = EvaluationTrend.improving;
-      } else if (maeLate >= maeEarly + 0.5) {
+      } else if (-diff >= threshold) {
         trend = EvaluationTrend.degrading;
       } else {
         trend = EvaluationTrend.stable;
@@ -307,5 +360,23 @@ abstract final class AlgoEval {
       bias: bias,
       trend: trend,
     );
+  }
+
+  static List<Cycle> _sortCyclesDeterministically(List<Cycle> cycles) {
+    if (cycles.length <= 1) {
+      return List<Cycle>.of(cycles);
+    }
+    final indexed = List<({int index, Cycle cycle})>.generate(
+      cycles.length,
+      (int i) => (index: i, cycle: cycles[i]),
+      growable: false,
+    )..sort((a, b) {
+        final cmp = a.cycle.periodStart.compareTo(b.cycle.periodStart);
+        if (cmp != 0) return cmp;
+        final idCmp = (a.cycle.id ?? 0).compareTo(b.cycle.id ?? 0);
+        if (idCmp != 0) return idCmp;
+        return a.index.compareTo(b.index);
+      });
+    return indexed.map((e) => e.cycle).toList(growable: false);
   }
 }

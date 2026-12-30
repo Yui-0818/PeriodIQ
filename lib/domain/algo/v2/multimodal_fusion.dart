@@ -124,7 +124,10 @@ double computeWeightDelta90dPct(
   int minSpanDays = 7,
 }) {
   if (weightLogs == null || weightLogs.isEmpty) return double.nan;
-  final loDate = referenceDate.minusDays(windowDays);
+  final minDate = CalendarDate(CalendarDate.minYear, 1, 1);
+  final maxLookback = minDate.daysUntil(referenceDate);
+  final safeWindowDays = windowDays > maxLookback ? maxLookback : windowDays;
+  final loDate = referenceDate.minusDays(safeWindowDays);
   final valid = <(CalendarDate, double)>[];
   for (final w in weightLogs) {
     if (w.recordedDate >= loDate &&
@@ -654,12 +657,12 @@ final class MultiModalFusion {
       final minDay = currentCycleDay >= 15 ? currentCycleDay + 0.5 : 7.0;
       final minLo = currentCycleDay >= 15 ? minDay : 7.0;
       q50 = math.max(minDay, muFused);
-      q10 = math.max(minLo, q50 - _kZ10 * sdFused);
-      q12 = math.max(minLo, q50 - _kZ12 * sdFused);
-      q15 = math.max(minLo, q50 - _kZ15 * sdFused);
-      q85 = q50 + _kZ15 * sdFused;
-      q90 = q50 + _kZ10 * sdFused;
-      q92 = q50 + _kZ08 * sdFused;
+      q10 = math.min(q50, math.max(minLo, q50 - _kZ10 * sdFused));
+      q12 = math.min(q50, math.max(minLo, q50 - _kZ12 * sdFused));
+      q15 = math.min(q50, math.max(minLo, q50 - _kZ15 * sdFused));
+      q85 = math.max(q50, q50 + _kZ15 * sdFused);
+      q90 = math.max(q85, q50 + _kZ10 * sdFused);
+      q92 = math.max(q90, q50 + _kZ08 * sdFused);
       finalSigma = sdFused;
       isAnchored = true;
       anchorTag = anchorSources.join('+');
@@ -684,6 +687,17 @@ final class MultiModalFusion {
         wide80Hi: q50 + _kZ10 * sdFused,
       );
     }
+
+    // ML2-012: Enforce survival lower bound and monotonic quantile ordering
+    // after Layer-1 widening even when Layer-2 anchors are inactive.
+    final minDay = currentCycleDay >= 15 ? currentCycleDay + 0.5 : 7.0;
+    q50 = math.max(minDay, q50);
+    q10 = math.min(q50, math.max(minDay, q10));
+    q12 = math.min(q50, math.max(minDay, q12));
+    q15 = math.min(q50, math.max(minDay, q15));
+    q85 = math.max(q50, q85);
+    q90 = math.max(q85, q90);
+    q92 = math.max(q90, q92);
 
     final snap = AdaptivePredictionSnapshot(
       q10: q10,

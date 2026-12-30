@@ -139,6 +139,42 @@ void main() {
       );
     });
 
+    test('ignores untrusted allow_anomalies and rejects depth > 64 & lone surrogates',
+        () {
+      final parsed = ImportBodyGate.parse(
+        '{"cycles":[{"period_start":"2026-01-01"}],"allow_anomalies":true}',
+      );
+      expect(parsed.allowAnomalies, isFalse);
+
+      // Depth 30,000 (~60 KB) fails with validationError, never StackOverflowError (BKR-004).
+      final deep =
+          '{"cycles":[{"period_start":"2026-01-01"}],"x":${'[' * 30000}1${']' * 30000}}';
+      expect(
+        () => ImportBodyGate.parse(deep),
+        throwsA(
+          isA<DomainError>().having(
+            (DomainError e) => e.code,
+            'code',
+            DomainErrorCode.validationError,
+          ),
+        ),
+      );
+
+      // Lone UTF-16 surrogate rejected (BKR-018).
+      expect(
+        () => ImportBodyGate.parse(
+          r'{"cycles":[{"period_start":"2026-01-01","note":"\uD800"}]}',
+        ),
+        throwsA(
+          isA<DomainError>().having(
+            (DomainError e) => e.code,
+            'code',
+            DomainErrorCode.invalidImport,
+          ),
+        ),
+      );
+    });
+
     test('distinguishes daily_records absent vs [] vs explicit null', () {
       final absent = ImportBodyGate.parse(
         '{"cycles":[{"period_start":"2026-01-01"}]}',
@@ -227,6 +263,25 @@ void main() {
       final codes = anomalies.map((ImportAnomaly a) => a.code).toSet();
       expect(codes, containsAll(<String>['G1', 'G2', 'G3', 'G4', 'G5']));
     });
+
+    test('ignores forged cycle_length and period_days (BKR-008)', () {
+      final forged = <Map<String, Object?>>[
+        <String, Object?>{
+          'period_start': '2026-01-01',
+          'period_end': '2026-02-09',
+          'period_days': 5,
+        },
+        <String, Object?>{
+          'period_start': '2026-01-04',
+          'period_end': '2026-01-06',
+          'cycle_length': 28,
+          'period_days': 3,
+        },
+      ];
+      final anomalies = ImportAnomalyGate.evaluateList(forged, today: today);
+      final codes = anomalies.map((ImportAnomaly a) => a.code).toSet();
+      expect(codes, containsAll(<String>['G1', 'G5']));
+    });
   });
 
   group('ImportModelParamsValidator', () {
@@ -275,7 +330,16 @@ void main() {
         <String, Object?>{'n_records': -1},
         <String, Object?>{'n_records': 3.0},
         <String, Object?>{'n_records': true},
+        <String, Object?>{'n_records': 100001},
+        <String, Object?>{'std_cycle': -1.0},
+        <String, Object?>{'mean_cycle': 1e7},
+        <String, Object?>{'height_cm': 165},
+        <String, Object?>{'bmi': 22.0},
         <String, Object?>{'extra_nan': double.nan},
+        '{"mean_cycle":28.0,"mean_cycle":29.0}',
+        '{"m\\u0065an_cycle":28.0,"mean_cycle":29.0}',
+        '{"height_cm":165}',
+        '{"pad":"${'a' * 9000}"}',
       ]) {
         expect(
           () => ImportModelParamsValidator.normalize(bad, predDate),

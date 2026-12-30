@@ -140,7 +140,14 @@
     const app = document.getElementById('app');
     if (app) {
       moApp = new MutationObserver(title);
-      moApp.observe(app, { subtree: true, attributes: true, attributeFilter: ['class'] });
+      const pageNodes = app.querySelectorAll(':scope > .page');
+      if (pageNodes.length) {
+        for (let i = 0; i < pageNodes.length; i++) {
+          moApp.observe(pageNodes[i], { attributes: true, attributeFilter: ['class'] });
+        }
+      } else {
+        moApp.observe(app, { attributes: true, attributeFilter: ['class'] });
+      }
     }
     authEl = document.getElementById('pg-auth');
     if (authEl) {
@@ -178,16 +185,26 @@
   }
 
   function check() {
-    if (document.body.classList.contains('piq-shell')) enable();
+    if (document.body && document.body.classList.contains('piq-shell')) enable();
   }
 
-  check();
-  new MutationObserver(check).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['class']
-  });
-  new MutationObserver(check).observe(document.body, {
-    attributes: true,
-    attributeFilter: ['class']
-  });
+  function startWatch() {
+    check();
+    new MutationObserver(check).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class']
+    });
+    if (document.body) {
+      new MutationObserver(check).observe(document.body, {
+        attributes: true,
+        attributeFilter: ['class']
+      });
+    }
+  }
+
+  if (document.body) {
+    startWatch();
+  } else {
+    document.addEventListener('DOMContentLoaded', startWatch, { once: true });
+  }
 })();

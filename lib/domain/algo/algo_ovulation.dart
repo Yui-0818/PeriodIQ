@@ -12,6 +12,17 @@ import 'package:periodiq/domain/entities/ovulation_window.dart';
 
 /// Pure-Dart 1:1 port of the calendar-rule ovulation window estimator.
 abstract final class AlgoOvulation {
+  static final CalendarDate _minDate = CalendarDate(CalendarDate.minYear, 1, 1);
+  static final CalendarDate _maxDate =
+      CalendarDate(CalendarDate.maxYear, 12, 31);
+
+  /// Computes the calendar-rule ovulation estimate.
+  ///
+  /// When [clampPastBleed] is `false` (default), preserves the frozen `stat-v1`
+  /// golden-vector behavior for clamped 17-day short cycles. When `true`,
+  /// clamps/suppresses ovulation and luteal windows strictly past bleed end
+  /// (`currentPeriodEnd ?? currentPeriodPredictedEnd`) so short cycles never
+  /// overlap bleeding days.
   static OvulationEstimate compute({
     required CalendarDate? predictedPeriodDate,
     required CalendarDate? currentPeriodStart,
@@ -19,8 +30,11 @@ abstract final class AlgoOvulation {
     required double cycleStd,
     int? predictedPeriodDays,
     double? confidence,
+    bool clampPastBleed = false,
   }) {
-    if (predictedPeriodDate == null || currentPeriodStart == null) {
+    if (predictedPeriodDate == null ||
+        currentPeriodStart == null ||
+        predictedPeriodDate < currentPeriodStart) {
       return OvulationEstimate(
         available: false,
         ovulationWindow: null,
@@ -34,9 +48,10 @@ abstract final class AlgoOvulation {
       );
     }
 
-    final ovulation = predictedPeriodDate.minusDays(AlgoConfig.lutealPhaseDays);
-    var windowStart = ovulation.minusDays(AlgoConfig.ovulationPreDays);
-    final windowEnd = ovulation.plusDays(AlgoConfig.ovulationPostDays);
+    final ovulation =
+        _shiftClamped(predictedPeriodDate, -AlgoConfig.lutealPhaseDays);
+    var windowStart = _shiftClamped(ovulation, -AlgoConfig.ovulationPreDays);
+    final windowEnd = _shiftClamped(ovulation, AlgoConfig.ovulationPostDays);
 
     final phaseSpans = <CyclePhaseSpan>[];
     final predictedPeriodWindows = <DateRange>[];
@@ -47,22 +62,31 @@ abstract final class AlgoOvulation {
       if (currentPeriodEnd != null) {
         currentPeriodPredictedEnd = currentPeriodEnd;
       } else {
-        final curEnd = currentPeriodStart.plusDays(predictedPeriodDays - 1);
+        final curEnd =
+            _shiftClamped(currentPeriodStart, predictedPeriodDays - 1);
         currentPeriodPredictedEnd = curEnd;
         predictedPeriodWindows.add(
           DateRange(start: currentPeriodStart, end: curEnd),
         );
       }
-      final nxtEnd = predictedPeriodDate.plusDays(predictedPeriodDays - 1);
+      final nxtEnd =
+          _shiftClamped(predictedPeriodDate, predictedPeriodDays - 1);
       nextPeriodPredictedEnd = nxtEnd;
       predictedPeriodWindows.add(
         DateRange(start: predictedPeriodDate, end: nxtEnd),
       );
     }
 
-    final sigmaRounded = PyMath.roundTo(math.max(cycleStd, 0.0), 2);
+    final sigmaRounded = cycleStd.isFinite
+        ? PyMath.roundTo(math.max(cycleStd, 0.0), 2)
+        : 0.0;
+    final bleedEnd = currentPeriodEnd ?? currentPeriodPredictedEnd;
 
-    if (!(ovulation > currentPeriodStart)) {
+    final suppressedByStart = !(ovulation > currentPeriodStart);
+    final suppressedByBleed = clampPastBleed &&
+        bleedEnd != null &&
+        (bleedEnd >= predictedPeriodDate || !(ovulation > bleedEnd));
+    if (suppressedByStart || suppressedByBleed) {
       return OvulationEstimate(
         available: true,
         ovulationWindow: null,
@@ -77,8 +101,11 @@ abstract final class AlgoOvulation {
       );
     }
 
-    if (windowStart < currentPeriodStart) {
-      windowStart = currentPeriodStart;
+    final minAllowedStart = clampPastBleed && bleedEnd != null
+        ? _shiftClamped(bleedEnd, 1)
+        : currentPeriodStart;
+    if (windowStart < minAllowedStart) {
+      windowStart = minAllowedStart;
     }
 
     CalendarDate? follicularEndBasis;
@@ -92,8 +119,8 @@ abstract final class AlgoOvulation {
     }
 
     if (follicularEndBasis != null) {
-      final fs = follicularEndBasis.plusDays(1);
-      final fe = windowStart.minusDays(1);
+      final fs = _shiftClamped(follicularEndBasis, 1);
+      final fe = _shiftClamped(windowStart, -1);
       if (!(fs > fe)) {
         phaseSpans.add(
           CyclePhaseSpan(
@@ -105,8 +132,11 @@ abstract final class AlgoOvulation {
       }
     }
 
-    final ls = windowEnd.plusDays(1);
-    final le = predictedPeriodDate.minusDays(1);
+    var ls = _shiftClamped(windowEnd, 1);
+    if (clampPastBleed && bleedEnd != null && !(ls > bleedEnd)) {
+      ls = _shiftClamped(bleedEnd, 1);
+    }
+    final le = _shiftClamped(predictedPeriodDate, -1);
     if (!(ls > le)) {
       phaseSpans.add(
         CyclePhaseSpan(
@@ -135,5 +165,17 @@ abstract final class AlgoOvulation {
           List<DateRange>.unmodifiable(predictedPeriodWindows),
       basis: 'calendar_rule',
     );
+  }
+
+  static CalendarDate _shiftClamped(CalendarDate date, int days) {
+    if (days == 0) {
+      return date;
+    }
+    if (days > 0) {
+      final maxForward = date.daysUntil(_maxDate);
+      return days >= maxForward ? _maxDate : date.plusDays(days);
+    }
+    final maxBackward = _minDate.daysUntil(date);
+    return days < -maxBackward ? _minDate : date.plusDays(days);
   }
 }

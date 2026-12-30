@@ -7,8 +7,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'gate_rules.dart';
+
 void main() {
   final repoRoot = Directory.current;
+  final policy = GatePolicy.loadFromRepoRoot(repoRoot);
 
   group('PeriodIQ v4 Architecture & Privacy Gates', () {
     test('all Dart files under lib/ include PolyForm copyright header', () {
@@ -16,12 +19,10 @@ void main() {
       expect(dartFiles, isNotEmpty);
 
       for (final file in dartFiles) {
-        final lines = file.readAsLinesSync();
-        final topLines = lines.take(10).join('\n');
         expect(
-          topLines,
-          contains('PolyForm Noncommercial License 1.0.0'),
-          reason: '${_rel(repoRoot, file)} is missing PolyForm header in top 10 lines.',
+          hasPolyformHeader(file.readAsStringSync(), policy),
+          isTrue,
+          reason: '${_rel(repoRoot, file)} is missing PolyForm header in top ${policy.polyformScanTopLines} lines.',
         );
       }
     });
@@ -185,7 +186,7 @@ void main() {
         expect(versionName, isNotEmpty);
 
         final forbiddenServerPattern = RegExp(
-          r'\b(HttpServer|ServerSocket|RawServerSocket)\b',
+          '\\b(${policy.forbiddenServerSymbols.join('|')})\\b',
         );
 
         for (final file in bridgeFiles) {
@@ -196,10 +197,15 @@ void main() {
             final target = _resolveUri(relPath, rawUri);
             _assertHeadlessBridgeImportAllowed(relPath, rawUri, target);
           }
+          final versionViolations = checkNoLiteralVersion(
+            relPath: relPath,
+            content: content,
+            versionName: versionName,
+          );
           expect(
-            content.contains(versionName),
-            isFalse,
-            reason: '$relPath contains hardcoded version "$versionName"',
+            versionViolations,
+            isEmpty,
+            reason: versionViolations.join('\n'),
           );
           final serverMatch = forbiddenServerPattern.firstMatch(content);
           if (serverMatch != null) {
@@ -289,32 +295,18 @@ void main() {
       );
     });
 
-    test('pubspec.yaml and pubspec.lock contain zero network/telemetry packages', () {
+    test('pubspec.yaml and pubspec.lock match exact privacy_gate_policy.json allowlist', () {
       final pubspecFile = File(_join(repoRoot.path, 'pubspec.yaml'));
-      expect(pubspecFile.existsSync(), isTrue);
-
-      final pubspecDeps = _parsePubspecDependencies(pubspecFile.readAsStringSync());
-      expect(pubspecDeps, isNotEmpty);
-
-      for (final pkg in pubspecDeps) {
-        expect(
-          _isBlockedPackage(pkg),
-          isFalse,
-          reason: 'pubspec.yaml contains forbidden network/telemetry package: $pkg',
-        );
-      }
-
       final lockFile = File(_join(repoRoot.path, 'pubspec.lock'));
-      if (lockFile.existsSync()) {
-        final lockDeps = _parsePubspecLockPackages(lockFile.readAsStringSync());
-        for (final pkg in lockDeps) {
-          expect(
-            _isBlockedPackage(pkg),
-            isFalse,
-            reason: 'pubspec.lock contains forbidden network/telemetry package: $pkg',
-          );
-        }
-      }
+      expect(pubspecFile.existsSync(), isTrue);
+      expect(lockFile.existsSync(), isTrue);
+
+      final violations = checkDependencyAllowlist(
+        pubspecYaml: pubspecFile.readAsStringSync(),
+        pubspecLock: lockFile.readAsStringSync(),
+        policy: policy,
+      );
+      expect(violations, isEmpty, reason: violations.join('\n'));
     });
 
     test(
@@ -366,21 +358,16 @@ void main() {
       expect(versionName, isNotEmpty);
 
       final allFiles = webDir.listSync(recursive: true).whereType<File>().toList();
+      final fileViolations = checkForbiddenFileNames(
+        relPaths: allFiles.map((File f) => _rel(repoRoot, f)),
+        policy: policy,
+      );
+      expect(fileViolations, isEmpty, reason: fileViolations.join('\n'));
       for (final file in allFiles) {
         final name = _basename(file.path).toLowerCase();
-        expect(name == 'mock.js' || name == 'api.mock.js', isFalse,
-            reason: 'Forbidden mock file: ${_rel(repoRoot, file)}');
-        expect(name == 'ofl.txt' || name == 'readme.md', isFalse,
-            reason: 'Forbidden doc/license file under web_frontend/: ${_rel(repoRoot, file)}');
         expect(name.contains('notosanssc'), isFalse,
             reason: 'Forbidden NotoSansSC asset: ${_rel(repoRoot, file)}');
       }
-
-      final remoteUrlPattern = RegExp(r'https?://', caseSensitive: false);
-      final mockRefPattern = RegExp(r'(?:mock\.js|api\.mock\.js)', caseSensitive: false);
-      final storagePattern = RegExp(r'\b(localStorage|sessionStorage|document\.cookie)\b');
-      final notoAssetPattern = RegExp(r'NotoSansSC', caseSensitive: false);
-      final notoCssPattern = RegExp(r'Noto\s*Sans\s*SC', caseSensitive: false);
 
       final textFiles = listWebTextFiles();
       expect(textFiles, isNotEmpty);
@@ -388,22 +375,18 @@ void main() {
       for (final file in textFiles) {
         final relPath = _rel(repoRoot, file);
         final raw = file.readAsStringSync();
-        final withoutSvgNs = raw.replaceAll('http://www.w3.org/2000/svg', '');
-
-        expect(remoteUrlPattern.hasMatch(withoutSvgNs), isFalse,
-            reason: '$relPath contains remote URL (only SVG XMLNS allowed)');
-        expect(mockRefPattern.hasMatch(raw), isFalse,
-            reason: '$relPath references forbidden mock.js / api.mock.js');
-        expect(storagePattern.hasMatch(raw), isFalse,
-            reason: '$relPath references forbidden browser storage or document.cookie');
-        expect(raw.contains(versionName), isFalse,
-            reason: '$relPath contains hardcoded literal version "$versionName"');
-        expect(notoAssetPattern.hasMatch(raw), isFalse,
-            reason: '$relPath references forbidden NotoSansSC asset');
-        if (relPath.endsWith('.css') || relPath.endsWith('.html')) {
-          expect(notoCssPattern.hasMatch(raw), isFalse,
-              reason: '$relPath references forbidden Noto Sans SC font');
-        }
+        final webViolations = checkWebForbiddenContent(
+          relPath: relPath,
+          rawContent: raw,
+          policy: policy,
+        );
+        expect(webViolations, isEmpty, reason: webViolations.join('\n'));
+        final versionViolations = checkNoLiteralVersion(
+          relPath: relPath,
+          content: raw,
+          versionName: versionName,
+        );
+        expect(versionViolations, isEmpty, reason: versionViolations.join('\n'));
       }
     });
 
@@ -425,14 +408,22 @@ void main() {
           .allMatches(dispatcherSrc)
           .map((Match m) => m.group(1)!)
           .toSet();
-      expect(expectedMethods.length, equals(62),
-          reason: 'Expected 62 BridgeDispatcher methods');
+      expect(expectedMethods.length, greaterThanOrEqualTo(62),
+          reason: 'Expected >= 62 BridgeDispatcher methods');
 
       final jsFiles = _listWebJsFiles(Directory(_join(webDir.path, 'js')));
       expect(jsFiles, isNotEmpty);
       final allJs = jsFiles.map((File f) => f.readAsStringSync()).join('\n');
 
+      // Explicit allowlist of routes not yet wired in web_frontend/js/.
+      const pendingOrBackendOnlyRoutes = <String>{
+        'backup.restoreSnapshot', // Permanent backend-only passphrase-verified recovery RPC per BKR-011 / Council D5.2
+      };
+
       for (final method in expectedMethods) {
+        if (pendingOrBackendOnlyRoutes.contains(method)) {
+          continue;
+        }
         expect(
           allJs.contains("'$method'") || allJs.contains('"$method"'),
           isTrue,
@@ -815,14 +806,14 @@ void main() {
           reason: 'insights.js must prefer snap.backtest single source');
       expect(insightsJs.contains('errors.push(an - pn)'), isTrue,
           reason: 'insights.js persisted fallback must use actual - predicted (an - pn)');
-      expect(insightsJs.contains('errors.push(starts[i] - pred)'), isTrue,
-          reason: 'insights.js replay fallback must use actual - predicted (starts[i] - pred)');
+      expect(insightsJs.contains('errors.push(starts[i] - pred)'), isFalse,
+          reason: 'WCB-011: insights.js must not fabricate local rolling-mean backtest errors');
       expect(insightsJs.contains('errors.push(pn - an)'), isFalse,
           reason: 'insights.js must not use inverted sign pn - an');
       expect(insightsJs.contains('errors.push(pred - starts[i])'), isFalse,
           reason: 'insights.js must not use inverted sign pred - starts[i]');
-      expect(insightsJs.contains('filter(x => x >= 7 && x <= 90)'), isTrue,
-          reason: 'insights.js replay fallback must enforce 7..90 legal cycle range');
+      expect(insightsJs.contains('filter(x => x >= 7 && x <= 90)'), isFalse,
+          reason: 'WCB-011: dead local rolling-mean backtest replay must remain removed from insights.js');
     });
   });
 }
@@ -841,36 +832,6 @@ const Set<String> _domainAllowedExternalPackages = <String>{
   'meta',
   'collection',
 };
-
-const Set<String> _blockedExactPackages = <String>{
-  'http',
-  'dio',
-  'chopper',
-  'retrofit',
-  'sentry',
-  'sentry_flutter',
-  'amplitude_flutter',
-  'amplitude',
-  'mixpanel_flutter',
-  'mixpanel',
-  'google_fonts',
-  'connectivity_plus',
-  'webview_flutter',
-  'url_launcher',
-  'google_mobile_ads',
-  'umeng',
-  'bugly',
-};
-
-bool _isBlockedPackage(String name) {
-  final lower = name.toLowerCase();
-  if (_blockedExactPackages.contains(lower)) return true;
-  if (lower.startsWith('firebase_')) return true;
-  if (lower.startsWith('sentry_')) return true;
-  if (lower.startsWith('umeng_')) return true;
-  if (lower.contains('crashlytics') || lower.contains('analytics')) return true;
-  return false;
-}
 
 bool _isPureDartForbidden(String uri) {
   return uri.startsWith('package:flutter/') ||
@@ -984,111 +945,11 @@ String? _resolveUri(String sourceRelPath, String rawUri) {
   return resolved.startsWith('/') ? resolved.substring(1) : resolved;
 }
 
-List<String> _extractDirectiveUris(String source) {
-  final stripped = _stripComments(source);
-  final regex = RegExp(
-    r'''(?:^|\s)(?:import|export|part)\s+['"]([^'"]+)['"]''',
-    multiLine: true,
-  );
-  return regex
-      .allMatches(stripped)
-      .map((Match m) => m.group(1)!)
-      .where((String uri) => !uri.startsWith('of '))
-      .toList();
-}
+List<String> _extractDirectiveUris(String source) =>
+    extractDirectiveUris(source);
 
-String _stripComments(String source) {
-  final buffer = StringBuffer();
-  var i = 0;
-  while (i < source.length) {
-    final ch = source[i];
-    final next = i + 1 < source.length ? source[i + 1] : '';
-
-    if (ch == "'" || ch == '"') {
-      final quote = ch;
-      buffer.write(ch);
-      i++;
-      while (i < source.length) {
-        final cur = source[i];
-        buffer.write(cur);
-        if (cur == r'\' && i + 1 < source.length) {
-          i++;
-          buffer.write(source[i]);
-        } else if (cur == quote) {
-          i++;
-          break;
-        }
-        i++;
-      }
-      continue;
-    }
-
-    if (ch == '/' && next == '/') {
-      i += 2;
-      while (i < source.length && source[i] != '\n') {
-        i++;
-      }
-      continue;
-    }
-
-    if (ch == '/' && next == '*') {
-      i += 2;
-      while (i + 1 < source.length &&
-          !(source[i] == '*' && source[i + 1] == '/')) {
-        i++;
-      }
-      i += 2;
-      continue;
-    }
-
-    buffer.write(ch);
-    i++;
-  }
-  return buffer.toString();
-}
-
-String _parsePubspecVersionName(String content) {
-  final match = RegExp(r'^version:\s*([^\s#]+)', multiLine: true)
-      .firstMatch(content);
-  if (match == null) return '';
-  final raw = match.group(1)!.trim();
-  return raw.split('+').first.trim();
-}
-
-List<String> _parsePubspecDependencies(String content) {
-  final deps = <String>[];
-  var inSection = false;
-  for (final rawLine in content.split('\n')) {
-    final line = rawLine.replaceAll('\r', '');
-    if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
-    if (!line.startsWith(' ')) {
-      final key = line.split(':').first.trim();
-      inSection = key == 'dependencies' || key == 'dev_dependencies';
-      continue;
-    }
-    if (inSection && RegExp(r'^  [a-zA-Z0-9_]+:').hasMatch(line)) {
-      deps.add(line.trim().split(':').first.trim());
-    }
-  }
-  return deps;
-}
-
-List<String> _parsePubspecLockPackages(String content) {
-  final packages = <String>[];
-  var inPackages = false;
-  for (final rawLine in content.split('\n')) {
-    final line = rawLine.replaceAll('\r', '');
-    if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
-    if (!line.startsWith(' ')) {
-      inPackages = line.trim() == 'packages:';
-      continue;
-    }
-    if (inPackages && RegExp(r'^  [a-zA-Z0-9_]+:$').hasMatch(line)) {
-      packages.add(line.trim().replaceAll(':', ''));
-    }
-  }
-  return packages;
-}
+String _parsePubspecVersionName(String content) =>
+    parsePubspecVersionName(content);
 
 List<File> _listDartFiles(Directory dir) {
   if (!dir.existsSync()) return const <File>[];

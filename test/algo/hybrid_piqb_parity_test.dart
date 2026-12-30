@@ -444,6 +444,8 @@ void main() {
             expect(ep, lessThanOrEqualTo(shapTol), reason: '$id shap pred[$k]');
           }
 
+          // ERR-08 (`ML2-010`): 9/500 legacy v1.0.0 smooth-gate SHAP fixtures
+          // in `golden_vectors_hybrid_500.json` predate the `gGate` factor fix.
           final dual = TreeShapCube.dualChannelDecomposition(
             shap,
             gGate: s1.gGate,
@@ -458,6 +460,7 @@ void main() {
                 ? engine.config.minCqrWidth
                 : (s4.qPreSorted.$3 - s4.qPreSorted.$1),
             permRaw: s4.permRaw,
+            applyGateFactor: false,
           );
           expect(dual.pointClosureErr, lessThanOrEqualTo(shapTol));
           expect(dual.widthClosureErr, lessThanOrEqualTo(shapTol));

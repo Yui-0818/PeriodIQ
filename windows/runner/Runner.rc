@@ -93,7 +93,7 @@ BEGIN
             VALUE "FileDescription", "periodiq" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "periodiq" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 io.github.yui0818. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Yui_0818. Licensed under PolyForm Noncommercial License 1.0.0." "\0"
             VALUE "OriginalFilename", "periodiq.exe" "\0"
             VALUE "ProductName", "periodiq" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

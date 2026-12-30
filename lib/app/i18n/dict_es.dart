@@ -220,7 +220,6 @@ const Map<String, String> dictEs = <String, String>{
   I18nKeys.youThemeSystem: 'Sistema',
   I18nKeys.youLanguage: 'Idioma',
   I18nKeys.youSecurity: 'Seguridad y privacidad',
-  I18nKeys.youM3bPreviewNote: 'Los lienzos de observación llegan en M3-B',
   I18nKeys.youZoneProfile: 'Perfil',
   I18nKeys.youZoneVault: 'Bóveda',
   I18nKeys.youZoneData: 'Datos y respaldo',
@@ -245,8 +244,6 @@ const Map<String, String> dictEs = <String, String>{
   I18nKeys.youImportLimitHint:
       'Máximo 8 MiB · crea copia cifrada previa',
   I18nKeys.youImportTooLarge: 'El archivo supera el límite de 8 MiB',
-  I18nKeys.youImportSafPending:
-      'El selector de archivos de Android llega en M4',
   I18nKeys.youImportSummary:
       'Importados {c} ciclos · {p} predicciones · {d} registros diarios',
   I18nKeys.youImportConfirmTitle: '¿Sobrescribir los datos locales?',
@@ -575,7 +572,7 @@ const Map<String, String> dictEs = <String, String>{
 
   I18nKeys.disruptToggle: '¿Algo inusual en este ciclo?',
   I18nKeys.disruptIllness: 'Enfermedad o fiebre',
-  I18nKeys.disruptHormonal: 'Medicación hormonal',
+  I18nKeys.disruptHormonal: 'Medicación de emergencia',
   I18nKeys.disruptTravel: 'Viaje o cambio horario',
   I18nKeys.disruptStress: 'Estrés intenso',
   I18nKeys.disruptMedication: 'Medicación',
@@ -600,7 +597,7 @@ const Map<String, String> dictEs = <String, String>{
   I18nKeys.mucusLabel: 'Observación',
   I18nKeys.mucusDry: 'Seco',
   I18nKeys.mucusSticky: 'Pegajoso',
-  I18nKeys.mucusEggwhite: 'Elástico',
+  I18nKeys.mucusEggwhite: 'Clara y elástica',
   I18nKeys.mucusInsNote:
       'Ventana ajustada según observaciones naturales recientes',
 
@@ -629,9 +626,9 @@ const Map<String, String> dictEs = <String, String>{
   I18nKeys.insTraceV2Step2Name: 'Fusión multiseñal',
   I18nKeys.insTraceV2Step2Desc:
       'Régimen {regime} · señales activas {signals} · estimación {val} d',
-  I18nKeys.insTraceV2Step3Name: 'Intervalo conforme CQR-r 80%',
+  I18nKeys.insTraceV2Step3Name: 'Intervalo conforme CQR-r {pct}%',
   I18nKeys.insTraceV2Step3Desc:
-      'Rango conforme 80% {lo}–{hi} d · ancho {width} d · desv. {std} d',
+      'Rango conforme {pct}% {lo}–{hi} d · ancho {width} d · desv. {std} d',
   I18nKeys.insTraceCpStable: 'estable',
   I18nKeys.insTraceCpMonitoring: 'en vigilancia',
   I18nKeys.insTraceCpSoftReset: 'reinicio suave',
@@ -639,4 +636,10 @@ const Map<String, String> dictEs = <String, String>{
   I18nKeys.insTraceRegimeHybrid: 'ML híbrido maduro',
   I18nKeys.insTraceRegimeFallback: 'Respaldo seguro',
   I18nKeys.insTraceSignalsNone: 'solo base de ciclos',
+  I18nKeys.insTraceSigS1: 'Referencia inicial',
+  I18nKeys.insTraceSigDisrupt: 'Máscara de ajuste',
+  I18nKeys.insTraceSigWeight: 'Cambio de peso',
+  I18nKeys.insTraceSigTz: 'Zona horaria',
+  I18nKeys.insTraceSigMucus: 'Observación física',
+  I18nKeys.insTraceSigPpg: 'Ritmo en reposo',
 };

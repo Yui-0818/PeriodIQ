@@ -104,7 +104,7 @@ void main() {
     );
   }
 
-  group('v4.1.0 SQLite Repositories (S1, #1, #3, #4, #5, #6)', () {
+  group('v4.1 SQLite Repositories (S1, #1, #3, #4, #5, #6)', () {
     test('S1 priors persist on initializeVault and updateProfile auto-logs weight_logs', () async {
       final ctx = await createContext();
 
@@ -263,7 +263,7 @@ void main() {
     });
   });
 
-  group('v4.1.0 BackupService compatibility & DEK snapshots', () {
+  group('v4.1 BackupService compatibility & DEK snapshots', () {
     test('v4.1 export/import round-trips v2 fields, excludes journal, and embeds v2 tables in encrypted snapshot', () async {
       final ctx = await createContext();
       final today = CalendarDate(2026, 12, 15);

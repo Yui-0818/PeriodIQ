@@ -117,7 +117,11 @@ A._syncLockedState = function syncLockedState(reason) {
 const signOut = function signOut(opts) {
   const opt = opts || {};
   const hadName = !!core.profile.name;
+  if (core._data && typeof core._data.bumpLockEpoch === 'function') {
+    core._data.bumpLockEpoch();
+  }
   HYDRATE_SEQ++;
+  A._hydrateNote = '';
   A._syncLockedState(opt.reason || 'manual');
   if (typeof A._resetSettings === 'function') A._resetSettings();
   try {

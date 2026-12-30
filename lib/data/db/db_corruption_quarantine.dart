@@ -27,7 +27,30 @@ final class QuarantineOpenResult {
 ///
 /// MUST ONLY be called AFTER the DEK has been legally unwrapped via AEAD
 /// verification so a wrong passphrase never triggers database quarantine.
+///
+/// Narrowly catches ONLY [DatabaseCorruptionException], `SQLITE_CORRUPT (11)`,
+/// and `SQLITE_NOTADB (26)` (`DBM-003`). Busy locks, I/O errors, permission
+/// failures, and schema-version errors ALWAYS propagate without quarantining.
 abstract final class DbCorruptionQuarantine {
+  static const int _sqliteCorrupt = 11;
+  static const int _sqliteNotADb = 26;
+
+  /// Returns `true` iff [error] represents confirmed SQLite page/header corruption.
+  static bool isConfirmedCorruptionError(Object error) {
+    if (error is DatabaseCorruptionException) {
+      return true;
+    }
+    if (error is SqliteException) {
+      final int primary = error.resultCode & 0xff;
+      final int extendedPrimary = error.extendedResultCode & 0xff;
+      return primary == _sqliteCorrupt ||
+          primary == _sqliteNotADb ||
+          extendedPrimary == _sqliteCorrupt ||
+          extendedPrimary == _sqliteNotADb;
+    }
+    return false;
+  }
+
   static Future<QuarantineOpenResult> openOrRecover({
     required String dbPath,
     required Uint8List dek,
@@ -40,7 +63,7 @@ abstract final class DbCorruptionQuarantine {
         database: db,
         recoveredFromCorruption: false,
       );
-    } on SqliteException catch (e) {
+    } on DatabaseCorruptionException catch (e) {
       return _quarantineAndRebuild(
         dbPath: dbPath,
         dek: dek,
@@ -48,7 +71,10 @@ abstract final class DbCorruptionQuarantine {
         clock: clock,
         reason: e.message,
       );
-    } on DatabaseCorruptionException catch (e) {
+    } on SqliteException catch (e) {
+      if (!isConfirmedCorruptionError(e)) {
+        rethrow;
+      }
       return _quarantineAndRebuild(
         dbPath: dbPath,
         dek: dek,
@@ -59,44 +85,71 @@ abstract final class DbCorruptionQuarantine {
     }
   }
 
-  static QuarantineOpenResult _quarantineAndRebuild({
+  static Future<QuarantineOpenResult> _quarantineAndRebuild({
     required String dbPath,
     required Uint8List dek,
     required VaultMetaStore metaStore,
     DateTime Function()? clock,
     required String reason,
-  }) {
+  }) async {
     final now = (clock ?? DateTime.now)().toUtc();
     final stamp = _formatTimestamp(now);
     final candidatePaths = <String>[
       dbPath,
       '$dbPath-wal',
       '$dbPath-shm',
+      '$dbPath-journal',
     ];
 
+    final movedPairs = <({String src, String dest})>[];
     final quarantined = <String>[];
-    for (final srcPath in candidatePaths) {
-      final srcFile = File(srcPath);
-      if (!srcFile.existsSync()) {
-        continue;
+    try {
+      for (final srcPath in candidatePaths) {
+        final srcFile = File(srcPath);
+        if (!srcFile.existsSync()) {
+          continue;
+        }
+        final destPath = _nextNonCollidingPath('$srcPath.corrupt-$stamp');
+        _moveStrictRenameSync(srcFile, destPath);
+        movedPairs.add((src: srcPath, dest: destPath));
+        quarantined.add(destPath);
       }
-      final destPath = _nextNonCollidingPath('$srcPath.corrupt-$stamp');
-      _movePreservingBackupSync(srcFile, destPath);
-      quarantined.add(destPath);
+    } catch (_) {
+      // Best-effort rollback of partial moves so the vault is not split (`DBM-009`).
+      for (final pair in movedPairs.reversed) {
+        try {
+          final destFile = File(pair.dest);
+          if (destFile.existsSync() && !File(pair.src).existsSync()) {
+            destFile.renameSync(pair.src);
+          }
+        } catch (_) {}
+      }
+      rethrow;
     }
 
-    final freshDb = EncryptedDatabase.openEncrypted(dbPath: dbPath, dek: dek);
-    final existingMeta = metaStore.readSync();
-    if (existingMeta != null) {
-      final quarantinedNames = quarantined
-          .map((String p) => p.split(RegExp(r'[/\\]')).last)
-          .join(', ');
-      final notice = quarantinedNames.isEmpty
-          ? 'Encrypted database corruption detected ($reason); rebuilt fresh vault.'
-          : 'Encrypted database corruption quarantined ($quarantinedNames); rebuilt fresh vault.';
-      metaStore.writeSync(
-        existingMeta.copyWith(pendingCorruptionNotice: notice),
-      );
+    final EncryptedDatabase freshDb =
+        EncryptedDatabase.openEncrypted(dbPath: dbPath, dek: dek);
+    try {
+      final VaultMeta? existingMeta = metaStore.readSync();
+      if (existingMeta != null) {
+        final String quarantinedNames = quarantined
+            .map((String p) => p.split(RegExp(r'[/\\]')).last)
+            .join(', ');
+        final String rawNotice = quarantinedNames.isEmpty
+            ? 'Encrypted database corruption detected ($reason); rebuilt fresh vault.'
+            : 'Encrypted database corruption quarantined ($quarantinedNames); rebuilt fresh vault.';
+        final String safeNotice = VaultMeta.sanitizeCorruptionNotice(rawNotice);
+        final VaultMeta updated =
+            existingMeta.copyWith(pendingCorruptionNotice: safeNotice);
+        final VaultMeta toWrite =
+            existingMeta.schemaVersion == VaultMeta.currentSchemaVersion
+                ? await VaultMetaStore.signMetaV2(updated, dek)
+                : updated;
+        metaStore.writeSync(toWrite);
+      }
+    } catch (_) {
+      freshDb.close();
+      rethrow;
     }
 
     return QuarantineOpenResult(
@@ -111,32 +164,21 @@ abstract final class DbCorruptionQuarantine {
       return basePath;
     }
     var attempt = 1;
-    while (true) {
+    while (attempt <= 10000) {
       final candidate = '$basePath-$attempt';
       if (!File(candidate).existsSync()) {
         return candidate;
       }
       attempt++;
     }
+    throw StateError('Exhausted quarantine collision attempts for $basePath');
   }
 
-  /// Renames [srcFile] to [destPath], falling back to copy + verify + delete
-  /// if rename fails. Never deletes [srcFile] unless backup exists at [destPath].
-  static void _movePreservingBackupSync(File srcFile, String destPath) {
-    try {
-      srcFile.renameSync(destPath);
-      return;
-    } on FileSystemException {
-      final expectedLen = srcFile.lengthSync();
-      srcFile.copySync(destPath);
-      final destFile = File(destPath);
-      if (!destFile.existsSync() || destFile.lengthSync() != expectedLen) {
-        throw StateError(
-          'Failed to preserve quarantined backup copy at $destPath',
-        );
-      }
-      srcFile.deleteSync();
-    }
+  /// Atomically renames [srcFile] to [destPath]. Refuses `copySync`+`deleteSync`
+  /// fallback when a sharing lock holds the source file open so intact DBs are
+  /// never duplicated (`DBM-003`, `DBM-009`).
+  static void _moveStrictRenameSync(File srcFile, String destPath) {
+    srcFile.renameSync(destPath);
   }
 
   static String _formatTimestamp(DateTime utc) {

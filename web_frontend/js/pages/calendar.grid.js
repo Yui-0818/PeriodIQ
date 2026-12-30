@@ -688,7 +688,6 @@ const CalendarGrid = (core, PG, state) => {
   function setMonthTitle(dir) {
     const mname = core.i18n.date(toN(state.view.y, state.view.m, 1), { month: 'long' });
     state.roll(state.$('#mt'), `${mname}<small>${state.view.y}</small>`, dir);
-    state.$('#tdy').classList.toggle('hide', state.view.y == state.TDY && state.view.m == state.TDM);
     state.$('#pv').disabled = !canGo(-1);
     state.$('#nx').disabled = !canGo(1);
     state.$('#pv').style.opacity = canGo(-1) ? 1 : 0.35;
@@ -768,7 +767,6 @@ const CalendarGrid = (core, PG, state) => {
 
   state.$('#pv').onclick = () => go(-1);
   state.$('#nx').onclick = () => go(1);
-  state.$('#tdy').onclick = () => jump({ y: state.TDY, m: state.TDM });
   state.addEventListener('keydown', e => {
     if (/^(TEXTAREA|INPUT)$/.test(e.target.tagName)) return;
     if (e.key == 'ArrowLeft') go(-1);

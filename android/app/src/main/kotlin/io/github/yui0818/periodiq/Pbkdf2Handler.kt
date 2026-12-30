@@ -14,11 +14,21 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
+/**
+ * Android PBKDF2-HMAC-SHA256 derivation bridge on `io.github.yui0818.periodiq/crypto`.
+ *
+ * Runs strictly off the UI thread on a dedicated single-thread [ExecutorService]
+ * (`piq-pbkdf2-worker`), using the NDK C11 JNI library `libpiq_pbkdf2.so` as the
+ * primary fast path with Conscrypt ASCII `PBKDF2WithHmacSHA256` and pure-JCE
+ * `HmacSHA256` as fail-safe fallbacks. All temporary salt/key/derived buffers
+ * are zeroed on every early-exit, shutdown, and error branch.
+ */
 class Pbkdf2Handler(
     messenger: BinaryMessenger,
 ) : MethodChannel.MethodCallHandler {
@@ -28,6 +38,8 @@ class Pbkdf2Handler(
         private const val MIN_ITERATIONS = 1
         private const val MAX_ITERATIONS = 2_000_000
         private const val REQUIRED_KEY_LENGTH = 32
+        private const val MAX_PASSPHRASE_BYTES = 16_384
+        private const val MAX_SALT_BYTES = 1_024
         private val BLOCK_INDEX_1 = byteArrayOf(0, 0, 0, 1)
 
         private val nativeLoaded: Boolean = try {
@@ -46,7 +58,9 @@ class Pbkdf2Handler(
     ): ByteArray?
 
     private val channel: MethodChannel = MethodChannel(messenger, CHANNEL_NAME)
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "piq-pbkdf2-worker").apply { isDaemon = true }
+    }
     private val mainHandler: Handler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -63,14 +77,14 @@ class Pbkdf2Handler(
         }
         val passphrase = call.argument<String>("passphrase")
         val salt = call.argument<ByteArray>("salt")
-        val iterations = call.argument<Number>("iterations")?.toInt()
-        val keyLength = call.argument<Number>("keyLength")?.toInt()
+        val rawIterations = call.argument<Number>("iterations")?.toLong()
+        val rawKeyLength = call.argument<Number>("keyLength")?.toLong()
 
-        if (passphrase == null || salt == null || iterations == null || keyLength == null) {
+        if (passphrase == null || salt == null || rawIterations == null || rawKeyLength == null) {
             result.error("invalid_args", "Missing required PBKDF2 arguments.", null)
             return
         }
-        if (iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+        if (rawIterations < MIN_ITERATIONS.toLong() || rawIterations > MAX_ITERATIONS.toLong()) {
             result.error(
                 "invalid_iterations",
                 "iterations must be in $MIN_ITERATIONS..$MAX_ITERATIONS.",
@@ -78,7 +92,7 @@ class Pbkdf2Handler(
             )
             return
         }
-        if (keyLength != REQUIRED_KEY_LENGTH) {
+        if (rawKeyLength != REQUIRED_KEY_LENGTH.toLong()) {
             result.error(
                 "invalid_key_length",
                 "keyLength must be $REQUIRED_KEY_LENGTH.",
@@ -86,32 +100,66 @@ class Pbkdf2Handler(
             )
             return
         }
+        if (salt.size > MAX_SALT_BYTES) {
+            result.error("invalid_args", "Salt exceeds maximum allowed length.", null)
+            return
+        }
+        if (passphrase.toByteArray(Charsets.UTF_8).size > MAX_PASSPHRASE_BYTES) {
+            result.error("invalid_args", "Passphrase exceeds maximum allowed length.", null)
+            return
+        }
         if (disposed || executor.isShutdown) {
             result.error("disposed", "PBKDF2 handler is shut down.", null)
             return
         }
 
+        val iterations = rawIterations.toInt()
         val saltCopy = salt.copyOf()
-        executor.execute {
-            if (disposed) {
-                return@execute
-            }
-            try {
-                val derived = deriveHmacSha256(passphrase, saltCopy, iterations)
-                mainHandler.post {
-                    if (!disposed) {
-                        result.success(derived)
+        try {
+            executor.execute {
+                var derived: ByteArray? = null
+                var handoffToMain = false
+                try {
+                    if (disposed) {
+                        return@execute
+                    }
+                    val out = deriveHmacSha256(passphrase, saltCopy, iterations)
+                    derived = out
+                    if (disposed) {
+                        return@execute
+                    }
+                    handoffToMain = true
+                    mainHandler.post {
+                        if (!disposed) {
+                            try {
+                                result.success(out)
+                            } finally {
+                                out.fill(0)
+                            }
+                        } else {
+                            out.fill(0)
+                        }
+                    }
+                } catch (ex: Throwable) {
+                    mainHandler.post {
+                        if (!disposed) {
+                            result.error(
+                                "pbkdf2_failed",
+                                "PBKDF2 derivation failed: ${ex.javaClass.simpleName}",
+                                null,
+                            )
+                        }
+                    }
+                } finally {
+                    saltCopy.fill(0)
+                    if (!handoffToMain) {
+                        derived?.fill(0)
                     }
                 }
-            } catch (ex: Throwable) {
-                mainHandler.post {
-                    if (!disposed) {
-                        result.error("pbkdf2_failed", "PBKDF2 derivation failed: ${ex.javaClass.simpleName}", null)
-                    }
-                }
-            } finally {
-                saltCopy.fill(0)
             }
+        } catch (_: RejectedExecutionException) {
+            saltCopy.fill(0)
+            result.error("disposed", "PBKDF2 handler is shut down.", null)
         }
     }
 
@@ -131,7 +179,12 @@ class Pbkdf2Handler(
         return try {
             val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             val encoded = factory.generateSecret(spec).encoded
-            if (encoded != null && encoded.size == REQUIRED_KEY_LENGTH) encoded else null
+            if (encoded != null && encoded.size == REQUIRED_KEY_LENGTH) {
+                encoded
+            } else {
+                encoded?.fill(0)
+                null
+            }
         } catch (_: Exception) {
             null
         } finally {
@@ -148,14 +201,21 @@ class Pbkdf2Handler(
         val rawKey = passphrase.toByteArray(Charsets.UTF_8)
         try {
             if (nativeLoaded) {
-                val nativeOut = nativeDeriveHmacSha256(
-                    rawKey,
-                    salt,
-                    iterations,
-                    REQUIRED_KEY_LENGTH,
-                )
-                if (nativeOut != null && nativeOut.size == REQUIRED_KEY_LENGTH) {
-                    return nativeOut
+                val nativeOut = try {
+                    nativeDeriveHmacSha256(
+                        rawKey,
+                        salt,
+                        iterations,
+                        REQUIRED_KEY_LENGTH,
+                    )
+                } catch (_: UnsatisfiedLinkError) {
+                    null
+                }
+                if (nativeOut != null) {
+                    if (nativeOut.size == REQUIRED_KEY_LENGTH) {
+                        return nativeOut
+                    }
+                    nativeOut.fill(0)
                 }
             }
             if (passphrase.isNotEmpty() && passphrase.all { it.code in 0x01..0x7F }) {

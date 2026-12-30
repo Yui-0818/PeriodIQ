@@ -17,19 +17,27 @@ import 'package:periodiq/domain/repositories/repositories.dart';
 import 'package:periodiq/platform/storage/app_storage_paths.dart';
 
 /// Persists strictly whitelisted non-sensitive device preferences
-/// (tilt toggle, Windows close action, reminder preferences, opt-in signal
-/// toggles, and opaque timezone prompt tracking).
+/// (tilt toggle, Windows close action, reminder preferences, and opt-in signal
+/// toggles).
+///
+/// `CRV-001`: `dismissedTzPromptCycleStart` is NO LONGER persisted to plaintext
+/// `device_prefs.json` (`schemaVersion: 3`); it lives inside encrypted SQLCipher
+/// `vault_security_state`. Legacy v1/v2 `tz:<16-hex>` tokens are readable via
+/// [load] / [readLegacyDismissedTzToken] solely for one-shot upgrade migration
+/// and scrubbed via [clearLegacyDismissedTzToken].
 ///
 /// Contains ZERO health dates, ZERO physiological data, ZERO GPS/location
 /// history, and ZERO identifiers. Falls back silently to `const DevicePrefs()`
 /// on missing, corrupt, or unsupported schema payloads.
 final class JsonDevicePrefsRepository implements DevicePrefsRepository {
-  static const int currentSchemaVersion = 2;
+  static const int currentSchemaVersion = 3;
+  static const int maxPrefsFileBytes = 64 * 1024;
   static const String defaultFileName = 'device_prefs.json';
   static final RegExp _opaqueTzTokenPattern = RegExp(r'^tz:[0-9a-f]{16}$');
 
-  /// Derives a non-reversible opaque cycle-start dismissal token (`tz:<16-hex>`)
-  /// so no plaintext health date is ever written to `device_prefs.json`.
+  /// Legacy v4.1.0 token helper retained solely for one-shot O(1) migration of
+  /// pre-existing `device_prefs.json` `tz:` entries into encrypted SQLCipher
+  /// `vault_security_state` (`CRV-001`). Do NOT persist new tokens to disk.
   static String opaqueCycleStartToken(CalendarDate periodStart) {
     final String hex = Sha256Pure.digestHex(
       utf8.encode('piq-tz-v1:${periodStart.toIso()}'),
@@ -37,7 +45,7 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
     return 'tz:${hex.substring(0, 16)}';
   }
 
-  /// Validates that [token] matches the opaque `tz:<16-hex>` token format.
+  /// Validates that [token] matches the legacy opaque `tz:<16-hex>` format.
   static bool isValidOpaqueTzToken(Object? token) =>
       token is String && _opaqueTzTokenPattern.hasMatch(token);
 
@@ -54,12 +62,53 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
     required this._fileName,
   });
 
+  /// Reads a pre-existing legacy `tz:<16-hex>` token from `device_prefs.json`
+  /// for one-shot v4.1.0 -> v4.1.1 migration (`CRV-001`), or `null` if absent.
+  Future<String?> readLegacyDismissedTzToken() async {
+    final DevicePrefs loaded = await load();
+    return loaded.dismissedTzPromptCycleStart;
+  }
+
+  /// Rewrites `device_prefs.json` at [currentSchemaVersion] (`3`) with any
+  /// legacy `dismissedTzPromptCycleStart` token permanently removed (`CRV-001`).
+  Future<bool> clearLegacyDismissedTzToken() async {
+    final AppStorageLocations locations = await _storagePaths.resolve();
+    final String filePath = _joinPath(locations.dataDirPath, _fileName);
+    if (FileSystemEntity.isLinkSync(filePath)) {
+      return false;
+    }
+    final File file = File(filePath);
+    if (!file.existsSync()) {
+      return false;
+    }
+    final int length = file.lengthSync();
+    if (length <= 0 || length > maxPrefsFileBytes) {
+      return false;
+    }
+    final Object? decoded = jsonDecode(file.readAsStringSync());
+    if (decoded is! Map<Object?, Object?> ||
+        !decoded.containsKey('dismissedTzPromptCycleStart')) {
+      return false;
+    }
+    final DevicePrefs current = await load();
+    await save(current.copyWith(clearDismissedTzPromptCycleStart: true));
+    return true;
+  }
+
   @override
   Future<DevicePrefs> load() async {
     try {
       final AppStorageLocations locations = await _storagePaths.resolve();
-      final File file = File(_joinPath(locations.dataDirPath, _fileName));
+      final String filePath = _joinPath(locations.dataDirPath, _fileName);
+      if (FileSystemEntity.isLinkSync(filePath)) {
+        return const DevicePrefs();
+      }
+      final File file = File(filePath);
       if (!file.existsSync()) {
+        return const DevicePrefs();
+      }
+      final int fileLength = file.lengthSync();
+      if (fileLength <= 0 || fileLength > maxPrefsFileBytes) {
         return const DevicePrefs();
       }
       final String raw = file.readAsStringSync();
@@ -71,7 +120,8 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
         return const DevicePrefs();
       }
       final Object? version = decoded['schemaVersion'];
-      if (version is! int || (version != 1 && version != currentSchemaVersion)) {
+      if (version is! int ||
+          (version != 1 && version != 2 && version != currentSchemaVersion)) {
         return const DevicePrefs();
       }
 
@@ -88,7 +138,9 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
           ? decoded['ppgEnabled']! as bool
           : false;
       final int? lastTzOffsetMin = _parseTzOffset(decoded['lastTzOffsetMin']);
-      final Object? rawDismissed = decoded['dismissedTzPromptCycleStart'];
+      // Read-only legacy v1/v2 field for one-shot migration into SQLCipher.
+      final Object? rawDismissed =
+          version <= 2 ? decoded['dismissedTzPromptCycleStart'] : null;
       final String? dismissedTzToken = isValidOpaqueTzToken(rawDismissed)
           ? rawDismissed! as String
           : null;
@@ -112,11 +164,9 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
     final AppStorageLocations locations = await _storagePaths.resolve();
     final String filePath = _joinPath(locations.dataDirPath, _fileName);
     final ReminderSettings r = prefs.reminders;
-    final String? safeDismissedToken =
-        isValidOpaqueTzToken(prefs.dismissedTzPromptCycleStart)
-            ? prefs.dismissedTzPromptCycleStart
-            : null;
     final int? safeTzOffset = _parseTzOffset(prefs.lastTzOffsetMin);
+    // `dismissedTzPromptCycleStart` is intentionally stripped (`CRV-001`):
+    // cycle-start dismissal state lives exclusively in encrypted SQLCipher.
     final Map<String, Object?> payload = <String, Object?>{
       'schemaVersion': currentSchemaVersion,
       'tiltParallaxEnabled': prefs.tiltParallaxEnabled,
@@ -134,7 +184,6 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
       'cervicalMucusEnabled': prefs.cervicalMucusEnabled,
       'ppgEnabled': prefs.ppgEnabled,
       'lastTzOffsetMin': ?safeTzOffset,
-      'dismissedTzPromptCycleStart': ?safeDismissedToken,
     };
     final List<int> bytes = utf8.encode(jsonEncode(payload));
     SecureFileOps.writeAtomicBytesSync(filePath, bytes);
@@ -146,6 +195,22 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
       final AppStorageLocations locations = await _storagePaths.resolve();
       final String filePath = _joinPath(locations.dataDirPath, _fileName);
       SecureFileOps.zeroOverwriteAndDeleteSync(filePath);
+      SecureFileOps.zeroOverwriteAndDeleteSync('$filePath.tmp');
+      final Directory dir = File(filePath).parent;
+      if (dir.existsSync()) {
+        final RegExp tmpPattern = RegExp(
+          '^${RegExp.escape(_fileName)}\\.[0-9a-f]{16}\\.tmp\$',
+        );
+        for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
+          if (entity is File) {
+            final String name =
+                entity.path.replaceAll('\\', '/').split('/').last;
+            if (tmpPattern.hasMatch(name)) {
+              SecureFileOps.zeroOverwriteAndDeleteSync(entity.path);
+            }
+          }
+        }
+      }
     } catch (_) {
       // Best-effort cleanup must never block vault wipe.
     }

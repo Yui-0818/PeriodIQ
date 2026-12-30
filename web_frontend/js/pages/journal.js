@@ -170,12 +170,14 @@ function boot_journal(core, PG) {
     prev = nt.value;
   }
   function onInput(e) {
-    if (!comp && !(e && e.isComposing)) cap();
+    const composing = comp || !!(e && e.isComposing);
+    if (!composing) cap();
     fit();
     if (count()) burst(ct, 1);
     charge = Math.min(1, charge + 0.22);
     clearTimeout(timer);
     timer = 0;
+    if (composing) return;
     if (!dirty()) {
       if (!busy) settle();
       return;
@@ -230,6 +232,8 @@ function boot_journal(core, PG) {
   nt.addEventListener('input', onInput);
   nt.addEventListener('compositionstart', () => {
     comp = true;
+    clearTimeout(timer);
+    timer = 0;
   });
   nt.addEventListener('compositionend', () => {
     comp = false;
@@ -706,6 +710,40 @@ function boot_journal(core, PG) {
       render();
     });
   } catch (_) {}
+
+  function scrubLock() {
+    clearTimeout(timer);
+    timer = 0;
+    comp = false;
+    busy = false;
+    again = false;
+    stop();
+    waves.length = 0;
+    charge = 0;
+    paneRect = null;
+    st = 'empty';
+    base = '';
+    prev = '';
+    sig = null;
+    full = false;
+    nt.value = '';
+    td.dataset.st = 'empty';
+    stEl.textContent = '';
+    rt.hidden = true;
+    ct.textContent = '';
+    dnEl.textContent = '';
+    dlSubEl.textContent = '';
+    meta.textContent = '';
+    lst.textContent = '';
+    emp.hidden = true;
+    if (ctx && cv) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cv.width, cv.height);
+    }
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('journal', scrubLock);
+  }
 
   return {
     size,

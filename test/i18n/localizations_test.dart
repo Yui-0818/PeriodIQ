@@ -73,8 +73,8 @@ void main() {
       const en = AppLocalizations(AppLocale.en);
       const es = AppLocalizations(AppLocale.es);
 
-      expect(zh.plural(1, I18nKeys.uiDayBase), equals('1 天'));
-      expect(zh.plural(5, I18nKeys.uiDayBase), equals('5 天'));
+      expect(zh.plural(1, I18nKeys.uiDayBase), equals('1天'));
+      expect(zh.plural(5, I18nKeys.uiDayBase), equals('5天'));
 
       expect(en.plural(1, I18nKeys.uiDayBase), equals('1 day'));
       expect(en.plural(0, I18nKeys.uiDayBase), equals('0 days'));
@@ -219,11 +219,93 @@ void main() {
         expect(localized.steps[0].name, contains('Log-NIG'));
         expect(localized.steps[0].description, contains('SkipTrack'));
         expect(localized.steps[0].description, contains('CUSUM'));
-        expect(localized.steps[1].description, contains('S1'));
-        expect(localized.steps[1].description, contains('#3'));
-        expect(localized.steps[1].description, contains('#5'));
+        expect(localized.steps[1].description, contains(l10n.t(I18nKeys.insTraceSigS1)));
+        expect(localized.steps[1].description, contains(l10n.t(I18nKeys.insTraceSigWeight)));
+        expect(localized.steps[1].description, contains(l10n.t(I18nKeys.insTraceSigMucus)));
+        for (final leaked in const <String>['#1', '#3', '#4', '#5', '#6']) {
+          expect(localized.steps[1].description.contains(leaked), isFalse,
+              reason: '${locale.code} leaked raw signal code $leaked');
+        }
+        expect(localized.steps[2].name, contains('80%'));
+        expect(localized.steps[2].description, contains('80%'));
         expect(localized.steps[2].description, contains('26.2'));
         expect(localized.steps[2].description, contains('31.4'));
+      }
+    });
+
+    test('handles negative tzJumpHours, double counts, and dynamic targetCoverage', () {
+      const trace = PredictionTrace(
+        steps: <PredictionTraceStep>[
+          PredictionTraceStep(
+            step: 1,
+            name: 'base_log_nig_summary',
+            value: NumericTraceStepValue(28.5),
+            formula: 'Log-NIG',
+            description: 'Baseline.',
+          ),
+          PredictionTraceStep(
+            step: 2,
+            name: 'multimodal_fusion_summary',
+            value: NumericTraceStepValue(28.8),
+            formula: 'mask=42',
+            description: 'Fusion.',
+          ),
+          PredictionTraceStep(
+            step: 3,
+            name: 'interval_90_summary',
+            value: TextTraceStepValue('25..32'),
+            formula: 'q_lo=25.0, q_hi=32.0',
+            description: 'Calibrated 90% predictive interval.',
+          ),
+        ],
+        finalPrediction: PredictionTraceSummary(
+          predictedCycleLength: 28.8,
+          confidence: 0.90,
+          std: 2.1,
+          interval: 3.5,
+        ),
+        algorithmStage: 'v2_layer12_cqr',
+        bayesApplied: true,
+        n: 6,
+        modelVersion: 'v2_layer12_cqr',
+      );
+
+      final diagnostics = <String, Object?>{
+        'engineId': 'v2_layer12_cqr',
+        'regime': 'bayesian_layer12',
+        'effectiveSampleSize': 5.42,
+        'posterior': <String, Object?>{'muDays': 28.5},
+        'skipTrack': <String, Object?>{'pNormal': 0.96},
+        'changepoint': <String, Object?>{'state': 'monitoring'},
+        'conformalInterval': <String, Object?>{
+          'targetCoverage': 0.90,
+          'qLoDays': 25.0,
+          'q50Days': 28.8,
+          'qHiDays': 32.0,
+          'widthDays': 7.0,
+        },
+        'signals': <String, Object?>{
+          'disruptorMaskedCount': 2.0,
+          'tzJumpHours': -5.0,
+          'ppgAcceptedCount': 3.0,
+        },
+      };
+
+      for (final locale in AppLocale.values) {
+        final l10n = AppLocalizations(locale);
+        final localized = TraceLocalizer.localize(
+          trace,
+          l10n,
+          diagnostics: diagnostics,
+        );
+        expect(localized.steps[1].description, contains(l10n.t(I18nKeys.insTraceSigDisrupt)));
+        expect(localized.steps[1].description, contains(l10n.t(I18nKeys.insTraceSigTz)));
+        expect(localized.steps[1].description, contains(l10n.t(I18nKeys.insTraceSigPpg)));
+        for (final leaked in const <String>['#1', '#3', '#4', '#5', '#6']) {
+          expect(localized.steps[1].description.contains(leaked), isFalse);
+        }
+        expect(localized.steps[2].name, contains('90%'));
+        expect(localized.steps[2].description, contains('90%'));
       }
     });
   });

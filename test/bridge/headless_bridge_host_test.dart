@@ -23,11 +23,17 @@ import 'package:periodiq/platform/storage/app_storage_paths.dart';
 import 'package:periodiq/platform/window/noop_window_controller.dart';
 
 final class _InitializingWindowController extends NoopWindowController {
+  _InitializingWindowController({this.throwOnInit = false});
+
+  final bool throwOnInit;
   int initializeCalls = 0;
 
   @override
   Future<void> initialize() async {
     initializeCalls += 1;
+    if (throwOnInit) {
+      throw StateError('simulated init failure');
+    }
   }
 }
 
@@ -111,6 +117,7 @@ Future<_HostTestHarness> _createHostHarness({
   DateTime? initialNow,
   String versionName = '9.9.9-test',
   bool mockOutboundChannel = true,
+  bool throwOnWindowInit = false,
 }) async {
   final Directory tempDir =
       Directory.systemTemp.createTempSync('periodiq_bridge_host_test_');
@@ -127,7 +134,7 @@ Future<_HostTestHarness> _createHostHarness({
     ),
   );
   final _InitializingWindowController windowCtrl =
-      _InitializingWindowController();
+      _InitializingWindowController(throwOnInit: throwOnWindowInit);
   DateTime fakeNow = initialNow ?? DateTime(2026, 12, 17, 10, 0, 0);
 
   const MethodChannel channel = MethodChannel(HeadlessBridgeHost.channelName);
@@ -179,7 +186,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('HeadlessBridgeHost', () {
-    test('initializes window controller and emits setTiltEnabled + bridgeReady',
+    test('initializes window controller and emits bridgeReady WITHOUT blind setTiltEnabled(true)',
         () async {
       final _HostTestHarness h = await _createHostHarness(
         initialNow: DateTime(2026, 12, 17, 10, 30, 0),
@@ -189,17 +196,149 @@ void main() {
       expect(h.windowController.initializeCalls, 1);
       expect(
         h.outboundCalls.map((MethodCall c) => c.method).toList(),
-        equals(<String>['setTiltEnabled', 'bridgeReady']),
+        equals(<String>['bridgeReady']),
       );
-      expect(h.outboundCalls[0].arguments, isTrue);
 
       final Map<Object?, Object?> readyPayload =
-          h.outboundCalls[1].arguments! as Map<Object?, Object?>;
+          h.outboundCalls[0].arguments! as Map<Object?, Object?>;
       expect(readyPayload['pid'], equals(pid));
       expect(readyPayload['platform'], equals(Platform.operatingSystem));
       expect(
         readyPayload['tsMs'],
         equals(DateTime(2026, 12, 17, 10, 30, 0).millisecondsSinceEpoch),
+      );
+    });
+
+    test('BRG-014: windowController.initialize() failure emits recoverable bridgeReady with windowInitError',
+        () async {
+      final _HostTestHarness h = await _createHostHarness(
+        throwOnWindowInit: true,
+      );
+      addTearDown(h.dispose);
+
+      expect(h.windowController.initializeCalls, 1);
+      expect(
+        h.outboundCalls.map((MethodCall c) => c.method).toList(),
+        equals(<String>['bridgeReady']),
+      );
+      final Map<Object?, Object?> readyPayload =
+          h.outboundCalls[0].arguments! as Map<Object?, Object?>;
+      expect(readyPayload['windowInitError'], isTrue);
+      final Map<String, Object?> info = await h.dispatchJsonRpc('app.info');
+      expect(info['ok'], isTrue);
+    });
+
+    test('SEAM3-002: 5-gate tilt hibernation enables only when unlocked+astral+foreground+!reducedMotion+userEnabled',
+        () async {
+      final _HostTestHarness h = await _createHostHarness();
+      addTearDown(h.dispose);
+
+      await h.dispatchJsonRpc('vault.bootstrap');
+      expect(
+        h.outboundCalls.where((MethodCall c) => c.method == 'setTiltEnabled'),
+        isEmpty,
+      );
+
+      // Unlock -> all 5 gates satisfied -> emits true.
+      await h.dispatchJsonRpc(
+        'vault.setup',
+        <String, Object?>{
+          'nickname': 'Luna',
+          'passphrase': 'correct-horse-battery',
+        },
+      );
+      await pumpEventQueue();
+      expect(
+        h.outboundCalls
+            .where((MethodCall c) => c.method == 'setTiltEnabled')
+            .map((MethodCall c) => c.arguments)
+            .toList(),
+        equals(<Object?>[true]),
+      );
+
+      // Background pause -> emits false.
+      await h.sendHostLifecycle('paused');
+      await pumpEventQueue();
+      expect(
+        h.outboundCalls
+            .where((MethodCall c) => c.method == 'setTiltEnabled')
+            .map((MethodCall c) => c.arguments)
+            .toList(),
+        equals(<Object?>[true, false]),
+      );
+
+      // Resume -> emits true.
+      await h.sendHostLifecycle('resumed');
+      await pumpEventQueue();
+      expect(
+        h.outboundCalls
+            .where((MethodCall c) => c.method == 'setTiltEnabled')
+            .last
+            .arguments,
+        isTrue,
+      );
+
+      // reducedMotion -> emits false.
+      await h.dispatchJsonRpc(
+        'prefs.setDevice',
+        <String, Object?>{'reducedMotion': true},
+      );
+      await pumpEventQueue();
+      expect(
+        h.outboundCalls
+            .where((MethodCall c) => c.method == 'setTiltEnabled')
+            .last
+            .arguments,
+        isFalse,
+      );
+      await h.dispatchJsonRpc(
+        'prefs.setDevice',
+        <String, Object?>{'reducedMotion': false},
+      );
+      await pumpEventQueue();
+      expect(
+        h.outboundCalls
+            .where((MethodCall c) => c.method == 'setTiltEnabled')
+            .last
+            .arguments,
+        isTrue,
+      );
+
+      // Non-astral theme -> emits false.
+      await h.dispatchJsonRpc(
+        'prefs.setUi',
+        <String, Object?>{'themeId': 'warm_paper'},
+      );
+      await pumpEventQueue();
+      expect(
+        h.outboundCalls
+            .where((MethodCall c) => c.method == 'setTiltEnabled')
+            .last
+            .arguments,
+        isFalse,
+      );
+      await h.dispatchJsonRpc(
+        'prefs.setUi',
+        <String, Object?>{'themeId': 'astral_night'},
+      );
+      await pumpEventQueue();
+      expect(
+        h.outboundCalls
+            .where((MethodCall c) => c.method == 'setTiltEnabled')
+            .last
+            .arguments,
+        isTrue,
+      );
+
+      // Vault lock -> synchronously emits false.
+      await h.dispatchJsonRpc('vault.lock');
+      await pumpEventQueue();
+      expect(
+        h.outboundCalls
+            .where((MethodCall c) => c.method == 'setTiltEnabled')
+            .last
+            .arguments,
+        isFalse,
       );
     });
 
@@ -221,7 +360,7 @@ void main() {
     test('handles dispatchJson round-trip for app.info and fail-closed UNAUTHORIZED',
         () async {
       final _HostTestHarness h = await _createHostHarness(
-        versionName: '4.1.0-rc1',
+        versionName: '0.0.1-rc1',
       );
       addTearDown(h.dispose);
 
@@ -230,7 +369,7 @@ void main() {
       expect(appInfoRes['ok'], isTrue);
       final Map<String, Object?> result =
           appInfoRes['result']! as Map<String, Object?>;
-      expect(result['versionName'], '4.1.0-rc1');
+      expect(result['versionName'], '0.0.1-rc1');
       expect(result['supportsCustomChrome'], isFalse);
 
       final Map<String, Object?> lockedRes =

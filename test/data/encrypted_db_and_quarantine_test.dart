@@ -13,7 +13,7 @@ import 'package:periodiq/data/crypto/vault_meta_store.dart';
 import 'package:periodiq/data/db/db_corruption_quarantine.dart';
 import 'package:periodiq/data/db/encrypted_database.dart';
 import 'package:periodiq/data/db/schema_v1.dart';
-import 'package:periodiq/data/db/schema_v2.dart';
+import 'package:periodiq/data/db/schema_v3.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -36,6 +36,7 @@ void main() {
       final dek = VaultCryptoIsolate.generateRandomBytes(32);
 
       final db = EncryptedDatabase.openEncrypted(dbPath: dbPath, dek: dek);
+      addTearDown(db.close);
       final probe = db.probeCipherIntegrity();
       // Print empirical sqlite3mc behavior for audit verification.
       // ignore: avoid_print
@@ -47,7 +48,19 @@ void main() {
 
       final userVersion =
           db.rawDb.select('PRAGMA user_version;').first.values.first;
-      expect(userVersion, equals(SchemaV2.currentSchemaVersion));
+      expect(userVersion, equals(SchemaV3.currentSchemaVersion));
+      expect(
+        db.rawDb.select('PRAGMA temp_store;').first.values.first,
+        equals(2),
+      );
+      expect(
+        db.rawDb.select('PRAGMA legacy;').first.values.first.toString(),
+        equals('4'),
+      );
+      expect(
+        db.rawDb.select('PRAGMA secure_delete;').first.values.first,
+        equals(1),
+      );
 
       final tables = db.rawDb
           .select(
@@ -66,6 +79,7 @@ void main() {
           'model_params',
           'predictions',
           'profile',
+          'vault_security_state',
           'weight_logs',
         ]),
       );
@@ -201,7 +215,7 @@ void main() {
         throwsA(isA<SqliteException>()),
       );
 
-      // Forward-only migrator rejects dbVersion > currentSchemaVersion.
+      // Forward-only migrator rejects dbVersion > currentSchemaVersion and < 0.
       db.rawDb.execute('PRAGMA user_version = 99;');
       db.close();
 
@@ -209,9 +223,24 @@ void main() {
         () => EncryptedDatabase.openEncrypted(dbPath: dbPath, dek: dek),
         throwsStateError,
       );
+
+      // Negative user_version also rejected (`DBM-017`).
+      final negPath = '${tempDir.path}/neg_version.db';
+      final negRaw = sqlite3.open(negPath);
+      final negHex =
+          dek.map((int b) => b.toRadixString(16).padLeft(2, '0')).join();
+      negRaw.execute("PRAGMA cipher = 'sqlcipher';");
+      negRaw.execute('PRAGMA legacy = 4;');
+      negRaw.execute("PRAGMA key = \"x'$negHex'\";");
+      negRaw.execute('PRAGMA user_version = -1;');
+      negRaw.close();
+      expect(
+        () => EncryptedDatabase.openEncrypted(dbPath: negPath, dek: dek),
+        throwsStateError,
+      );
     });
 
-    test('SchemaV2Migrator upgrades v1 DB to v2 idempotently preserving all rows and banning height_cm/bmi',
+    test('SchemaV3Migrator upgrades v1 DB to v3 idempotently preserving all rows and banning height_cm/bmi',
         () {
       final dbPath = '${tempDir.path}/v1_to_v2.db';
       final dek = VaultCryptoIsolate.generateRandomBytes(32);
@@ -239,11 +268,11 @@ void main() {
       );
       rawV1.close();
 
-      // Open via EncryptedDatabase -> migrates 1 -> 2 atomically.
+      // Open via EncryptedDatabase -> migrates 1 -> 3 atomically.
       final db = EncryptedDatabase.openEncrypted(dbPath: dbPath, dek: dek);
       expect(
         db.rawDb.select('PRAGMA user_version;').first.values.first,
-        equals(SchemaV2.currentSchemaVersion),
+        equals(SchemaV3.currentSchemaVersion),
       );
 
       // Existing data preserved and new defaults applied.
@@ -316,10 +345,10 @@ void main() {
       );
 
       // Idempotent second migrate call.
-      SchemaV2Migrator.migrate(db.rawDb);
+      SchemaV3Migrator.migrate(db.rawDb);
       expect(
         db.rawDb.select('PRAGMA user_version;').first.values.first,
-        equals(SchemaV2.currentSchemaVersion),
+        equals(SchemaV3.currentSchemaVersion),
       );
       db.close();
     });
@@ -403,11 +432,11 @@ void main() {
         isTrue,
       );
 
-      // Fresh DB is open, empty, encrypted, and at schema v2.
+      // Fresh DB is open, empty, encrypted, and at schema v3.
       expect(res.database.rawDb.select('SELECT * FROM profile;'), isEmpty);
       expect(
         res.database.rawDb.select('PRAGMA user_version;').first.values.first,
-        equals(SchemaV2.currentSchemaVersion),
+        equals(SchemaV3.currentSchemaVersion),
       );
       res.database.close();
 

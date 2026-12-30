@@ -138,6 +138,9 @@ static void sha256_init_from(Sha256Ctx *ctx, const uint32_t init_state[8],
 
 static void sha256_update(Sha256Ctx *ctx, const uint8_t *data, size_t len,
                           uint32_t w[64]) {
+  if (len == 0u || !data) {
+    return;
+  }
   size_t offset = 0u;
   ctx->total_bytes += (uint64_t)len;
 

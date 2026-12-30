@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:periodiq/app/kernel_providers.dart';
 import 'package:periodiq/bridge/bridge_dispatcher.dart';
 import 'package:periodiq/bridge/bridge_protocol.dart';
+import 'package:periodiq/core/calendar_date.dart';
 import 'package:periodiq/data/prefs/device_prefs_store.dart';
 import 'package:periodiq/domain/algo/v2/contracts_v2.dart';
 import 'package:periodiq/platform/app_info/app_info_provider.dart';
@@ -106,7 +107,7 @@ _Harness _createHarness({
           .overrideWithValue(const NoopTiltSensorService()),
       ppgCaptureServiceProvider.overrideWithValue(ppgService),
       bundledCalibratorV2JsonProvider.overrideWithValue(calJson),
-      appInfoProvider.overrideWithValue(const FixedAppInfoProvider('4.1.0-test')),
+      appInfoProvider.overrideWithValue(const FixedAppInfoProvider('0.0.1-test')),
     ],
   );
   final BridgeDispatcher dispatcher = BridgeDispatcher(container);
@@ -134,7 +135,7 @@ void main() {
     'ppg.stop',
   ];
 
-  group('v4.1.0 BridgeDispatcher security & multi-signal RPCs', () {
+  group('v4.1 BridgeDispatcher security & multi-signal RPCs', () {
     test('all 10 new RPC methods return UNAUTHORIZED when uninitialized or locked', () async {
       final h = _createHarness();
       addTearDown(h.dispose);
@@ -296,7 +297,9 @@ void main() {
       expect(sigs['tzJumpHours'], isNull);
       expect(diag['treeShap'], isEmpty);
 
-      // Dismiss stops prompt and persists ONLY opaque token on disk.
+      // CRV-001: Dismiss stops prompt, stores cycle start ONLY in encrypted
+      // SQLCipher vault_security_state, and leaves ZERO plaintext `tz:` token
+      // or cycle date in device_prefs.json.
       final dismissRes =
           await h.call('signals.dismissTzPrompt', <String, Object?>{
         'cycleStartToken': token,
@@ -304,8 +307,14 @@ void main() {
       expect(dismissRes.ok, isTrue);
       final prefsFile =
           File('${h.storagePaths.locations.dataDirPath}/device_prefs.json');
-      expect(prefsFile.readAsStringSync(), isNot(contains('2026-12-01')));
-      expect(prefsFile.readAsStringSync(), contains(token));
+      final String prefsContent = prefsFile.readAsStringSync();
+      expect(prefsContent, isNot(contains('2026-12-01')));
+      expect(prefsContent, isNot(contains(token)));
+      expect(prefsContent, isNot(contains('tz:')));
+      final storedDismissed = await h.container
+          .read(sqliteVaultRepositoryProvider)
+          .getDismissedTzCycleStart();
+      expect(storedDismissed, equals(CalendarDate(2026, 12, 1)));
 
       final snapAfter = await h.call('analysis.snapshot');
       expect((snapAfter.result! as Map)['tzJumpPrompt'], isNull);

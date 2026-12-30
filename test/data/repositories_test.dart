@@ -152,7 +152,10 @@ void main() {
       await expectLater(
         () => vault.enableNoPassphraseView(
           currentPassphrase: 'wrong',
-          riskAck: const NoPassphraseRiskAck(understoodLocalDiskExposure: true),
+          riskAck: const NoPassphraseRiskAck(
+            understoodLocalDiskExposure: true,
+            acknowledgedPhrase: NoPassphraseRiskAck.enConfirmationPhrase,
+          ),
         ),
         throwsA(
           isA<DomainError>().having(
@@ -167,7 +170,8 @@ void main() {
       await vault.enableNoPassphraseView(
         currentPassphrase: 'alpha-passphrase',
         riskAck: const NoPassphraseRiskAck(
-          acknowledgedPhrase: NoPassphraseRiskAck.requiredConfirmationPhrase,
+          understoodLocalDiskExposure: true,
+          acknowledgedPhrase: NoPassphraseRiskAck.enConfirmationPhrase,
         ),
       );
       expect(
@@ -270,7 +274,10 @@ void main() {
       );
       await vault1.enableNoPassphraseView(
         currentPassphrase: 'wipe-passphrase',
-        riskAck: const NoPassphraseRiskAck(understoodLocalDiskExposure: true),
+        riskAck: const NoPassphraseRiskAck(
+          understoodLocalDiskExposure: true,
+          acknowledgedPhrase: NoPassphraseRiskAck.enConfirmationPhrase,
+        ),
       );
 
       final dbPath = '${dataDir.path}/${SqliteVaultRepository.dbFileName}';
@@ -320,7 +327,10 @@ void main() {
       );
       await vault1.enableNoPassphraseView(
         currentPassphrase: 'wipe-locked-pass',
-        riskAck: const NoPassphraseRiskAck(understoodLocalDiskExposure: true),
+        riskAck: const NoPassphraseRiskAck(
+          understoodLocalDiskExposure: true,
+          acknowledgedPhrase: NoPassphraseRiskAck.enConfirmationPhrase,
+        ),
       );
       final snapFile2 = File('${snapshotsDir.path}/snap_002.piq')
         ..writeAsBytesSync(<int>[10, 20, 30], flush: true);
@@ -369,6 +379,7 @@ void main() {
       await vault.enableNoPassphraseView(
         currentPassphrase: 'before-wipe-pass',
         riskAck: const NoPassphraseRiskAck(
+          understoodLocalDiskExposure: true,
           acknowledgedPhrase: NoPassphraseRiskAck.zhCnConfirmationPhrase,
         ),
       );
@@ -586,13 +597,27 @@ void main() {
       fakeNow = DateTime.utc(2026, 10, 29, 9, 0, 0);
       await cyclesRepo.addCycle(periodStart: CalendarDate(2026, 10, 29));
 
-      // Prediction is for 2026-11-26. Before 2026-11-26, future window returns it.
+      // Prediction is for 2026-11-26 (cold_start_2 window starts at 2026-11-19).
+      // Strictly before predictedStartLower, future window returns it (SEAM2-006 / V4-I03 `start > TODAY`).
       final futureBefore =
-          await predRepo.getCurrentFutureWindow(CalendarDate(2026, 11, 20));
+          await predRepo.getCurrentFutureWindow(CalendarDate(2026, 11, 10));
       expect(futureBefore, isNotNull);
       expect(futureBefore!.predictedDate, equals(CalendarDate(2026, 11, 26)));
 
-      // On predictedDate itself (not strictly > today), future window is null.
+      // One day before predictedStartLower is still strictly in the future.
+      expect(
+        await predRepo.getCurrentFutureWindow(
+          futureBefore.predictedStartLower.minusDays(1),
+        ),
+        isNotNull,
+      );
+
+      // On predictedStartLower itself (start == today) and on predictedDate,
+      // future window is null.
+      expect(
+        await predRepo.getCurrentFutureWindow(futureBefore.predictedStartLower),
+        isNull,
+      );
       expect(
         await predRepo.getCurrentFutureWindow(CalendarDate(2026, 11, 26)),
         isNull,

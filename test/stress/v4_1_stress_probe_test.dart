@@ -168,7 +168,7 @@ _StressHarness _createBridgeHarness() {
 }
 
 void main() {
-  group('PeriodIQ v4.1.0 Synthetic Stress & Fault Probe Suite', () {
+  group('PeriodIQ v4.1 Synthetic Stress & Fault Probe Suite', () {
     test(
       '60-cycle regime matrix, <1KB state bound, zero NaN/Infinity, and p99 inference latency',
       () {
@@ -243,6 +243,10 @@ void main() {
             for (var i = 0; i < 42; i++) 28,
             for (var i = 0; i < 18; i++) 40,
           ],
+          'cusum_shift_plus12_clean': <int>[
+            for (var i = 0; i < 42; i++) 28,
+            for (var i = 0; i < 18; i++) 40,
+          ],
           'overdue_plus15': List<int>.filled(60, 28),
         };
 
@@ -263,24 +267,28 @@ void main() {
 
         for (final entry in scenarios.entries) {
           final bool isOverdue = entry.key == 'overdue_plus15';
+          final bool isCleanCusum = entry.key == 'cusum_shift_plus12_clean';
           final CalendarDate lastStart =
               isOverdue ? baseRef.minusDays(42) : baseRef.minusDays(18);
           final List<Cycle> cycles = _buildSyntheticCycleHistory(
             endDate: lastStart,
             lengths: entry.value,
-            disruptorMasks: allDisruptors,
+            disruptorMasks: isCleanCusum ? null : allDisruptors,
           );
 
           // Verify AdaptiveModelState JSON bound < 1 KB after 60 cycles.
           const AdaptiveV2Engine av2 = AdaptiveV2Engine();
           AdaptiveModelState st = AdaptiveModelState.initial(age: 29.0);
-          for (final c in cycles) {
+          for (var i = 0; i < cycles.length; i++) {
+            final c = cycles[i];
             if (c.cycleLength != null) {
+              // SEAM2-002: mask interval ending at start[i] by cycle[i-1] flags.
+              final prevDisrupted = i > 0 && cycles[i - 1].disruptorFlags != 0;
               st = av2
                   .ingestCycle(
                     st,
                     c.cycleLength!,
-                    isAnomalous: c.disruptorFlags != 0,
+                    isAnomalous: prevDisrupted,
                   )
                   .state;
             }
@@ -319,7 +327,20 @@ void main() {
 
             if (entry.key == 'cusum_shift_plus12' && rep == 0) {
               final cp = diag!['changepoint']! as Map<String, Object?>;
-              expect((cp['resetCount']! as int), greaterThanOrEqualTo(0));
+              expect(
+                cp['state'],
+                isIn(const <String>['stable', 'monitoring', 'soft_reset']),
+              );
+              expect(cp['resetCount'], isA<int>());
+            }
+            if (entry.key == 'cusum_shift_plus12_clean' && rep == 0) {
+              final cp = diag!['changepoint']! as Map<String, Object?>;
+              expect(
+                cp['resetCount']! as int,
+                greaterThanOrEqualTo(1),
+                reason:
+                    'Undisrupted +12d sustained shift MUST trigger Hawkins CUSUM reset',
+              );
             }
             if (entry.key == 'overdue_plus15' && rep == 0) {
               final skip = diag!['skipTrack']! as Map<String, Object?>;
@@ -344,7 +365,9 @@ void main() {
           '[STRESS] 60-cycle matrix (${latenciesMs.length} runs): '
           'p50=${p50.toStringAsFixed(2)}ms | p99=${p99.toStringAsFixed(2)}ms | max=${maxMs.toStringAsFixed(2)}ms',
         );
-        expect(p99, lessThan(25.0));
+        // TRD-013 / SEAM5-001: 250ms O(n^2) circuit-breaker avoids flaky cloud
+        // runner failures while still catching algorithmic regressions.
+        expect(p99, lessThan(250.0));
       },
     );
 

@@ -115,8 +115,10 @@ void main() {
         ],
       );
 
-      // Leaked context: s2 has periodEnd after s2 AND a forward-leaked cycleLength=40,
-      // plus a completely future cycle s3Future.
+      // Leaked context: s2 has periodEnd after s2 AND a completely future cycle s3Future.
+      // Backward-looking cycleLength on s2 (<= referenceDate) is retained by
+      // asOfReferenceDate() (AL1-001) and deterministically recomputed to 30.0
+      // by CycleDerivedCalculator.deriveAll.
       final leakedCtx = PredictionContext(
         referenceDate: s2,
         cycles: <Cycle>[
@@ -139,8 +141,7 @@ void main() {
             periodStart: s2,
             periodEnd: s2.plusDays(4), // leaks past s2!
             periodDays: 5,
-            cycleLength: 40.0, // s2 + 40 > s2!
-            isAnomalous: true,
+            cycleLength: 30.0,
           ),
           Cycle(
             id: 4,
@@ -153,6 +154,36 @@ void main() {
       );
 
       expect(leakedCtx.hasFutureLeakage, isTrue);
+
+      final backwardOnlyCtx = PredictionContext(
+        referenceDate: s2,
+        cycles: <Cycle>[
+          Cycle(
+            id: 1,
+            periodStart: s0,
+            periodEnd: s0.plusDays(4),
+            periodDays: 5,
+            cycleLength: null,
+          ),
+          Cycle(
+            id: 2,
+            periodStart: s1,
+            periodEnd: s1.plusDays(3),
+            periodDays: 4,
+            cycleLength: 28.0,
+          ),
+          Cycle(
+            id: 3,
+            periodStart: s2,
+            cycleLength: 30.0, // realized at s2 even though s2 + 30 > s2
+          ),
+        ],
+      );
+      expect(backwardOnlyCtx.hasFutureLeakage, isFalse);
+      expect(
+        backwardOnlyCtx.asOfReferenceDate().cycles!.last.cycleLength,
+        30.0,
+      );
 
       final cleanPred = engine.predict(cleanCtx)!;
       final leakedPred = engine.predict(leakedCtx)!;

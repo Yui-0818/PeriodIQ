@@ -9,13 +9,18 @@ package io.github.yui0818.periodiq
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.ProviderException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -44,12 +49,15 @@ data class EncryptedReminderPayload(
 /**
  * Hardware-backed AndroidKeyStore AES-256-GCM store for `files/notify/slots.enc`.
  *
- * Resilience guarantee (Patch #4):
- * - Uses a dedicated KeyStore alias (`periodiq_v4_reminder_wrap`) independent
- *   of the vault DEK wrap key.
- * - Any KeyStore invalidation, decryption failure, or corrupt ciphertext causes
- *   silent zero-and-delete cleanup and returns `null` so background
- *   [ReminderReceiver] broadcasts never crash.
+ * Security & resilience guarantees (`AND-006`, `SEAM1-005`):
+ * - Uses dedicated KeyStore alias `periodiq_v4_reminder_wrap` independent of
+ *   the vault DEK wrap key.
+ * - Binds static context AAD on encrypt/decrypt with a one-time legacy no-AAD
+ *   fallback and in-place re-seal for pre-AAD v4.1.0 `slots.enc` files.
+ * - Enforces native allowlists (`id`, `k`, `rc`, `locale`, max 5 slots) and a
+ *   `16 KiB` ciphertext size cap.
+ * - Self-heals invalidated KeyStore keys on save, and provides
+ *   [clearAndDeleteKey] so full vault wipe deletes the KeyStore alias too.
  */
 class ReminderSlotCryptoStore(context: Context) {
 
@@ -60,7 +68,21 @@ class ReminderSlotCryptoStore(context: Context) {
         private const val IV_LENGTH_BYTES = 12
         private const val GCM_TAG_BITS = 128
         private const val SCHEMA_VERSION = 1
+        private const val MAX_SLOTS_FILE_BYTES = 16 * 1024L
+        const val MAX_SLOTS = 5
+        val ALLOWED_SLOT_IDS: Set<String> = setOf("s1", "s2", "s3", "s4", "s5")
+        val ALLOWED_WIRE_CODES: Set<String> = setOf("a", "b", "c", "d", "e")
+        val ALLOWED_REQUEST_CODES: Set<Int> = setOf(4201, 4202, 4203, 4204, 4205)
+        private val AAD_BYTES: ByteArray =
+            "periodiq_reminder_slots_v1".toByteArray(Charsets.UTF_8)
         private val LOCK = Any()
+
+        fun isValidSlot(slot: StoredReminderSlot): Boolean {
+            return slot.id in ALLOWED_SLOT_IDS &&
+                slot.wireCode in ALLOWED_WIRE_CODES &&
+                slot.requestCode in ALLOWED_REQUEST_CODES &&
+                slot.triggerEpochMillis > 0L
+        }
     }
 
     private val notifyDir: File = File(context.applicationContext.filesDir, "notify")
@@ -69,7 +91,9 @@ class ReminderSlotCryptoStore(context: Context) {
 
     fun save(payload: EncryptedReminderPayload) {
         synchronized(LOCK) {
-            if (payload.slots.isEmpty()) {
+            val safeLocale = ReminderStrings.normalizeLocale(payload.locale)
+            val safeSlots = payload.slots.filter(::isValidSlot).take(MAX_SLOTS)
+            if (safeSlots.isEmpty()) {
                 clearLocked()
                 return
             }
@@ -79,9 +103,9 @@ class ReminderSlotCryptoStore(context: Context) {
 
             val json = JSONObject().apply {
                 put("v", SCHEMA_VERSION)
-                put("locale", payload.locale)
+                put("locale", safeLocale)
                 val arr = JSONArray()
-                for (slot in payload.slots) {
+                for (slot in safeSlots) {
                     arr.put(
                         JSONObject().apply {
                             put("id", slot.id)
@@ -95,26 +119,19 @@ class ReminderSlotCryptoStore(context: Context) {
             }
             val plaintext = json.toString().toByteArray(Charsets.UTF_8)
             try {
-                val secretKey = getOrCreateSecretKey()
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.ENCRYPT_MODE, secretKey)
-                val iv = cipher.iv
-                if (iv == null || iv.size != IV_LENGTH_BYTES) {
-                    throw IllegalStateException("Unexpected GCM IV length.")
-                }
-                val ciphertext = cipher.doFinal(plaintext)
-                val blob = ByteArray(IV_LENGTH_BYTES + ciphertext.size)
-                iv.copyInto(blob, destinationOffset = 0)
-                ciphertext.copyInto(blob, destinationOffset = IV_LENGTH_BYTES)
-
-                FileOutputStream(tmpFile).use { fos ->
-                    fos.write(blob)
-                    fos.flush()
-                    fos.fd.sync()
-                }
-                if (!tmpFile.renameTo(slotsFile)) {
-                    zeroAndDeleteFile(tmpFile)
-                    throw IllegalStateException("Atomic rename failed for slots.enc.")
+                try {
+                    sealAndWriteLocked(plaintext)
+                } catch (ex: Throwable) {
+                    if (ex is KeyPermanentlyInvalidatedException ||
+                        ex is InvalidKeyException ||
+                        ex is ProviderException
+                    ) {
+                        // Self-heal once if OS invalidated the dedicated reminder key.
+                        deleteKeyAliasLocked()
+                        sealAndWriteLocked(plaintext)
+                    } else {
+                        throw ex
+                    }
                 }
             } finally {
                 plaintext.fill(0)
@@ -122,36 +139,109 @@ class ReminderSlotCryptoStore(context: Context) {
         }
     }
 
+    private fun sealAndWriteLocked(plaintext: ByteArray) {
+        val secretKey = getOrCreateSecretKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        cipher.updateAAD(AAD_BYTES)
+        val iv = cipher.iv
+        if (iv == null || iv.size != IV_LENGTH_BYTES) {
+            throw IllegalStateException("Unexpected GCM IV length.")
+        }
+        val ciphertext = cipher.doFinal(plaintext)
+        val blob = ByteArray(IV_LENGTH_BYTES + ciphertext.size)
+        try {
+            if (blob.size.toLong() > MAX_SLOTS_FILE_BYTES) {
+                throw IllegalStateException("Reminder payload exceeds size cap.")
+            }
+            iv.copyInto(blob, destinationOffset = 0)
+            ciphertext.copyInto(blob, destinationOffset = IV_LENGTH_BYTES)
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(blob)
+                fos.flush()
+                fos.fd.sync()
+            }
+            if (!tmpFile.renameTo(slotsFile)) {
+                zeroAndDeleteFile(tmpFile)
+                throw IllegalStateException("Atomic rename failed for slots.enc.")
+            }
+        } catch (ex: Throwable) {
+            zeroAndDeleteFile(tmpFile)
+            throw ex
+        } finally {
+            ciphertext.fill(0)
+            blob.fill(0)
+        }
+    }
+
     fun loadOrNull(): EncryptedReminderPayload? {
         synchronized(LOCK) {
-            if (!slotsFile.isFile) {
+            if (Files.isSymbolicLink(slotsFile.toPath()) || !slotsFile.isFile) {
+                if (Files.isSymbolicLink(slotsFile.toPath())) {
+                    slotsFile.delete()
+                }
                 return null
             }
+            val size = slotsFile.length()
+            if (size <= IV_LENGTH_BYTES.toLong() || size > MAX_SLOTS_FILE_BYTES) {
+                clearLocked()
+                return null
+            }
+            val blob = try {
+                slotsFile.readBytes()
+            } catch (_: Throwable) {
+                clearLocked()
+                return null
+            }
+            if (blob.size <= IV_LENGTH_BYTES || blob.size.toLong() > MAX_SLOTS_FILE_BYTES) {
+                blob.fill(0)
+                clearLocked()
+                return null
+            }
+            val iv = blob.copyOfRange(0, IV_LENGTH_BYTES)
+            val ciphertext = blob.copyOfRange(IV_LENGTH_BYTES, blob.size)
+            var plaintext: ByteArray? = null
+            var usedLegacyNoAad = false
             return try {
-                val blob = slotsFile.readBytes()
-                if (blob.size <= IV_LENGTH_BYTES) {
-                    clearLocked()
-                    return null
-                }
-                val iv = blob.copyOfRange(0, IV_LENGTH_BYTES)
-                val ciphertext = blob.copyOfRange(IV_LENGTH_BYTES, blob.size)
                 val secretKey = getExistingSecretKey()
                 if (secretKey == null) {
                     clearLocked()
                     return null
                 }
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
-                val plaintext = cipher.doFinal(ciphertext)
-                try {
-                    parsePayload(String(plaintext, Charsets.UTF_8))
-                } finally {
-                    plaintext.fill(0)
+                plaintext = try {
+                    val cipher = Cipher.getInstance(TRANSFORMATION)
+                    cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+                    cipher.updateAAD(AAD_BYTES)
+                    cipher.doFinal(ciphertext)
+                } catch (_: AEADBadTagException) {
+                    // One-time v4.1.0 pre-AAD compatibility fallback with in-place re-seal.
+                    usedLegacyNoAad = true
+                    val legacyCipher = Cipher.getInstance(TRANSFORMATION)
+                    legacyCipher.init(
+                        Cipher.DECRYPT_MODE,
+                        secretKey,
+                        GCMParameterSpec(GCM_TAG_BITS, iv),
+                    )
+                    legacyCipher.doFinal(ciphertext)
                 }
+                val parsed = parsePayload(String(plaintext, Charsets.UTF_8))
+                if (parsed != null && usedLegacyNoAad) {
+                    try {
+                        save(parsed)
+                    } catch (_: Throwable) {
+                        // Opportunistic re-seal failed; preserve decoded schedule for this fire.
+                    }
+                }
+                parsed
             } catch (_: Throwable) {
-                // Patch #4: silently wipe bad ciphertext/invalid key; never crash receiver.
+                // Fail safely in background receiver: wipe corrupt ciphertext and return null.
                 clearLocked()
                 null
+            } finally {
+                blob.fill(0)
+                iv.fill(0)
+                ciphertext.fill(0)
+                plaintext?.fill(0)
             }
         }
     }
@@ -159,7 +249,7 @@ class ReminderSlotCryptoStore(context: Context) {
     fun updateLocale(locale: String): EncryptedReminderPayload? {
         synchronized(LOCK) {
             val existing = loadOrNull() ?: return null
-            val updated = existing.copy(locale = locale)
+            val updated = existing.copy(locale = ReminderStrings.normalizeLocale(locale))
             try {
                 save(updated)
             } catch (_: Throwable) {
@@ -176,9 +266,37 @@ class ReminderSlotCryptoStore(context: Context) {
         }
     }
 
+    /** Zero-deletes `slots.enc` + `.tmp` AND deletes the KeyStore wrap alias (`SEAM1-005`). */
+    fun clearAndDeleteKey() {
+        synchronized(LOCK) {
+            var failure: Throwable? = null
+            try {
+                clearLocked()
+            } catch (ex: Throwable) {
+                failure = ex
+            }
+            try {
+                deleteKeyAliasLocked()
+            } catch (ex: Throwable) {
+                if (failure == null) failure = ex
+            }
+            if (failure != null) {
+                throw failure
+            }
+        }
+    }
+
     private fun clearLocked() {
         zeroAndDeleteFile(tmpFile)
         zeroAndDeleteFile(slotsFile)
+    }
+
+    private fun deleteKeyAliasLocked() {
+        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER)
+        keyStore.load(null)
+        if (keyStore.containsAlias(KEY_ALIAS)) {
+            keyStore.deleteEntry(KEY_ALIAS)
+        }
     }
 
     private fun parsePayload(rawJson: String): EncryptedReminderPayload? {
@@ -187,24 +305,25 @@ class ReminderSlotCryptoStore(context: Context) {
             clearLocked()
             return null
         }
-        val locale = root.optString("locale", "en").ifBlank { "en" }
+        val locale = ReminderStrings.normalizeLocale(root.optString("locale", "en"))
         val arr = root.optJSONArray("slots") ?: return EncryptedReminderPayload(locale, emptyList())
-        val slots = ArrayList<StoredReminderSlot>(arr.length())
-        for (i in 0 until arr.length()) {
+        val limit = minOf(arr.length(), MAX_SLOTS)
+        val slots = ArrayList<StoredReminderSlot>(limit)
+        for (i in 0 until limit) {
             val item = arr.optJSONObject(i) ?: continue
             val id = item.optString("id", "").trim()
             val wireCode = item.optString("k", "").trim()
-            val requestCode = item.optInt("rc", -1)
+            val rawRc = item.optLong("rc", -1L)
             val trigger = item.optLong("t", -1L)
-            if (id.isNotEmpty() && wireCode.isNotEmpty() && requestCode > 0 && trigger > 0L) {
-                slots.add(
-                    StoredReminderSlot(
-                        id = id,
-                        wireCode = wireCode,
-                        requestCode = requestCode,
-                        triggerEpochMillis = trigger,
-                    ),
-                )
+            if (rawRc !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) continue
+            val slot = StoredReminderSlot(
+                id = id,
+                wireCode = wireCode,
+                requestCode = rawRc.toInt(),
+                triggerEpochMillis = trigger,
+            )
+            if (isValidSlot(slot)) {
+                slots.add(slot)
             }
         }
         return EncryptedReminderPayload(locale = locale, slots = slots)
@@ -239,7 +358,14 @@ class ReminderSlotCryptoStore(context: Context) {
     }
 
     private fun zeroAndDeleteFile(file: File) {
-        if (!file.exists() || !file.isFile) {
+        if (!file.exists()) {
+            return
+        }
+        if (Files.isSymbolicLink(file.toPath())) {
+            file.delete()
+            return
+        }
+        if (!file.isFile) {
             return
         }
         try {

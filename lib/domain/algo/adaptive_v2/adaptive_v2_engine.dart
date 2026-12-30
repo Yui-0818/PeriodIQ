@@ -175,7 +175,9 @@ final class AdaptiveV2Engine implements CyclePredictionEngine {
     double anchorWeight, {
     double decay = AdaptiveModelState.lutealDecay,
   }) {
-    if (observedLutealDays < AdaptiveModelState.lutealMinDays ||
+    if (!observedLutealDays.isFinite ||
+        !anchorWeight.isFinite ||
+        observedLutealDays < AdaptiveModelState.lutealMinDays ||
         observedLutealDays > AdaptiveModelState.lutealMaxDays ||
         anchorWeight <= 0.0) {
       return (
@@ -479,11 +481,18 @@ final class AdaptiveV2Engine implements CyclePredictionEngine {
       final lMu = state.lutealMu;
       final lSd = state.lutealPredictiveSd;
       final remSd = math.sqrt(anchor.errorSd * anchor.errorSd + lSd * lSd);
-      final q50 = anchor.ovulationDayOffset + lMu;
+      final minLo = currentCycleDay + 0.5;
+      final q50 = math.max(minLo, anchor.ovulationDayOffset + lMu);
       const z10 = 1.2815515655446004;
       const z12 = 1.1749867920660904;
       const z15 = 1.0364333894937898;
       const z08 = 1.4050715603096329;
+      final q10 = math.min(q50, math.max(minLo, q50 - z10 * remSd));
+      final q12 = math.min(q50, math.max(minLo, q50 - z12 * remSd));
+      final q15 = math.min(q50, math.max(minLo, q50 - z15 * remSd));
+      final q85 = math.max(q50, q50 + z15 * remSd);
+      final q90 = math.max(q85, q50 + z10 * remSd);
+      final q92 = math.max(q90, q50 + z08 * remSd);
       final ov = OvulationWindowResult(
         tier: OvulationConfidenceTier.anchored,
         ovulationDayOffset: anchor.ovulationDayOffset,
@@ -495,13 +504,13 @@ final class AdaptiveV2Engine implements CyclePredictionEngine {
         wide80Hi: q50 + z10 * remSd,
       );
       return AdaptivePredictionSnapshot(
-        q10: math.max(currentCycleDay + 0.5, q50 - z10 * remSd),
+        q10: q10,
         q50: q50,
-        q90: q50 + z10 * remSd,
-        q12: math.max(currentCycleDay + 0.5, q50 - z12 * remSd),
-        q92: q50 + z08 * remSd,
-        q15: math.max(currentCycleDay + 0.5, q50 - z15 * remSd),
-        q85: q50 + z15 * remSd,
+        q90: q90,
+        q12: q12,
+        q92: q92,
+        q15: q15,
+        q85: q85,
         sigmaPost: post.sigmaPost,
         sPredLog: sPred,
         nEff: nEff,
@@ -612,35 +621,49 @@ final class AdaptiveV2Engine implements CyclePredictionEngine {
     var state = safe.adaptiveState ?? AdaptiveModelState.initial(age: age);
     final pastLegal = <double>[];
 
+    final disruptorDates = extractDisruptorDates(safe.extraSignals);
     if (safe.adaptiveState == null) {
-      final disruptorDates = _extractDisruptorDates(safe.extraSignals);
-      for (final c in sorted) {
+      for (var i = 0; i < sorted.length; i++) {
+        final c = sorted[i];
         final len = c.cycleLength;
         if (len != null &&
+            len.isFinite &&
             len >= LogNigWelford.minCycleDays &&
             len <= LogNigWelford.maxCycleDays) {
-          final disrupted =
-              c.disruptorFlags != 0 || disruptorDates.contains(c.periodStart);
+          // SEAM2-002: an event occurring during cycle i-1 perturbs the
+          // backward-looking interval ending at start[i].
+          // SEAM2-003: do not suppress legal [7..90] intervals solely due to
+          // stat-v1's >14d median heuristic (`c.isAnomalous`) so CUSUM adapts.
+          final prev = i > 0 ? sorted[i - 1] : null;
+          final disrupted = prev != null &&
+              (prev.disruptorFlags != 0 ||
+                  disruptorDates.contains(prev.periodStart));
           state = ingestCycle(
             state,
             len,
-            isAnomalous: c.isAnomalous || disrupted,
+            isAnomalous: disrupted,
             cycleStartIso: c.periodStart.toIso(),
           ).state;
-          if (!c.isAnomalous && !disrupted) {
+          if (!disrupted) {
             pastLegal.add(len);
           }
         }
       }
     } else {
-      for (final c in sorted) {
+      for (var i = 0; i < sorted.length; i++) {
+        final c = sorted[i];
         final len = c.cycleLength;
         if (len != null &&
-            !c.isAnomalous &&
-            c.disruptorFlags == 0 &&
+            len.isFinite &&
             len >= LogNigWelford.minCycleDays &&
             len <= LogNigWelford.maxCycleDays) {
-          pastLegal.add(len);
+          final prev = i > 0 ? sorted[i - 1] : null;
+          final disrupted = prev != null &&
+              (prev.disruptorFlags != 0 ||
+                  disruptorDates.contains(prev.periodStart));
+          if (!disrupted) {
+            pastLegal.add(len);
+          }
         }
       }
     }
@@ -656,7 +679,8 @@ final class AdaptiveV2Engine implements CyclePredictionEngine {
     );
   }
 
-  static Set<CalendarDate> _extractDisruptorDates(
+  /// Extracts cycle-start dates flagged via `extraSignals['disruptor_flags']`.
+  static Set<CalendarDate> extractDisruptorDates(
     Map<String, List<TimedSignal>>? extraSignals,
   ) {
     if (extraSignals == null) return const <CalendarDate>{};

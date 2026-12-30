@@ -34,6 +34,8 @@ abstract class WindowController {
 
   Future<void> setDarkAppearance(bool isDark);
 
+  Future<void> setBackInterceptEnabled(bool enabled);
+
   Future<void> setCloseAction(WindowCloseAction action);
 
   Future<void> setTrayLocale(String localeCode);

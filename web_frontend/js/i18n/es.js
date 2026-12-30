@@ -956,7 +956,7 @@ const I18N_ES = {
   // ---- #1 marcas de alteración del ciclo
   'disrupt.toggle': '¿Algo inusual en este ciclo?',
   'disrupt.illness': 'Enfermedad o fiebre',
-  'disrupt.hormonal': 'Medicación hormonal',
+  'disrupt.hormonal': 'Medicación de emergencia',
   'disrupt.travel': 'Viaje o cambio horario',
   'disrupt.stress': 'Estrés elevado',
   'disrupt.medication': 'Medicación',
@@ -1012,5 +1012,24 @@ const I18N_ES = {
   'ppg.resultRejected': 'Reintenta',
   'ppg.permDenied': 'Sin permiso',
   'ppg.thermalCutoff': 'Límite alcanzado',
-  'ppg.disclaimer': 'Solo referencia estadística personal; no es diagnóstico médico.'
+  'ppg.disclaimer': 'Solo referencia estadística personal; no es diagnóstico médico.',
+
+  // ---- M6 adiciones (sin literales fijos en CSS/lienzo y visor de licencias)
+  'hist.nowTag': 'Ahora',
+  'hist.closedOnNoLen': 'Finalizado {d}',
+  'ins.confReasonZero': 'Aún sin ciclos completos',
+  'ins.confReasonOne': '1 ciclo completo · la dispersión requiere 2+',
+  'you.stateOn': 'Activo',
+  'you.stateOff': 'Inactivo',
+  'you.licBtn': 'Avisos de código abierto',
+  'you.licTitle': 'Avisos de código abierto',
+  'you.licLoading': 'Cargando avisos…',
+  'you.licLoadFail': 'No se pudieron cargar los avisos.',
+  'tra.unusualTitle': 'Registros inusuales',
+  'tra.importedTitle': 'Importado',
+  'tra.importedWeight': '{n} registros de peso',
+  'tra.importedSignals': '{n} señales',
+  'tra.stepFormat': 'Formato',
+  'tra.stepFile': 'Archivo',
+  'tra.stepConfirm': 'Confirmar'
 };

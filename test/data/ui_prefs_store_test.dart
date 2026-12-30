@@ -170,11 +170,6 @@ void main() {
         },
         <String, Object?>{
           'schemaVersion': 1,
-          'themeMode': 'light',
-          'locale': 'ja-JP',
-        },
-        <String, Object?>{
-          'schemaVersion': 1,
           'themeMode': 42,
           'locale': null,
         },
@@ -199,6 +194,29 @@ void main() {
         prefsFile().writeAsStringSync(jsonEncode(payload));
         expect(await store.load(), equals(const UiPrefs()));
       }
+    });
+
+    test('decouples invalid locale fallback from valid themeId (CRV-014)',
+        () async {
+      prefsFile().writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'schemaVersion': 1,
+          'themeMode': 'light',
+          'locale': 'ja-JP',
+        }),
+      );
+      expect(
+        await store.load(),
+        equals(const UiPrefs(themeId: ThemeIds.astralDay, localeCode: null)),
+      );
+    });
+
+    test('falls back to default when ui_prefs.json exceeds 64 KiB cap (CRV-014)',
+        () async {
+      prefsFile().writeAsStringSync(
+        '{"schemaVersion":1,"themeId":"astral_day","pad":"${'x' * 70000}"}',
+      );
+      expect(await store.load(), equals(const UiPrefs()));
     });
 
     test('silently falls back when storage path resolution throws', () async {

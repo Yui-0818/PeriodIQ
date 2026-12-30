@@ -3,7 +3,6 @@
 // Commercial use is prohibited without separate written authorization.
 // See LICENSE and COMMERCIAL.md in the repository root.
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:periodiq/core/calendar_date.dart';
@@ -12,9 +11,11 @@ import 'package:periodiq/data/crypto/secure_file_ops.dart';
 import 'package:periodiq/data/crypto/vault_crypto_isolate.dart';
 import 'package:periodiq/data/crypto/vault_meta_store.dart';
 import 'package:periodiq/data/db/encrypted_database.dart';
+import 'package:periodiq/data/db/schema_v3.dart';
 import 'package:periodiq/data/migration/legacy_v3_password_verifier.dart';
 import 'package:periodiq/domain/algo/algo_config.dart';
 import 'package:periodiq/domain/entities/daily_journal.dart';
+import 'package:periodiq/domain/entities/weight_log.dart';
 import 'package:periodiq/domain/repositories/repositories.dart';
 import 'package:periodiq/domain/rules/daily_record_gate.dart';
 import 'package:periodiq/domain/vault/vault_models.dart';
@@ -23,18 +24,28 @@ import 'package:periodiq/platform/storage/app_storage_paths.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Migrates a plaintext v3 `app.db` account into an encrypted SQLCipher-v4
-/// `periodiq_v4.db` vault with staged verification, 6-table row-count parity,
-/// crash-recovery cleanup, and zero-overwrite legacy wipe (`V4-D10`).
+/// `periodiq_v4.db` vault (`SchemaV3`, `VaultMeta v2`) with:
+/// - Fail-closed multi-user protection (`DBM-001`, default `deferCleanup`)
+/// - Crash-safe 2-phase commit (`pending_rename` + 128-bit `migrationMarkerId`,
+///   `DBM-002`)
+/// - Strict date normalization before staging commit (`DBM-010`)
+/// - Isolated post-commit legacy wipe (`DBM-011`) incl. cold `-journal` (`DBM-012`)
+/// - Concurrency mutex, busy-status reporting & journal truncation count (`DBM-018`)
 final class LegacyV3Migrator implements LegacyMigrationRepository {
   static const String v4DbFileName = 'periodiq_v4.db';
   static const String metaFileName = 'vault_meta.json';
   static const String stagedSuffix = '.migrating';
+  static const int _sqliteBusy = 5;
+  static const int _sqliteLocked = 6;
 
   final AppStoragePaths _storagePaths;
   final Pbkdf2Engine _pbkdf2Engine;
   final LegacyV3PasswordVerifier _verifier;
   final int _v4KdfIterations;
   final DateTime Function() _clock;
+
+  bool _migrationInProgress = false;
+  bool _lastInspectWasBusy = false;
 
   LegacyV3Migrator({
     required this._storagePaths,
@@ -61,33 +72,64 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
     }
   }
 
-  /// Finishes an interrupted legacy wipe when `vault_meta.json` recorded
-  /// `migrationPendingLegacyCleanup == true` and `periodiq_v4.db` exists.
+  /// `true` when the most recent [inspectLegacyCandidates] call encountered
+  /// `SQLITE_BUSY` / `SQLITE_LOCKED` instead of an empty or missing database.
+  bool get lastInspectWasBusy => _lastInspectWasBusy;
+
+  /// Finishes an interrupted legacy wipe ONLY when safe (`DBM-002`):
+  /// - Refuses blind pre-unlock wipe whenever `migrationStage == 'pending_rename'`
+  ///   or `migrationMarkerId != null` (must be verified post-unlock against
+  ///   encrypted `vault_security_state.migration_marker_id` in
+  ///   `SqliteVaultRepository`).
+  /// - For legacy `schemaVersion == 1` metadata without a marker, wipes only if
+  ///   `periodiq_v4.db` exists and no orphaned `.migrating` staging file remains.
   @override
   Future<bool> completePendingLegacyCleanupIfNeeded() async {
     final locations = await _storagePaths.resolve();
     final metaStore = VaultMetaStore(_metaPath(locations));
-    final meta = metaStore.readSync();
+    final VaultMeta? meta;
+    try {
+      meta = metaStore.readSync();
+    } catch (_) {
+      return false;
+    }
     if (meta == null || !meta.migrationPendingLegacyCleanup) {
       return false;
     }
-    if (!File(_v4DbPath(locations)).existsSync()) {
+    // `VaultMeta v2` updates must be signed by DEK post-unlock; any record
+    // carrying a migration marker or pending_rename must also verify its DB
+    // marker post-unlock before wiping legacy app.db (`DBM-002`, `CRV-002`).
+    if (meta.schemaVersion != VaultMeta.legacySchemaVersion ||
+        meta.migrationStage == VaultMeta.stagePendingRename ||
+        meta.migrationMarkerId != null) {
+      return false;
+    }
+    final String v4DbPath = _v4DbPath(locations);
+    if (!File(v4DbPath).existsSync() ||
+        File('$v4DbPath$stagedSuffix').existsSync()) {
       return false;
     }
 
-    _wipeLegacyFilesSync(locations.legacyV3DbPath);
-    metaStore.writeSync(meta.copyWith(migrationPendingLegacyCleanup: false));
-    return true;
+    try {
+      _wipeLegacyFilesSync(locations.legacyV3DbPath);
+      metaStore.writeSync(meta.copyWith(migrationPendingLegacyCleanup: false));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// Inspects `legacyV3DbPath` read-only when `periodiq_v4.db` does NOT exist.
+  /// Inspects `legacyV3DbPath` read-only when neither `periodiq_v4.db` nor
+  /// `vault_meta.json` exists (`DBM-018`).
   ///
-  /// Patch #4 defensive handling: missing, empty (0-user), missing-table, or
-  /// corrupt/unreadable legacy `app.db` files never throw or block startup.
+  /// Missing, empty (0-user), missing-table, or corrupt/unreadable legacy
+  /// `app.db` files never throw or block startup.
   @override
   Future<List<LegacyUserCandidate>> inspectLegacyCandidates() async {
+    _lastInspectWasBusy = false;
     final locations = await _storagePaths.resolve();
-    if (File(_v4DbPath(locations)).existsSync()) {
+    if (File(_v4DbPath(locations)).existsSync() ||
+        VaultMetaStore(_metaPath(locations)).existsSync()) {
       return const <LegacyUserCandidate>[];
     }
 
@@ -101,6 +143,7 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
       legacyDb = EncryptedDatabase.openPlaintextReadOnly(
         locations.legacyV3DbPath,
       );
+      legacyDb.execute('PRAGMA busy_timeout = 2000;');
       if (!_tableExistsSync(legacyDb, 'users')) {
         return const <LegacyUserCandidate>[];
       }
@@ -114,8 +157,10 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
 
       final hasNickname = userCols.contains('nickname');
       final hasCreatedAt = userCols.contains('created_at');
-      final hasCycles = _tableExistsSync(legacyDb, 'cycles');
-      final hasJournal = _tableExistsSync(legacyDb, 'daily_journal');
+      final hasCycles = _tableExistsSync(legacyDb, 'cycles') &&
+          _tableColumnsSync(legacyDb, 'cycles').contains('user_id');
+      final hasJournal = _tableExistsSync(legacyDb, 'daily_journal') &&
+          _tableColumnsSync(legacyDb, 'daily_journal').contains('user_id');
 
       final userRows = legacyDb.select('SELECT * FROM users ORDER BY id ASC;');
       if (userRows.isEmpty) {
@@ -124,10 +169,14 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
 
       final candidates = <LegacyUserCandidate>[];
       for (final row in userRows) {
-        final id = (row['id'] as num).toInt();
-        final username = (row['username'] as String?) ?? '';
-        final nickname = hasNickname ? row['nickname'] as String? : null;
-        final createdAt = hasCreatedAt ? row['created_at'] as String? : null;
+        final Object? rawId = row['id'];
+        if (rawId is! num) {
+          continue;
+        }
+        final id = rawId.toInt();
+        final username = row['username']?.toString() ?? '';
+        final nickname = hasNickname ? row['nickname']?.toString() : null;
+        final createdAt = hasCreatedAt ? row['created_at']?.toString() : null;
 
         var cycleCount = 0;
         if (hasCycles) {
@@ -135,7 +184,8 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
             'SELECT COUNT(*) AS cnt FROM cycles WHERE user_id = ?;',
             <Object?>[id],
           );
-          cycleCount = (cntRows.first['cnt'] as num).toInt();
+          final Object? rawCnt = cntRows.isEmpty ? null : cntRows.first['cnt'];
+          cycleCount = rawCnt is num ? rawCnt.toInt() : 0;
         }
 
         var journalCount = 0;
@@ -144,7 +194,8 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
             'SELECT COUNT(*) AS cnt FROM daily_journal WHERE user_id = ?;',
             <Object?>[id],
           );
-          journalCount = (cntRows.first['cnt'] as num).toInt();
+          final Object? rawCnt = cntRows.isEmpty ? null : cntRows.first['cnt'];
+          journalCount = rawCnt is num ? rawCnt.toInt() : 0;
         }
 
         candidates.add(
@@ -159,7 +210,11 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         );
       }
       return List<LegacyUserCandidate>.unmodifiable(candidates);
-    } on SqliteException {
+    } on SqliteException catch (e) {
+      final int code = e.resultCode & 0xff;
+      if (code == _sqliteBusy || code == _sqliteLocked) {
+        _lastInspectWasBusy = true;
+      }
       return const <LegacyUserCandidate>[];
     } catch (_) {
       return const <LegacyUserCandidate>[];
@@ -168,18 +223,50 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
     }
   }
 
-  /// Migrates legacy user [userId] into a fresh SQLCipher-v4 encrypted vault
-  /// after verifying [passphrase] against v3 PBKDF2-SHA256 hash.
+  /// Migrates legacy user [userId] into a fresh SQLCipher-v4 `SchemaV3`
+  /// encrypted vault after verifying [passphrase] against v3 PBKDF2-SHA256.
   ///
-  /// When [deleteLegacyDb] is explicitly supplied, it overrides [cleanupPolicy];
-  /// otherwise [LegacyCleanupPolicy.wipeAfterVerified] wipes `app.db` + sidecars
-  /// (and [LegacyCleanupPolicy.deferCleanup] preserves `app.db`).
+  /// Safety guarantees:
+  /// - Defaults to [LegacyCleanupPolicy.deferCleanup] (`DBM-001`).
+  /// - When `SELECT COUNT(*) FROM users > 1`, forces `deferCleanup` unless
+  ///   [confirmWipeOtherUsers] is explicitly `true` (`DBM-001`).
+  /// - Uses 2-phase commit (`pending_rename` + 128-bit `migrationMarkerId` in
+  ///   `vault_security_state`) so crash recovery never wipes `app.db` blindly
+  ///   or creates an empty v4 DB (`DBM-002`).
   @override
   Future<LegacyMigrationReport> migrateLegacyUser({
     required int userId,
     required String passphrase,
-    LegacyCleanupPolicy cleanupPolicy = LegacyCleanupPolicy.wipeAfterVerified,
+    LegacyCleanupPolicy cleanupPolicy = LegacyCleanupPolicy.deferCleanup,
     bool? deleteLegacyDb,
+    bool confirmWipeOtherUsers = false,
+  }) async {
+    if (_migrationInProgress) {
+      throw const DomainError(
+        code: DomainErrorCode.legacyMigrationFailed,
+        message: 'A legacy migration is already in progress.',
+      );
+    }
+    _migrationInProgress = true;
+    try {
+      return await _runMigration(
+        userId: userId,
+        passphrase: passphrase,
+        cleanupPolicy: cleanupPolicy,
+        deleteLegacyDb: deleteLegacyDb,
+        confirmWipeOtherUsers: confirmWipeOtherUsers,
+      );
+    } finally {
+      _migrationInProgress = false;
+    }
+  }
+
+  Future<LegacyMigrationReport> _runMigration({
+    required int userId,
+    required String passphrase,
+    required LegacyCleanupPolicy cleanupPolicy,
+    required bool? deleteLegacyDb,
+    required bool confirmWipeOtherUsers,
   }) async {
     final locations = await _storagePaths.resolve();
     final v4DbPath = _v4DbPath(locations);
@@ -199,22 +286,28 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
       );
     }
 
-    final shouldCleanupLegacy =
+    final bool requestedCleanup =
         deleteLegacyDb ?? (cleanupPolicy == LegacyCleanupPolicy.wipeAfterVerified);
     final nowUtc = PyMath.formatSqliteUtc(_clock());
 
     final _LegacySnapshot snapshot;
+    final int totalUserCount;
     Database? legacyDb;
     try {
       legacyDb = EncryptedDatabase.openPlaintextReadOnly(
         locations.legacyV3DbPath,
       );
+      legacyDb.execute('PRAGMA busy_timeout = 5000;');
       if (!_tableExistsSync(legacyDb, 'users')) {
         throw const DomainError(
           code: DomainErrorCode.legacyMigrationFailed,
           message: 'Legacy database contains no users table.',
         );
       }
+
+      final countRows = legacyDb.select('SELECT COUNT(*) AS cnt FROM users;');
+      final Object? rawTotal = countRows.isEmpty ? 0 : countRows.first['cnt'];
+      totalUserCount = rawTotal is num ? rawTotal.toInt() : 0;
 
       final userRows = legacyDb.select(
         'SELECT * FROM users WHERE id = ?;',
@@ -228,7 +321,7 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         );
       }
       final userRow = userRows.first;
-      final storedHash = (userRow['password_hash'] as String?) ?? '';
+      final storedHash = userRow['password_hash']?.toString() ?? '';
       final verified = await _verifier.verify(
         passphrase: passphrase,
         storedHash: storedHash,
@@ -258,6 +351,11 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
       legacyDb?.close();
     }
 
+    // Fail-closed multi-user guard (`DBM-001`): never wipe another user's
+    // legacy plaintext data without explicit secondary confirmation.
+    final bool shouldCleanupLegacy =
+        requestedCleanup && (totalUserCount <= 1 || confirmWipeOtherUsers);
+
     Directory(locations.dataDirPath).createSync(recursive: true);
     final stagedPath = '$v4DbPath$stagedSuffix';
     _deleteDbAndSidecarsSync(stagedPath);
@@ -274,65 +372,91 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
       iterations: _v4KdfIterations,
       engine: _pbkdf2Engine,
     );
+    final String markerId = VaultCryptoIsolate.generateMarkerIdHex();
 
+    bool committed = false;
     try {
-      final wrapped = await VaultCryptoIsolate.wrapDek(dek, kek);
-
-      // Stage into periodiq_v4.db.migrating in one transaction, then flush WAL & close.
+      // Stage into periodiq_v4.db.migrating in one transaction (SchemaV3),
+      // write migrationMarkerId, then flush & assert WAL checkpoint busy == 0.
       final stagedDb = EncryptedDatabase.openEncrypted(
         dbPath: stagedPath,
         dek: dek,
       );
       try {
         stagedDb.runInTransaction((Database raw) {
-          _writeSnapshotSync(raw, snapshot);
+          _writeSnapshotSync(raw, snapshot, markerId: markerId, nowUtc: nowUtc);
         });
-        stagedDb.rawDb.execute('PRAGMA wal_checkpoint(TRUNCATE);');
+        _checkpointAndAssertNotBusySync(stagedDb.rawDb);
       } finally {
         stagedDb.close();
       }
 
-      // Re-open staged DB fresh with DEK, verify PRAGMA quick_check == 'ok'
-      // and exact 6-table row-count parity, then checkpoint & close.
+      // Re-open staged DB fresh with DEK, verify PRAGMA quick_check == 'ok',
+      // exact 6-table parity, and migration_marker_id, then checkpoint cleanly.
       final verifyDb = EncryptedDatabase.openEncrypted(
         dbPath: stagedPath,
         dek: dek,
       );
       try {
-        _verifyQuickCheckAndParitySync(verifyDb.rawDb, snapshot);
-        verifyDb.rawDb.execute('PRAGMA wal_checkpoint(TRUNCATE);');
+        _verifyQuickCheckAndParitySync(
+          verifyDb.rawDb,
+          snapshot,
+          expectedMarkerId: markerId,
+        );
+        _checkpointAndAssertNotBusySync(verifyDb.rawDb);
       } finally {
         verifyDb.close();
       }
 
-      // Remove empty WAL/SHM sidecars if still around before atomic rename.
+      // Remove empty WAL/SHM/journal sidecars before atomic rename.
       _deleteSidecarsOnlySync(stagedPath);
 
-      final meta = VaultMeta(
+      // Phase 1: write VaultMeta v2 with stage='pending_rename' + markerId.
+      final VaultMeta pendingMeta = await VaultMetaStore.buildSignedMetaV2(
+        dek: dek,
+        kek: kek,
+        salt: salt,
         kdfIterations: _v4KdfIterations,
-        saltBase64: base64Encode(salt),
-        wrappedDekBase64: base64Encode(wrapped.cipherText),
-        dekNonceBase64: base64Encode(wrapped.nonce),
-        dekMacBase64: base64Encode(wrapped.macBytes),
+        metaEpoch: 1,
         noPassphraseEnabled: false,
+        migrationStage: VaultMeta.stagePendingRename,
         migrationPendingLegacyCleanup: shouldCleanupLegacy,
+        migrationMarkerId: markerId,
       );
+      metaStore.writeSync(pendingMeta);
 
-      metaStore.writeSync(meta);
       try {
         File(stagedPath).renameSync(v4DbPath);
       } catch (_) {
         metaStore.deleteZeroOverwriteSync();
         rethrow;
       }
+      committed = true;
 
+      // Phase 2: transition VaultMeta v2 to stage='active' (signed by DEK).
+      final VaultMeta activeMeta = await VaultMetaStore.signMetaV2(
+        pendingMeta.copyWith(migrationStage: VaultMeta.stageActive),
+        dek,
+      );
+      metaStore.writeSync(activeMeta);
+
+      // Post-commit legacy wipe isolated in its own try/catch (`DBM-011`):
+      // a wipe I/O failure MUST NOT fail an already committed v4 migration.
       var legacyWiped = false;
       if (shouldCleanupLegacy) {
-        _wipeLegacyFilesSync(locations.legacyV3DbPath);
-        metaStore.writeSync(
-          meta.copyWith(migrationPendingLegacyCleanup: false),
-        );
-        legacyWiped = true;
+        try {
+          _wipeLegacyFilesSync(locations.legacyV3DbPath);
+          final VaultMeta clearedMeta = await VaultMetaStore.signMetaV2(
+            activeMeta.copyWith(migrationPendingLegacyCleanup: false),
+            dek,
+          );
+          metaStore.writeSync(clearedMeta);
+          legacyWiped = true;
+        } catch (_) {
+          // Leave migrationPendingLegacyCleanup == true for marker-verified
+          // retry on next unlock.
+          legacyWiped = false;
+        }
       }
 
       return LegacyMigrationReport(
@@ -342,9 +466,12 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         dailyRecordsCount: snapshot.dailyRecords.length,
         journalsCount: snapshot.journals.length,
         legacyWiped: legacyWiped,
+        truncatedJournalCount: snapshot.truncatedJournalCount,
       );
     } catch (e) {
-      _deleteDbAndSidecarsSync(stagedPath);
+      if (!committed) {
+        _deleteDbAndSidecarsSync(stagedPath);
+      }
       if (e is DomainError) {
         rethrow;
       }
@@ -358,6 +485,81 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
     }
   }
 
+  static void _checkpointAndAssertNotBusySync(Database db) {
+    final ResultSet rows = db.select('PRAGMA wal_checkpoint(TRUNCATE);');
+    if (rows.isEmpty) {
+      return;
+    }
+    final Object? busyVal = rows.first.values.isNotEmpty
+        ? rows.first.values.first
+        : 0;
+    final int busy = busyVal is num ? busyVal.toInt() : 0;
+    if (busy != 0) {
+      throw const DomainError(
+        code: DomainErrorCode.legacyMigrationFailed,
+        message: 'WAL checkpoint reported busy handle before commit.',
+      );
+    }
+  }
+
+  static final RegExp _compactDateRegex = RegExp(r'^(\d{4})(\d{2})(\d{2})$');
+
+  static CalendarDate? _parseLegacyDate(Object? raw) {
+    final CalendarDate? parsed = PyMath.parseDateFromIsoFormat(raw);
+    if (parsed != null) {
+      return parsed;
+    }
+    if (raw is String || raw is int) {
+      // SQLite `DATE` columns have numeric affinity, so `'20261101'` comes back as `int`.
+      final Match? compact =
+          _compactDateRegex.firstMatch(raw.toString().trim());
+      if (compact != null) {
+        final String iso =
+            '${compact.group(1)}-${compact.group(2)}-${compact.group(3)}';
+        return CalendarDate.tryParseStrictIso(iso);
+      }
+    }
+    return null;
+  }
+
+  static String _normalizeRequiredDate(
+    Object? raw, {
+    required String table,
+    required String column,
+  }) {
+    final CalendarDate? parsed = _parseLegacyDate(raw);
+    if (parsed == null) {
+      throw DomainError(
+        code: DomainErrorCode.legacyMigrationFailed,
+        message: 'Unparseable date in legacy $table.$column.',
+        field: column,
+      );
+    }
+    return parsed.toIso();
+  }
+
+  static String? _normalizeOptionalDate(
+    Object? raw, {
+    required String table,
+    required String column,
+  }) {
+    if (raw == null) {
+      return null;
+    }
+    if (raw is String && raw.trim().isEmpty) {
+      return null;
+    }
+    final CalendarDate? parsed = _parseLegacyDate(raw);
+    if (parsed == null) {
+      throw DomainError(
+        code: DomainErrorCode.legacyMigrationFailed,
+        message: 'Unparseable optional date in legacy $table.$column.',
+        field: column,
+      );
+    }
+    return parsed.toIso();
+  }
+
   static _LegacySnapshot _readLegacyUserSnapshotSync(
     Database legacyDb, {
     required Row userRow,
@@ -365,19 +567,18 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
     required String nowUtc,
   }) {
     final userCols = _tableColumnsSync(legacyDb, 'users');
-    final username = ((userRow['username'] as String?) ?? '').trim();
+    final username = (userRow['username']?.toString() ?? '').trim();
     final rawNick = userCols.contains('nickname')
-        ? ((userRow['nickname'] as String?) ?? '').trim()
+        ? (userRow['nickname']?.toString() ?? '').trim()
         : '';
     final nickname = rawNick.isNotEmpty
         ? rawNick
         : (username.isNotEmpty ? username : 'User');
 
     final rawBirthday =
-        userCols.contains('birthday') ? userRow['birthday'] as String? : null;
-    final birthday = rawBirthday == null
-        ? null
-        : CalendarDate.tryParseStrictIso(rawBirthday)?.toIso();
+        userCols.contains('birthday') ? userRow['birthday'] : null;
+    final birthday =
+        rawBirthday == null ? null : _parseLegacyDate(rawBirthday)?.toIso();
 
     final rawWeight =
         userCols.contains('weight_kg') ? userRow['weight_kg'] : null;
@@ -387,7 +588,7 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
             : null;
 
     final rawUserCreated = userCols.contains('created_at')
-        ? userRow['created_at'] as String?
+        ? userRow['created_at']?.toString()
         : null;
     final userCreatedAt =
         (rawUserCreated != null && rawUserCreated.isNotEmpty)
@@ -409,14 +610,23 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         <Object?>[userId],
       );
       for (final row in cycleRows) {
-        final start =
-            PyMath.parseDateFromIsoFormat(row['period_start'])?.toIso() ??
-                (row['period_start'] as String);
-        final rawEnd = row['period_end'];
-        final end = rawEnd == null
-            ? null
-            : (PyMath.parseDateFromIsoFormat(rawEnd)?.toIso() ??
-                rawEnd.toString());
+        final start = _normalizeRequiredDate(
+          row['period_start'],
+          table: 'cycles',
+          column: 'period_start',
+        );
+        final end = _normalizeOptionalDate(
+          row['period_end'],
+          table: 'cycles',
+          column: 'period_end',
+        );
+        if (end != null && end.compareTo(start) < 0) {
+          throw const DomainError(
+            code: DomainErrorCode.legacyMigrationFailed,
+            message: 'Legacy cycle period_end precedes period_start.',
+            field: 'period_end',
+          );
+        }
 
         final rawLen = row['cycle_length'];
         double? cycleLen = rawLen is num && rawLen.isFinite
@@ -438,8 +648,8 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
 
         final rawAnom = row['is_anomalous'];
         final isAnomalous = rawAnom == 1 || rawAnom == true;
-        final note = row['note'] as String?;
-        final createdAt = (row['created_at'] as String?) ?? nowUtc;
+        final note = row['note']?.toString();
+        final createdAt = row['created_at']?.toString() ?? nowUtc;
 
         cycles.add(
           _LegacyCycleRow(
@@ -462,16 +672,40 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         <Object?>[userId],
       );
       for (final row in predRows) {
-        final predDate = (row['predicted_date'] as String);
-        final lower = (row['predicted_start_lower'] as String);
-        final upper = (row['predicted_start_upper'] as String);
-        final confidence = (row['confidence'] as num).toDouble();
-        final modelVersion = (row['model_version'] as String?) ?? 'unknown';
-        final modelParamsJson = (row['model_params_json'] as String?) ?? '{}';
-        final actualDate = row['actual_date'] as String?;
+        final predDate = _normalizeRequiredDate(
+          row['predicted_date'],
+          table: 'predictions',
+          column: 'predicted_date',
+        );
+        final lower = _normalizeRequiredDate(
+          row['predicted_start_lower'],
+          table: 'predictions',
+          column: 'predicted_start_lower',
+        );
+        final upper = _normalizeRequiredDate(
+          row['predicted_start_upper'],
+          table: 'predictions',
+          column: 'predicted_start_upper',
+        );
+        final Object? rawConf = row['confidence'];
+        if (rawConf is! num || !rawConf.isFinite) {
+          throw const DomainError(
+            code: DomainErrorCode.legacyMigrationFailed,
+            message: 'Invalid confidence value in legacy predictions.',
+            field: 'confidence',
+          );
+        }
+        final confidence = rawConf.toDouble();
+        final modelVersion = row['model_version']?.toString() ?? 'unknown';
+        final modelParamsJson = row['model_params_json']?.toString() ?? '{}';
+        final actualDate = _normalizeOptionalDate(
+          row['actual_date'],
+          table: 'predictions',
+          column: 'actual_date',
+        );
         final rawErr = row['error_days'];
         final errorDays = rawErr is num ? rawErr.toInt() : null;
-        final createdAt = (row['created_at'] as String?) ?? nowUtc;
+        final createdAt = row['created_at']?.toString() ?? nowUtc;
 
         predictions.add(
           _LegacyPredictionRow(
@@ -497,20 +731,24 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
       );
       if (mpRows.isNotEmpty) {
         final mp = mpRows.first;
+        double safeDouble(Object? v, double fallback) =>
+            v is num && v.isFinite ? v.toDouble() : fallback;
+        final rawN = mp['n_records'];
         modelParams = _LegacyModelParamsRow(
-          meanCycle: (mp['mean_cycle'] as num).toDouble(),
-          stdCycle: (mp['std_cycle'] as num).toDouble(),
-          nRecords: (mp['n_records'] as num).toInt(),
-          emaCycle: (mp['ema_cycle'] as num).toDouble(),
-          priorMean: (mp['prior_mean'] as num).toDouble(),
-          priorStd: (mp['prior_std'] as num).toDouble(),
-          priorWeight: (mp['prior_weight'] as num).toDouble(),
-          updatedAt: (mp['updated_at'] as String?) ?? nowUtc,
+          meanCycle: safeDouble(mp['mean_cycle'], AlgoConfig.priorMean),
+          stdCycle: safeDouble(mp['std_cycle'], AlgoConfig.priorStd),
+          nRecords: rawN is num ? rawN.toInt() : 0,
+          emaCycle: safeDouble(mp['ema_cycle'], AlgoConfig.priorMean),
+          priorMean: safeDouble(mp['prior_mean'], AlgoConfig.priorMean),
+          priorStd: safeDouble(mp['prior_std'], AlgoConfig.priorStd),
+          priorWeight: safeDouble(mp['prior_weight'], 0.5),
+          updatedAt: mp['updated_at']?.toString() ?? nowUtc,
         );
       }
     }
 
     // Read daily_journal first so daily_journal wins per date over legacy mood_note.
+    int truncatedJournalCount = 0;
     final journalsByDate = <String, _LegacyJournalRow>{};
     if (_tableExistsSync(legacyDb, 'daily_journal')) {
       final journalRows = legacyDb.select(
@@ -518,17 +756,26 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         <Object?>[userId],
       );
       for (final row in journalRows) {
-        final recordDate = (row['record_date'] as String);
-        final rawNote = row['note'] as String?;
+        final recordDate = _normalizeRequiredDate(
+          row['record_date'],
+          table: 'daily_journal',
+          column: 'record_date',
+        );
+        final rawNote = row['note']?.toString();
         if (rawNote == null || rawNote.trim().isEmpty) {
           continue;
+        }
+        final bool wasTruncated =
+            rawNote.runes.length > DailyJournal.maxCodePoints;
+        if (wasTruncated) {
+          truncatedJournalCount++;
         }
         final note = _truncateToMaxCodePoints(
           rawNote,
           DailyJournal.maxCodePoints,
         );
-        final createdAt = (row['created_at'] as String?) ?? nowUtc;
-        final updatedAt = (row['updated_at'] as String?) ?? nowUtc;
+        final createdAt = row['created_at']?.toString() ?? nowUtc;
+        final updatedAt = row['updated_at']?.toString() ?? nowUtc;
         journalsByDate[recordDate] = _LegacyJournalRow(
           recordDate: recordDate,
           note: note,
@@ -550,20 +797,33 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
       );
       final seenDates = <String, int>{};
       for (final row in dailyRows) {
-        final recordDate = (row['record_date'] as String);
+        final recordDate = _normalizeRequiredDate(
+          row['record_date'],
+          table: 'daily_records',
+          column: 'record_date',
+        );
         final painRaw = row['pain_present'];
         final painPresent = painRaw == 1 || painRaw == true;
         final painLevelRaw = row['pain_level'];
         final int? painLevel =
             painPresent && painLevelRaw is num ? painLevelRaw.toInt() : null;
-        final flowLevel = (row['flow_level'] as num).toInt();
-        final moodLevel = (row['mood_level'] as num).toInt();
+        final flowRaw = row['flow_level'];
+        final moodRaw = row['mood_level'];
+        if (flowRaw is! num || moodRaw is! num) {
+          throw const DomainError(
+            code: DomainErrorCode.legacyMigrationFailed,
+            message: 'Invalid numeric values in legacy daily_records.',
+            field: 'daily_records',
+          );
+        }
+        final flowLevel = flowRaw.toInt();
+        final moodLevel = moodRaw.toInt();
         final moodTagsList = hasMoodTags
-            ? DailyRecordGate.decodeMoodTags(row['mood_tags'] as String?)
+            ? DailyRecordGate.decodeMoodTags(row['mood_tags']?.toString())
             : const <String>[];
         final moodTagsJson = DailyRecordGate.encodeMoodTags(moodTagsList);
-        final createdAt = (row['created_at'] as String?) ?? nowUtc;
-        final updatedAt = (row['updated_at'] as String?) ?? nowUtc;
+        final createdAt = row['created_at']?.toString() ?? nowUtc;
+        final updatedAt = row['updated_at']?.toString() ?? nowUtc;
 
         final record = _LegacyDailyRecordRow(
           recordDate: recordDate,
@@ -586,8 +846,11 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
 
         // Legacy daily_records.mood_note fallback (daily_journal wins per date).
         if (hasMoodNote && !journalsByDate.containsKey(recordDate)) {
-          final moodNote = row['mood_note'] as String?;
+          final moodNote = row['mood_note']?.toString();
           if (moodNote != null && moodNote.trim().isNotEmpty) {
+            if (moodNote.runes.length > DailyJournal.maxCodePoints) {
+              truncatedJournalCount++;
+            }
             journalsByDate[recordDate] = _LegacyJournalRow(
               recordDate: recordDate,
               note: _truncateToMaxCodePoints(
@@ -615,10 +878,16 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
       modelParams: modelParams,
       dailyRecords: dailyRecords,
       journals: journals,
+      truncatedJournalCount: truncatedJournalCount,
     );
   }
 
-  static void _writeSnapshotSync(Database raw, _LegacySnapshot snapshot) {
+  static void _writeSnapshotSync(
+    Database raw,
+    _LegacySnapshot snapshot, {
+    required String markerId,
+    required String nowUtc,
+  }) {
     raw.execute(
       'INSERT INTO profile (id, nickname, birthday, weight_kg, created_at, updated_at) '
       'VALUES (1, ?, ?, ?, ?, ?);',
@@ -630,6 +899,24 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         snapshot.profile.updatedAt,
       ],
     );
+
+    // Mirror valid legacy profile weight into weight_logs (`DBM-018`).
+    final double? weightKg = snapshot.profile.weightKg;
+    if (weightKg != null &&
+        weightKg >= WeightLog.minWeightKg &&
+        weightKg <= WeightLog.maxWeightKg) {
+      final CalendarDate createdDate =
+          PyMath.parseDateFromIsoFormat(snapshot.profile.createdAt) ??
+              PyMath.parseDateFromIsoFormat(nowUtc) ??
+              CalendarDate(1970, 1, 1);
+      raw.execute(
+        'INSERT INTO weight_logs (recorded_date, weight_kg, created_at) '
+        'VALUES (?, ?, ?) '
+        'ON CONFLICT(recorded_date) DO UPDATE SET '
+        'weight_kg = excluded.weight_kg, created_at = excluded.created_at;',
+        <Object?>[createdDate.toIso(), weightKg, snapshot.profile.createdAt],
+      );
+    }
 
     for (final c in snapshot.cycles) {
       raw.execute(
@@ -713,12 +1000,20 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         <Object?>[j.recordDate, j.note, j.createdAt, j.updatedAt],
       );
     }
+
+    SchemaV3.upsertMetaEpoch(
+      raw,
+      metaEpoch: 1,
+      migrationMarkerId: markerId,
+      updatedAtUtc: nowUtc,
+    );
   }
 
   static void _verifyQuickCheckAndParitySync(
     Database raw,
-    _LegacySnapshot snapshot,
-  ) {
+    _LegacySnapshot snapshot, {
+    required String expectedMarkerId,
+  }) {
     final quickRows = raw.select('PRAGMA quick_check;');
     if (quickRows.length != 1 || quickRows.first.values.first != 'ok') {
       throw const DomainError(
@@ -746,6 +1041,14 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
               'expected ${entry.value}, got $actual.',
         );
       }
+    }
+
+    final VaultSecurityState sec = SchemaV3.readSecurityState(raw);
+    if (sec.migrationMarkerId != expectedMarkerId) {
+      throw const DomainError(
+        code: DomainErrorCode.legacyMigrationFailed,
+        message: 'Staged encrypted DB migration marker mismatch.',
+      );
     }
   }
 
@@ -779,11 +1082,13 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
     SecureFileOps.zeroOverwriteAndDeleteSync(legacyDbPath);
     SecureFileOps.zeroOverwriteAndDeleteSync('$legacyDbPath-wal');
     SecureFileOps.zeroOverwriteAndDeleteSync('$legacyDbPath-shm');
+    SecureFileOps.zeroOverwriteAndDeleteSync('$legacyDbPath-journal');
   }
 
   static void _deleteSidecarsOnlySync(String dbPath) {
     SecureFileOps.zeroOverwriteAndDeleteSync('$dbPath-wal');
     SecureFileOps.zeroOverwriteAndDeleteSync('$dbPath-shm');
+    SecureFileOps.zeroOverwriteAndDeleteSync('$dbPath-journal');
   }
 
   static void _deleteDbAndSidecarsSync(String dbPath) {
@@ -940,6 +1245,7 @@ final class _LegacySnapshot {
   final _LegacyModelParamsRow modelParams;
   final List<_LegacyDailyRecordRow> dailyRecords;
   final List<_LegacyJournalRow> journals;
+  final int truncatedJournalCount;
 
   const _LegacySnapshot({
     required this.profile,
@@ -948,5 +1254,6 @@ final class _LegacySnapshot {
     required this.modelParams,
     required this.dailyRecords,
     required this.journals,
+    required this.truncatedJournalCount,
   });
 }

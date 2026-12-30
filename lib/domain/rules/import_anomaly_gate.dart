@@ -140,19 +140,12 @@ abstract final class ImportAnomalyGate {
     final anomalies = <ImportAnomaly>[];
 
     for (final entry in calendar.entries) {
-      final row = entry.row;
-      final providedDays = _strictDoubleOrNull(row['period_days']);
       final cycleLength =
           _effectiveCycleLength(entry, calendar.derivedLength);
-      final double? periodDays;
-      if (providedDays != null) {
-        periodDays = providedDays;
-      } else if (entry.start != null && entry.end != null) {
-        periodDays = (PyMath.daysBetween(entry.start!, entry.end!) + 1)
-            .toDouble();
-      } else {
-        periodDays = null;
-      }
+      // Always compute period_days from actual dates; ignore forged fields (BKR-008).
+      final double? periodDays = (entry.start != null && entry.end != null)
+          ? (PyMath.daysBetween(entry.start!, entry.end!) + 1).toDouble()
+          : null;
 
       final label = entry.start?.toIso() ?? '#${entry.idx + 1}';
 
@@ -315,18 +308,13 @@ abstract final class ImportAnomalyGate {
     );
   }
 
+  // Always derive cycle length from chronological period_start dates so
+  // untrusted/forged cycle_length values in backup files cannot bypass G1/G3 (BKR-008).
   static double? _effectiveCycleLength(
     _GateEntry entry,
     Map<int, double> derivedLength,
   ) =>
-      _strictDoubleOrNull(entry.row['cycle_length']) ?? derivedLength[entry.idx];
-
-  static double? _strictDoubleOrNull(Object? raw) {
-    if (raw is num && raw.isFinite) {
-      return raw.toDouble();
-    }
-    return null;
-  }
+      derivedLength[entry.idx];
 
   static String _pyDays(double value) => PyMath.fixedFormat(value, 0);
 

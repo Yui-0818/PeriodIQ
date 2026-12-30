@@ -11,6 +11,7 @@ body.piq-shell{--shell-h:44px;--shell-spring:cubic-bezier(.34,1.56,.64,1);--rail
 @media (max-width:879px){body.piq-shell{--rail-w:74px;--rail-ax:37px;--rail-cw:62px;--rail-m:6px;--x-row:54px}}
 body.piq-shell #app{padding-top:var(--shell-h)}
 body.piq-shell #pg-auth .auth-wrap{padding-top:var(--shell-h)}
+body.piq-shell #corrupt-banner{top:calc(var(--shell-h,44px) + max(14px,var(--sai-top,14px)))}
 body.piq-shell #app .page{min-height:calc(100dvh - var(--shell-h));padding-left:var(--rail-w)}
 body.piq-shell #app .page.leaving,body.piq-shell #app .page.entering{top:var(--shell-h);min-height:0}
 body.piq-shell #app .pgi{max-width:var(--x-stage-w);margin-inline:auto}
@@ -60,7 +61,7 @@ body.piq-shell #app-titlebar .titlebar-mark svg{display:block;width:100%;height:
 body.piq-shell #app-titlebar:hover .titlebar-mark svg{filter:drop-shadow(0 0 6px rgba(var(--hl),.75))}
 body.piq-shell #app-titlebar .titlebar-product{flex:none;font-size:12.5px;font-weight:700;line-height:1;letter-spacing:.045em;white-space:nowrap;opacity:.88;text-shadow:0 0 14px rgba(var(--bg),.55);transition:opacity .45s var(--e)}
 body.piq-shell #app-titlebar .titlebar-sep{flex:none;display:block;width:1px;height:14px;margin:0 12px;background:linear-gradient(rgba(var(--ink),0),rgba(var(--ink),.45),rgba(var(--ink),0))}
-body.piq-shell #app-titlebar .titlebar-page{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:600;line-height:1.4;letter-spacing:.06em;opacity:.62;text-shadow:0 0 14px rgba(var(--bg),.55);transition:opacity .45s var(--e)}
+body.piq-shell #app-titlebar .titlebar-page{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:var(--fw-semi);line-height:1.4;letter-spacing:.06em;opacity:.62;text-shadow:0 0 14px rgba(var(--bg),.55);transition:opacity .45s var(--e)}
 body.piq-shell #app-titlebar:hover .titlebar-product{opacity:1}
 body.piq-shell #app-titlebar:hover .titlebar-page{opacity:.86}
 

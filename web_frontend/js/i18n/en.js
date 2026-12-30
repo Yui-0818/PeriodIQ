@@ -1012,5 +1012,24 @@ const I18N_EN = {
   'ppg.resultRejected': 'Please retry',
   'ppg.permDenied': 'No camera access',
   'ppg.thermalCutoff': 'Safety limit reached',
-  'ppg.disclaimer': 'Personal statistical trend reference only; not medical diagnosis.'
+  'ppg.disclaimer': 'Personal statistical trend reference only; not medical diagnosis.',
+
+  // ---- M6 additions (no hardcoded CSS/canvas literals & licenses drawer)
+  'hist.nowTag': 'Now',
+  'hist.closedOnNoLen': 'Ended {d}',
+  'ins.confReasonZero': 'No complete cycles yet',
+  'ins.confReasonOne': '1 complete cycle · spread needs 2+',
+  'you.stateOn': 'On',
+  'you.stateOff': 'Off',
+  'you.licBtn': 'Open-source notices',
+  'you.licTitle': 'Open-source notices',
+  'you.licLoading': 'Loading notices…',
+  'you.licLoadFail': 'Unable to load notices.',
+  'tra.unusualTitle': 'Unusual entries',
+  'tra.importedTitle': 'Imported',
+  'tra.importedWeight': '{n} weight logs',
+  'tra.importedSignals': '{n} signals',
+  'tra.stepFormat': 'Format',
+  'tra.stepFile': 'File',
+  'tra.stepConfirm': 'Confirm'
 };

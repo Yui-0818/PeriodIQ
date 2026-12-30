@@ -88,7 +88,7 @@ void main() {
       expect(src, contains('globalThis.PIQCore'));
     });
 
-    test('v4.1.0 api.domain.js wires all 10 new RPC methods and extended prefs/profile/cycles', () {
+    test('v4.1 api.domain.js wires all 10 new RPC methods and extended prefs/profile/cycles', () {
       final String src = readRepoFile('web_frontend/js/core/api.domain.js');
       for (final String method in const <String>[
         "'cycles.setDisruptors'",
@@ -111,7 +111,7 @@ void main() {
       expect(src, contains('disruptorFlags'));
     });
 
-    test('v4.1.0 ppg.js binds all 3 PPG events, supports visibility pause, and stays strict monochrome', () {
+    test('v4.1 ppg.js binds all 3 PPG events, supports visibility pause, and stays strict monochrome', () {
       final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
       expect(ppgJs, contains("'ppg:sample'"));
       expect(ppgJs, contains("'ppg:result'"));
@@ -131,7 +131,7 @@ void main() {
           reason: 'PPG CSS must not contain chromatic color keywords');
     });
 
-    test('v4.1.0 app.js scrubOnLock synchronously scrubs PPG, TZ banner, mucus, disruptors, and S1', () {
+    test('v4.1 app.js scrubOnLock synchronously scrubs PPG, TZ banner, mucus, disruptors, and S1', () {
       final String appJs = readRepoFile('web_frontend/js/core/app.js');
       expect(appJs, contains('core.ppg.scrub()'));
       expect(appJs, contains("getElementById('tz-banner')"));
@@ -142,9 +142,16 @@ void main() {
       expect(appJs, contains("querySelectorAll('[data-s1-days], [data-s1-reg]')"));
     });
 
-    test('v4.1.0 platform.js tracks supportsPpg and web_frontend stays free of height_cm/bmi/remote URLs', () {
+    test('v4.1 platform.js tracks supportsPpg and web_frontend stays free of height_cm/bmi/remote URLs', () {
       final String plat = readRepoFile('web_frontend/js/core/platform.js');
       expect(plat, contains('supportsPpg'));
+
+      final String pubspecSrc = readRepoFile('pubspec.yaml');
+      final Match? verMatch =
+          RegExp(r'^version:\s*([^\s#]+)', multiLine: true).firstMatch(pubspecSrc);
+      final String versionName =
+          verMatch == null ? '' : verMatch.group(1)!.trim().split('+').first;
+      expect(versionName, isNotEmpty);
 
       for (final String rel in const <String>[
         'web_frontend/index.html',
@@ -163,12 +170,12 @@ void main() {
         final String stripped = content.replaceAll('http://www.w3.org/2000/svg', '');
         expect(RegExp(r'https?://', caseSensitive: false).hasMatch(stripped), isFalse,
             reason: '$rel must not contain remote URLs');
-        expect(content, isNot(contains('4.1.0')),
-            reason: '$rel must not contain hardcoded literal version 4.1.0');
+        expect(content, isNot(contains(versionName)),
+            reason: '$rel must not contain hardcoded literal version $versionName');
       }
     });
 
-    test('v4.1.0 Round 1 fixes: requesting phase in ppg.js, hydrate on updateProfile, overdue CTA cycle start', () {
+    test('v4.1 Round 1 fixes: requesting phase in ppg.js, hydrate on updateProfile, overdue CTA cycle start', () {
       final String ppgJs = readRepoFile('web_frontend/js/core/ppg.js');
       expect(ppgJs, contains("phase = 'requesting'"));
       expect(ppgJs, contains('r.data.started !== true'));
@@ -176,7 +183,9 @@ void main() {
       final String apiDomain = readRepoFile('web_frontend/js/core/api.domain.js');
       final int updStart = apiDomain.indexOf('updateProfile: function');
       expect(updStart, greaterThanOrEqualTo(0));
-      final String updSlice = apiDomain.substring(updStart, updStart + 360);
+      final int updEnd = apiDomain.indexOf('profile: function', updStart);
+      expect(updEnd, greaterThan(updStart));
+      final String updSlice = apiDomain.substring(updStart, updEnd);
       expect(updSlice, contains('A.hydrate()'));
       expect(updSlice, contains("core.commit('api')"));
 
@@ -185,7 +194,7 @@ void main() {
       expect(todayJs, contains('core.warpToDate(c ? c.s : core.m.TODAY'));
     });
 
-    test('v4.1.0 Polish Sprint contracts: Calendar workspace, Today-only mucus, orbital S1, Insights traceDiagnostics, clean You Zone 01/05', () {
+    test('v4.1 Polish Sprint contracts: Calendar workspace, Today-only mucus, orbital S1, Insights traceDiagnostics, clean You Zone 01/05', () {
       final String todayCss = readRepoFile('web_frontend/css/today.css');
       expect(todayCss, contains('grid-area:tz'));
       expect(todayCss, isNot(contains('.tz-banner{position:fixed')));
@@ -250,7 +259,7 @@ void main() {
       expect(appJs, contains("getElementById('x-trace-body')"));
     });
 
-    test('v4.1.0 Monochrome Optical PPG Viewfinder (A1), Today Companion Star-Pill (A2), and Mobile Glass Perf Parity', () {
+    test('v4.1 Monochrome Optical PPG Viewfinder (A1), Today Companion Star-Pill (A2), and Mobile Glass Perf Parity', () {
       final String html = readRepoFile('web_frontend/index.html');
 
       // A2: #ppg-trigger sits inside #comp-arc (#ppg-entry-wrap) after #sw and before .grid.
@@ -307,7 +316,7 @@ void main() {
           .hasMatch(ppgCss), isFalse);
     });
 
-    test('v4.1.0 PPG Visual Choreography: 心率观测 copy, 64x64 clarity, aligning/measuring stages, and graceful dismiss vs sync scrub', () {
+    test('v4.1 PPG Visual Choreography: 心率观测 copy, 64x64 clarity, aligning/measuring stages, and graceful dismiss vs sync scrub', () {
       final String zh = readRepoFile('web_frontend/js/i18n/zh-CN.js');
       final String en = readRepoFile('web_frontend/js/i18n/en.js');
       final String es = readRepoFile('web_frontend/js/i18n/es.js');
@@ -359,12 +368,14 @@ void main() {
           reason: 'Hardware back must invoke graceful core.ppg.dismiss()');
       final int scrubIdx = appJs.indexOf('const scrubOnLock = function scrubOnLock');
       expect(scrubIdx, greaterThan(0));
-      final String scrubSlice = appJs.substring(scrubIdx, scrubIdx + 1600);
+      final int scrubEnd = appJs.indexOf("PIQCore.onEvent('vault:locked'", scrubIdx);
+      expect(scrubEnd, greaterThan(scrubIdx));
+      final String scrubSlice = appJs.substring(scrubIdx, scrubEnd);
       expect(scrubSlice, contains('core.ppg.scrub()'),
           reason: 'vault:locked scrubOnLock must keep synchronous core.ppg.scrub()');
     });
 
-    test('v4.1.0 Insights Unified Observatory (#ins-obs-sec) & Bare Hairline Pulse (#ins-rhr-sec): on-demand visibility, monochrome chart, lock scrub, and CSS size gate', () {
+    test('v4.1 Insights Unified Observatory (#ins-obs-sec) & Bare Hairline Pulse (#ins-rhr-sec): on-demand visibility, monochrome chart, lock scrub, and CSS size gate', () {
       final String html = readRepoFile('web_frontend/index.html');
       final int insIdx = html.indexOf('id="pg-ins"');
       final int obsSecIdx = html.indexOf('id="ins-obs-sec"', insIdx);
@@ -473,7 +484,7 @@ void main() {
           reason: 'insights.css must stay strictly monochrome (no hex colors)');
     });
 
-    test('v4.1.0 Aesthetic & Unhurried Motion Invariants: .piq-callout, symmetric curves, Companion Arc, and Calendar alignment', () {
+    test('v4.1 Aesthetic & Unhurried Motion Invariants: .piq-callout, symmetric curves, Companion Arc, and Calendar alignment', () {
       final String motionJs = readRepoFile('web_frontend/js/core/motion.js');
       expect(motionJs, contains('const MIN_OPEN_MS = 440;'));
       expect(motionJs, contains('const MIN_CLOSE_MS = 380;'));
@@ -538,7 +549,7 @@ void main() {
       }
     });
 
-    test('v4.1.0 Final Polish, Edge-to-Edge, Deduplication & Zero-Loss 120Hz Fluency Guards', () {
+    test('v4.1 Final Polish, Edge-to-Edge, Deduplication & Zero-Loss 120Hz Fluency Guards', () {
       // Android Edge-to-Edge: MainActivity sets transparent system bars across all API levels (incl. API 35+).
       final String mainAct = readRepoFile(
         'android/app/src/main/kotlin/io/github/yui0818/periodiq/MainActivity.kt',
@@ -585,7 +596,7 @@ void main() {
       expect(ringJs, contains('ringPts'));
     });
 
-    test('v4.1.0 Motion, Reflow & Editorial Copy Refinement (Pillars 1-5)', () {
+    test('v4.1 Motion, Reflow & Editorial Copy Refinement (Pillars 1-5)', () {
       final String html = readRepoFile('web_frontend/index.html');
       final int cwIdx = html.indexOf('id="cw"');
       final int beamIdx = html.indexOf('id="obs-beam"', cwIdx);

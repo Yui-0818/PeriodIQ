@@ -35,6 +35,9 @@ final class LegacyV3PasswordVerifier {
     required String passphrase,
     required String storedHash,
   }) async {
+    if (storedHash != storedHash.trim()) {
+      return false;
+    }
     final parts = storedHash.split(r'$');
     if (parts.length != 4) {
       return false;
@@ -62,6 +65,12 @@ final class LegacyV3PasswordVerifier {
     final salt = _decodeHexStrict(saltHex);
     final expected = _decodeHexStrict(hashHex);
     if (salt == null || expected == null) {
+      if (salt != null) {
+        VaultCryptoIsolate.zeroFill(salt);
+      }
+      if (expected != null) {
+        VaultCryptoIsolate.zeroFill(expected);
+      }
       return false;
     }
 
@@ -80,6 +89,7 @@ final class LegacyV3PasswordVerifier {
       if (actual != null) {
         VaultCryptoIsolate.zeroFill(actual);
       }
+      VaultCryptoIsolate.zeroFill(salt);
       VaultCryptoIsolate.zeroFill(expected);
     }
   }

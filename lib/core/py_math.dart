@@ -20,11 +20,13 @@ abstract final class PyMath {
   /// Python `round(value, digits)`: exact binary HALF_EVEN rounding.
   ///
   /// Supports `digits >= 0` and negative `digits` (e.g. `-1`, `-2`).
-  /// Throws [ArgumentError] on `NaN`, `Infinity`, or `-Infinity`.
+  /// Preserves the IEEE-754 `-0.0` sign bit matching Python 3.14 (`AL1-011`).
+  /// Throws [ArgumentError] on `NaN`, `Infinity`, or `-Infinity`, and
+  /// [RangeError] if rounding overflows IEEE-754 binary64 (e.g. `maxFinite` at `-308`).
   static double roundTo(double value, int digits) {
     _requireFinite(value);
     if (value == 0.0) {
-      return 0.0;
+      return value;
     }
 
     final exact = _ExactDecimal.fromDouble(value);
@@ -32,37 +34,48 @@ abstract final class PyMath {
       return value;
     }
     if (digits < -_maxFiniteDoubleDecimalDigits) {
-      return 0.0;
+      return exact.negative ? -0.0 : 0.0;
     }
 
     final rounded = _roundUnscaled(exact, digits);
     if (rounded.unscaled == BigInt.zero) {
-      return 0.0;
+      return exact.negative ? -0.0 : 0.0;
     }
 
     final sign = rounded.negative ? '-' : '';
     final formatted = digits == 0
         ? '$sign${rounded.unscaled}'
         : '$sign${rounded.unscaled}e${-digits}';
-    return double.parse(formatted);
+    final parsed = double.parse(formatted);
+    if (!parsed.isFinite) {
+      throw RangeError.value(
+        value,
+        'value',
+        'Rounded value overflows IEEE-754 binary64',
+      );
+    }
+    return parsed;
   }
 
   /// Python `f"{value:.{digits}f}"`: exact binary HALF_EVEN fixed-point format.
   ///
-  /// Throws [ArgumentError] on non-finite [value] or negative [digits].
+  /// Preserves the `-` sign on `-0.0` and negative values rounding to zero (`AL1-011`).
+  /// Throws [ArgumentError] on non-finite [value] or [RangeError] on negative [digits].
   static String fixedFormat(double value, int digits) {
     _requireFinite(value);
     if (digits < 0) {
       throw RangeError.value(digits, 'digits', 'Must be non-negative');
     }
     if (value == 0.0) {
-      return digits == 0 ? '0' : '0.${'0' * digits}';
+      final sign = value.isNegative ? '-' : '';
+      return digits == 0 ? '${sign}0' : '${sign}0.${'0' * digits}';
     }
 
     final exact = _ExactDecimal.fromDouble(value);
     final rounded = _roundUnscaled(exact, digits);
     if (rounded.unscaled == BigInt.zero) {
-      return digits == 0 ? '0' : '0.${'0' * digits}';
+      final sign = exact.negative ? '-' : '';
+      return digits == 0 ? '${sign}0' : '${sign}0.${'0' * digits}';
     }
 
     final sign = rounded.negative ? '-' : '';
@@ -80,6 +93,7 @@ abstract final class PyMath {
   /// Python `f"{value:g}"` (`%.6g` by default): [sigDigits] significant digits
   /// with HALF_EVEN rounding and stripped trailing zeros.
   ///
+  /// Preserves `-0` for `-0.0` (`AL1-011`).
   /// Switches to scientific notation (`e+XX` / `e-XX`, minimum 2-digit exponent)
   /// when the base-10 exponent satisfies `exp <= -5 || exp >= sigDigits`.
   static String generalFormat(
@@ -91,7 +105,7 @@ abstract final class PyMath {
       throw RangeError.value(sigDigits, 'sigDigits', 'Must be at least 1');
     }
     if (value == 0.0) {
-      return '0';
+      return value.isNegative ? '-0' : '0';
     }
 
     final exact = _ExactDecimal.fromDouble(value);
@@ -180,19 +194,30 @@ abstract final class PyMath {
   static int intRound(double value) => roundHalfEven(value);
 
   /// Python `statistics.median`: arithmetic mean of the two middle elements for
-  /// even-length lists, middle element for odd-length lists, `double.nan` when empty.
+  /// even-length lists, middle element for odd-length lists, `double.nan` when empty
+  /// or when any element is `NaN` (`AL1-014`). Overflow-safe for huge magnitudes.
   ///
   /// Does not mutate [values].
   static double median(List<double> values) {
     if (values.isEmpty) {
       return double.nan;
     }
+    for (var i = 0; i < values.length; i++) {
+      if (values[i].isNaN) {
+        return double.nan;
+      }
+    }
     final sorted = List<double>.of(values)..sort();
     final mid = sorted.length ~/ 2;
     if (sorted.length.isOdd) {
       return sorted[mid];
     }
-    return (sorted[mid - 1] + sorted[mid]) / 2.0;
+    final a = sorted[mid - 1];
+    final b = sorted[mid];
+    if (a.abs() > 1e307 || b.abs() > 1e307) {
+      return (a * 0.5) + (b * 0.5);
+    }
+    return (a + b) / 2.0;
   }
 
   /// Unicode scalar code point count (`text.runes.length`), matching Python `len(str)`.
@@ -290,7 +315,7 @@ final class _ExactDecimal {
 
     if (expBits == 0 && frac == BigInt.zero) {
       return _ExactDecimal(
-        negative: false,
+        negative: negative,
         unscaled: BigInt.zero,
         scale: 0,
       );

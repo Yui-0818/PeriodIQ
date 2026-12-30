@@ -70,23 +70,51 @@ final class AndroidTiltSensorService implements TiltSensorService {
     const StandardMethodCodec codec = StandardMethodCodec();
     late final StreamController<TiltSample> controller;
     bool nativeListening = false;
+    bool cancelled = false;
+
+    Future<void> invokeNativeCancel() async {
+      try {
+        await _methodChannel.invokeMethod<void>('cancel');
+      } on MissingPluginException {
+        // Tolerated when host detaches during teardown.
+      } on PlatformException {
+        // Tolerated when host detaches during teardown.
+      }
+    }
 
     controller = StreamController<TiltSample>(
       onListen: () async {
+        if (cancelled || controller.isClosed) {
+          return;
+        }
         final BinaryMessenger messenger =
             ServicesBinding.instance.defaultBinaryMessenger;
         messenger.setMessageHandler(_channelName, (ByteData? reply) async {
-          if (reply == null || controller.isClosed) {
+          if (reply == null || cancelled || controller.isClosed) {
             return null;
           }
           try {
             final Object? decoded = codec.decodeEnvelope(reply);
             if (decoded is List && decoded.length >= 2) {
-              final double x =
-                  ((decoded[0] as num?)?.toDouble() ?? 0.0).clamp(-1.0, 1.0);
-              final double y =
-                  ((decoded[1] as num?)?.toDouble() ?? 0.0).clamp(-1.0, 1.0);
-              controller.add(TiltSample(x, y));
+              final double rawX = (decoded[0] as num?)?.toDouble() ?? 0.0;
+              final double rawY = (decoded[1] as num?)?.toDouble() ?? 0.0;
+              if (rawX.isFinite && rawY.isFinite) {
+                controller.add(
+                  TiltSample(rawX.clamp(-1.0, 1.0), rawY.clamp(-1.0, 1.0)),
+                );
+              }
+            }
+          } on PlatformException catch (error, stackTrace) {
+            // Stop streaming and release hardware listener on native error envelope (`AND-003`).
+            cancelled = true;
+            messenger.setMessageHandler(_channelName, null);
+            if (nativeListening) {
+              nativeListening = false;
+              unawaited(invokeNativeCancel());
+            }
+            if (!controller.isClosed) {
+              controller.addError(error, stackTrace);
+              unawaited(controller.close());
             }
           } catch (_) {
             // Malformed sensor frame is ignored safely.
@@ -95,6 +123,12 @@ final class AndroidTiltSensorService implements TiltSensorService {
         });
         try {
           await _methodChannel.invokeMethod<void>('listen');
+          if (cancelled || controller.isClosed) {
+            // Cancelled while `listen` was in flight: immediately release sensor (`AND-003`).
+            messenger.setMessageHandler(_channelName, null);
+            await invokeNativeCancel();
+            return;
+          }
           nativeListening = true;
         } on MissingPluginException {
           messenger.setMessageHandler(_channelName, null);
@@ -103,18 +137,13 @@ final class AndroidTiltSensorService implements TiltSensorService {
         }
       },
       onCancel: () async {
+        cancelled = true;
         final BinaryMessenger messenger =
             ServicesBinding.instance.defaultBinaryMessenger;
         messenger.setMessageHandler(_channelName, null);
         if (nativeListening) {
           nativeListening = false;
-          try {
-            await _methodChannel.invokeMethod<void>('cancel');
-          } on MissingPluginException {
-            // Tolerated when host detaches during teardown.
-          } on PlatformException {
-            // Tolerated when host detaches during teardown.
-          }
+          await invokeNativeCancel();
         }
         if (!controller.isClosed) {
           await controller.close();

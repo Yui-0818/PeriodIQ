@@ -18,8 +18,9 @@ function boot_today(core, PG) {
     );
   };
 
-  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches,
-    rnd = (i, k = 1) => {
+  const mqReduce = matchMedia('(prefers-reduced-motion:reduce)');
+  let reduce = mqReduce.matches;
+  const rnd = (i, k = 1) => {
       const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
       return x - Math.floor(x);
     };
@@ -724,6 +725,12 @@ function boot_today(core, PG) {
   state.SG = SG;
   state.fxS = fxS;
   state.reduce = reduce;
+  if (mqReduce.addEventListener) {
+    mqReduce.addEventListener('change', e => {
+      reduce = e.matches;
+      state.reduce = reduce;
+    });
+  }
   state.rnd = rnd;
   state.dt = dt;
   state.sr = null;
@@ -1300,8 +1307,9 @@ function boot_today(core, PG) {
       for (let k = 1; k < st.length; k++) rows.push([st[k - 1], st[k] - st[k - 1], 0]);
       rows.splice(0, Math.max(0, rows.length - 6));
       rows.push([c.s, len == null ? cd : len, 1]);
-      const ls = rows.filter(r => !r[2]).map(r => r[1]),
-        all = ls.concat(len == null ? [] : [len]);
+      const validLs = rows.filter(r => !r[2] && r[1] >= 7 && r[1] <= 90).map(r => r[1]),
+        all = validLs.concat(len != null && len >= 7 && len <= 90 ? [len] : []),
+        barPct = v => Math.min(100, Math.max(0, (v / 35) * 100)).toFixed(1) + '%';
       let av = 28;
       if (!all.length) {
         $('#c3t').textContent = t('today.firstOpen');
@@ -1315,12 +1323,12 @@ function boot_today(core, PG) {
       }
       $('#hist').setAttribute('role', 'group');
       $('#hist').setAttribute('aria-label', $('#c3t').textContent + '. ' + $('#c3s').textContent);
-      $('#hist').style.setProperty('--avg', all.length ? ((av / 35) * 100).toFixed(1) + '%' : '-10%');
+      $('#hist').style.setProperty('--avg', all.length ? barPct(av) : '-10%');
       $('#hist').innerHTML = rows
         .map(
           ([s, n, cu], i) =>
             `<div class="row" style="--i:${i}"><span>${core.i18n.date(s, md)}</span><div class="trk"><div class="bar">${
-              cu ? (pw ? `<u style="width:${(n / 35) * 100}%"></u>` : '') + `<i style="width:${(cd / 35) * 100}%"></i>` : `<i style="width:${(n / 35) * 100}%"></i>`
+              cu ? (pw ? `<u style="width:${barPct(n)}"></u>` : '') + `<i style="width:${barPct(cd)}"></i>` : `<i style="width:${barPct(n)}"></i>`
             }</div></div><b>${n}${cu ? (pw ? '*' : '+') : ''}</b></div>`
         )
         .join('');
@@ -1359,6 +1367,35 @@ function boot_today(core, PG) {
     } else ticks();
     state.scrollY = 0;
     rectDirty = true;
+  }
+
+  function scrubLock() {
+    fxq.length = 0;
+    mode = 0;
+    state.m = 0;
+    v = 0;
+    focus = null;
+    ['#ttl', '#sub', '#hsub', '#nw', '#c1t', '#c1s', '#c1e', '#c2t', '#c2s', '#c3t', '#c3s', '#hist', '#fw', '#tk', '#k2-ov-span', '#k2-ov-peak', '#k2-ov-sigma', '#k2-ov-conf'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.textContent = '';
+    });
+    ['#home', '#tk', '#fw', '#hist', '#today-log-btn', '#ppg-trigger'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.removeAttribute('aria-label');
+    });
+    [sky, B, F].forEach(c => {
+      if (c && c.getContext) {
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, c.width, c.height);
+        }
+      }
+    });
+    resetView();
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('today', scrubLock);
   }
 
   return {

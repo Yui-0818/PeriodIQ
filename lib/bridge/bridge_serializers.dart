@@ -94,12 +94,12 @@ VaultProfile parseVaultProfileUpdate(
     final Object? rawWeight = params['weightKg'];
     if (rawWeight == null) {
       weightKg = null;
-    } else if (rawWeight is num) {
+    } else if (rawWeight is num && rawWeight.isFinite && rawWeight > 0) {
       weightKg = rawWeight.toDouble();
     } else {
       throw const DomainError(
         code: DomainErrorCode.validationError,
-        message: 'weightKg must be a number or null.',
+        message: 'weightKg must be a positive finite number or null.',
         field: 'weight_kg',
       );
     }

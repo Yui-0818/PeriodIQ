@@ -9,7 +9,6 @@ import 'dart:typed_data';
 
 import 'package:periodiq/core/calendar_date.dart';
 import 'package:periodiq/core/py_math.dart';
-import 'package:periodiq/core/sha256_pure.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/adaptive_model_state.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/adaptive_v2_engine.dart';
 import 'package:periodiq/domain/algo/adaptive_v2/cusum_hawkins.dart';
@@ -30,6 +29,7 @@ import 'package:periodiq/domain/algo/v2/multimodal_fusion.dart';
 import 'package:periodiq/domain/entities/cycle.dart';
 import 'package:periodiq/domain/entities/cycle_signal.dart';
 import 'package:periodiq/domain/entities/daily_record.dart';
+import 'package:periodiq/domain/entities/ovulation_window.dart';
 import 'package:periodiq/domain/entities/weight_log.dart';
 
 /// Configuration for the PeriodIQ v2.0.0 / App v4.1.0 Dual-Regime Multi-Modal Engine.
@@ -73,34 +73,138 @@ final class V2DualRegimeConfig {
       );
 }
 
-/// Parses a `calibrator_v2.json` payload into a pure-Dart [CalibrationCqr].
+/// Parses a `calibrator_v2.json` payload into a validated pure-Dart [CalibrationCqr].
 CalibrationCqr parseCalibratorV2Json(String rawJson) {
-  final d = jsonDecode(rawJson) as Map<String, Object?>;
-  final bList = (d['buckets'] as List<Object?>).map((Object? item) {
-    final m = item as Map<String, Object?>;
-    return CalibrationBucket(
-      center: (m['center'] as num).toDouble(),
-      cScale: (m['c_scale'] as num).toDouble(),
-      qLo: (m['q_lo'] as num).toDouble(),
-      qHi: (m['q_hi'] as num).toDouble(),
+  if (rawJson.length > kDefaultMaxManifestBytes) {
+    throw PiqbVerificationException(
+      'calibrator_size_out_of_bounds',
+      'calibrator JSON size ${rawJson.length} > $kDefaultMaxManifestBytes',
     );
-  }).toList(growable: false);
-  final g = d['globals'] as Map<String, Object?>;
-  final cs = d['coldstart_cqr'] as Map<String, Object?>?;
-  return CalibrationCqr(
+  }
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(rawJson);
+  } on FormatException catch (e) {
+    throw PiqbVerificationException('calibrator_json_invalid', e.message);
+  }
+  if (decoded is! Map<String, Object?>) {
+    throw const PiqbVerificationException(
+      'calibrator_json_invalid',
+      'Top-level calibrator JSON must be an object',
+    );
+  }
+  final rawBuckets = decoded['buckets'];
+  final rawGlobals = decoded['globals'];
+  if (rawBuckets is! List<Object?> || rawBuckets.isEmpty) {
+    throw const PiqbVerificationException(
+      'calibrator_schema_invalid',
+      'calibrator_v2.json buckets must be a non-empty array',
+    );
+  }
+  if (rawGlobals is! Map<String, Object?>) {
+    throw const PiqbVerificationException(
+      'calibrator_schema_invalid',
+      'calibrator_v2.json globals must be an object',
+    );
+  }
+  final bList = <CalibrationBucket>[];
+  var prevCenter = double.negativeInfinity;
+  for (var i = 0; i < rawBuckets.length; i++) {
+    final item = rawBuckets[i];
+    if (item is! Map<String, Object?>) {
+      throw PiqbVerificationException(
+        'calibrator_schema_invalid',
+        'calibrator bucket[$i] must be an object',
+      );
+    }
+    final center = (item['center'] as num).toDouble();
+    final cScale = (item['c_scale'] as num).toDouble();
+    final qLo = (item['q_lo'] as num).toDouble();
+    final qHi = (item['q_hi'] as num).toDouble();
+    if (!center.isFinite || !cScale.isFinite || !qLo.isFinite || !qHi.isFinite) {
+      throw PiqbVerificationException(
+        'piqb_non_finite',
+        'Non-finite calibrator bucket[$i]',
+      );
+    }
+    if (cScale <= 0.0) {
+      throw PiqbVerificationException(
+        'piqb_format_invalid',
+        'calibrator bucket[$i].c_scale=$cScale must be > 0',
+      );
+    }
+    if (center <= prevCenter) {
+      throw PiqbVerificationException(
+        'piqb_bucket_non_monotonic',
+        'calibrator bucket centers must be strictly increasing at index $i',
+      );
+    }
+    prevCenter = center;
+    bList.add(
+      CalibrationBucket(
+        center: center,
+        cScale: cScale,
+        qLo: qLo,
+        qHi: qHi,
+      ),
+    );
+  }
+  final csObj = decoded['coldstart_cqr'];
+  final cs = csObj is Map<String, Object?> ? csObj : null;
+  final lambdaVar = (rawGlobals['lambda_var'] as num).toDouble();
+  final sigmaFloorRatio = (rawGlobals['sigma_floor_ratio'] as num).toDouble();
+  final clampSigmaMult = (rawGlobals['clamp_sigma_mult'] as num).toDouble();
+  final nLow = (rawGlobals['n_low'] as num).toDouble();
+  final nHigh = (rawGlobals['n_high'] as num).toDouble();
+  final zAlpha = (rawGlobals['z_alpha'] as num).toDouble();
+  final gatingMode = (rawGlobals['gating_mode'] as num).toDouble();
+  final reserved = (rawGlobals['reserved'] as num).toDouble();
+  final qLoCold = (cs?['q_lo_cold'] as num?)?.toDouble() ?? 0.0;
+  final qHiCold = (cs?['q_hi_cold'] as num?)?.toDouble() ?? 0.0;
+  if (!lambdaVar.isFinite ||
+      !sigmaFloorRatio.isFinite ||
+      !clampSigmaMult.isFinite ||
+      !nLow.isFinite ||
+      !nHigh.isFinite ||
+      !zAlpha.isFinite ||
+      !gatingMode.isFinite ||
+      !reserved.isFinite ||
+      !qLoCold.isFinite ||
+      !qHiCold.isFinite) {
+    throw const PiqbVerificationException(
+      'piqb_non_finite',
+      'Non-finite calibrator global hyperparameters',
+    );
+  }
+  if (lambdaVar < 0.0 ||
+      lambdaVar > 1.0 ||
+      sigmaFloorRatio < 0.0 ||
+      sigmaFloorRatio > 2.0 ||
+      clampSigmaMult <= 0.0 ||
+      nLow < 0.0 ||
+      nHigh < nLow ||
+      zAlpha <= 0.0) {
+    throw const PiqbVerificationException(
+      'piqb_format_invalid',
+      'Out-of-range calibrator global hyperparameters',
+    );
+  }
+  final cal = CalibrationCqr(
     buckets: bList,
-    lambdaVar: (g['lambda_var'] as num).toDouble(),
-    sigmaFloorRatio: (g['sigma_floor_ratio'] as num).toDouble(),
-    clampSigmaMult: (g['clamp_sigma_mult'] as num).toDouble(),
-    nLow: (g['n_low'] as num).toDouble(),
-    nHigh: (g['n_high'] as num).toDouble(),
-    zAlpha: (g['z_alpha'] as num).toDouble(),
-    gatingMode: (g['gating_mode'] as num).toDouble(),
-    reserved: (g['reserved'] as num).toDouble(),
+    lambdaVar: lambdaVar,
+    sigmaFloorRatio: sigmaFloorRatio,
+    clampSigmaMult: clampSigmaMult,
+    nLow: nLow,
+    nHigh: nHigh,
+    zAlpha: zAlpha,
+    gatingMode: gatingMode,
+    reserved: reserved,
     hasColdstartCqr: (cs?['enabled'] as bool?) ?? false,
-    qLoCold: (cs?['q_lo_cold'] as num?)?.toDouble() ?? 0.0,
-    qHiCold: (cs?['q_hi_cold'] as num?)?.toDouble() ?? 0.0,
+    qLoCold: qLoCold,
+    qHiCold: qHiCold,
   );
+  PiqbV1Reader.validateCalibrationCqr(cal);
+  return cal;
 }
 
 /// Single ergonomic facade for **PeriodIQ ML v2.0.0 / App v4.1.0**.
@@ -170,120 +274,18 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
     required Uint8List weightsBytes,
     Set<String>? registeredFeatureKeys,
     int maxBundleBytes = kDefaultMaxBundleBytes,
-  }) {
-    // Gate 1: Size gate
-    final nBytes = weightsBytes.length;
-    if (nBytes < kPiqbHeaderSize || nBytes > maxBundleBytes) {
-      throw PiqbVerificationException(
-        'size_out_of_bounds',
-        'weights size $nBytes B outside [$kPiqbHeaderSize, $maxBundleBytes]',
+  }) =>
+      PiqbV1Reader.verifyAndLoadSchema(
+        manifestJson: manifestJson,
+        weightsBytes: weightsBytes,
+        allowedSchemaMajors: const <int>{1, 2},
+        registeredFeatureKeys: registeredFeatureKeys ?? registeredFeatureKeysV2,
+        expectedFeatureKeys: registeredFeatureKeys == null ||
+                identical(registeredFeatureKeys, registeredFeatureKeysV2)
+            ? kFeatureKeysV2
+            : null,
+        maxBundleBytes: maxBundleBytes,
       );
-    }
-
-    final manifest = BundleManifest.fromJsonString(manifestJson);
-    final expectedSize =
-        (manifest.artifacts['weights_size_bytes'] as num?)?.toInt();
-    if (expectedSize != null && expectedSize != nBytes) {
-      throw PiqbVerificationException(
-        'size_mismatch',
-        'manifest weights_size_bytes=$expectedSize != actual=$nBytes',
-      );
-    }
-
-    // Gate 2: SemVer (major 1 or 2) & required feature contract gate
-    final parts = manifest.bundleSchemaVersion.trim().split('.');
-    final major = parts.length == 3 ? int.tryParse(parts[0]) : null;
-    if (major == null || (major != 1 && major != 2)) {
-      throw PiqbVerificationException(
-        'unsupported_schema_major',
-        'bundle_schema_version="${manifest.bundleSchemaVersion}" not in supported majors {1, 2}',
-      );
-    }
-    final reg = registeredFeatureKeys ?? registeredFeatureKeysV2;
-    for (final entry in manifest.featureSchema) {
-      if (entry.required && !reg.contains(entry.key)) {
-        throw PiqbVerificationException(
-          'missing_required_feature',
-          'Required feature "${entry.key}" (slot ${entry.slot}) not registered',
-        );
-      }
-    }
-
-    // Gate 3: Pure-Dart FIPS 180-4 SHA-256 constant-time gate
-    final expectedSha = (manifest.artifacts['weights_sha256'] as String?) ?? '';
-    final actualSha = Sha256Pure.digestHex(weightsBytes);
-    if (expectedSha.trim().length != 64 ||
-        !Sha256Pure.constantTimeHexEquals(actualSha, expectedSha)) {
-      throw const PiqbVerificationException(
-        'sha256_mismatch',
-        'weights_v2.piqb SHA-256 verification failed',
-      );
-    }
-
-    // Gate 4: Structural & numerical PIQB gate + manifest cross-check
-    final bundle = PiqbV1Reader.parseBytes(
-      weightsBytes,
-      precomputedSha256: actualSha,
-      manifest: manifest,
-    );
-    if (manifest.featureSchema.length < bundle.numFeatures) {
-      throw PiqbVerificationException(
-        'feature_count_mismatch',
-        'manifest has ${manifest.featureSchema.length} features < PIQB ${bundle.numFeatures}',
-      );
-    }
-    for (var i = bundle.numFeatures; i < manifest.featureSchema.length; i++) {
-      if (manifest.featureSchema[i].required) {
-        throw PiqbVerificationException(
-          'feature_count_mismatch',
-          'Extra feature "${manifest.featureSchema[i].key}" beyond PIQB F=${bundle.numFeatures} is required',
-        );
-      }
-    }
-    final ts = manifest.treeSpec;
-    final expT = (ts['num_trees'] as num?)?.toInt();
-    final expD = (ts['depth'] as num?)?.toInt();
-    final expQ = ts['quantiles'] as List<Object?>?;
-    if ((expT != null && expT != bundle.numTrees) ||
-        (expD != null && expD != bundle.depth) ||
-        (expQ != null && expQ.length != bundle.numHeads)) {
-      throw const PiqbVerificationException(
-        'tree_spec_mismatch',
-        'manifest tree_spec != PIQB header',
-      );
-    }
-
-    // Gate 5: Canary self-test (<= tolerance)
-    final canary = manifest.canarySelfTest;
-    if (canary.inputF32.length != bundle.numFeatures ||
-        canary.expectedRawQ.length != bundle.numHeads) {
-      throw const PiqbVerificationException(
-        'canary_shape_mismatch',
-        'canary input/output shape mismatch',
-      );
-    }
-    final canaryIn = Float32List.fromList(canary.inputF32);
-    final actualQ = Float64List(bundle.numHeads);
-    bundle.evalRaw(canaryIn, actualQ);
-    var maxErr = 0.0;
-    for (var k = 0; k < bundle.numHeads; k++) {
-      final err = (actualQ[k] - canary.expectedRawQ[k]).abs();
-      if (!err.isFinite) {
-        throw const PiqbVerificationException(
-          'canary_failed',
-          'Non-finite canary output',
-        );
-      }
-      if (err > maxErr) maxErr = err;
-    }
-    if (maxErr > canary.tolerance) {
-      throw PiqbVerificationException(
-        'canary_failed',
-        'canary max_abs_err=$maxErr > tolerance=${canary.tolerance}',
-      );
-    }
-    return bundle;
-  }
 
   /// Constructs an optional Dual-Regime engine loading `F=14` `PIQB v1` assets
   /// through all 5 Fail-Closed verification gates (never throws).
@@ -416,27 +418,35 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
     List<double>? rawQ;
     String? err;
     final b = bundle;
+    _rawQScratch.fillRange(0, _rawQScratch.length, 0.0);
+    // ML2-003: Capture maturity eligibility before mutating `s1` when assets
+    // are absent/corrupt so `audit.fallback` accurately fires on load errors.
+    final wasMatureEligible = !s1.isColdstart;
     if (s1.isColdstart || b == null) {
-      if (b == null && !s1.isColdstart) {
-        s1 = Stage1BaseOutput(
-          qLoStat: s1.qLoStat,
-          q50Stat: s1.q50Stat,
-          qHiStat: s1.qHiStat,
-          sigmaPost: s1.sigmaPost,
-          nEff: s1.nEff,
-          gGate: 0.0,
-          sdRawEb: s1.sdRawEb,
-          isColdstart: true,
-          baseValid: s1.baseValid,
-          periodStartDate: s1.periodStartDate,
-          referenceDate: s1.referenceDate,
-        );
-      }
-      if (b == null && bundleLoadError != null && !s1.isColdstart) {
-        err = bundleLoadError;
+      if (b == null && wasMatureEligible) {
+        if (bundleLoadError != null) {
+          err = bundleLoadError;
+        } else {
+          // Option A (`ML2-002`): dormant PIQB stays coldstart (`g=0`, `cqrBucket=-1`).
+          s1 = Stage1BaseOutput(
+            qLoStat: s1.qLoStat,
+            q50Stat: s1.q50Stat,
+            qHiStat: s1.qHiStat,
+            sigmaPost: s1.sigmaPost,
+            nEff: s1.nEff,
+            gGate: 0.0,
+            sdRawEb: s1.sdRawEb,
+            isColdstart: true,
+            baseValid: s1.baseValid,
+            periodStartDate: s1.periodStartDate,
+            referenceDate: s1.referenceDate,
+          );
+        }
       }
     } else if (bundleLoadError != null) {
       err = bundleLoadError;
+    } else if (b.numHeads != kRequiredNumHeads) {
+      err = 'head_count_mismatch';
     } else {
       b.evalRaw(featuresV2, _rawQScratch);
       rawQ = _rawQScratch;
@@ -449,6 +459,7 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
       config: _fusionCfg,
       bundleError: err,
     );
+    _rawQScratch.fillRange(0, _rawQScratch.length, 0.0);
     final s3 = HybridEdgeAiEngine.stage3PreCqrClip(s2, config: _fusionCfg);
     final s4 = HybridEdgeAiEngine.stage4SortPreCqr(s3);
     final s5 = HybridEdgeAiEngine.stage5ApplyCqrAndSort(
@@ -578,10 +589,12 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
         extraSignals: safe.extraSignals,
       );
 
-      final baseResult = predictMultiModal(mmCtx);
-      if (baseResult == null) {
+      final computed = _predictMultiModalInternal(mmCtx);
+      if (computed == null) {
         return const StatisticalPredictionEngine().predict(context);
       }
+      final baseResult = computed.result;
+      final l12 = computed.l12;
 
       final periodDaysHistory = normalizedCycles
           .where(
@@ -595,13 +608,25 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
           : PyMath.intRound(PyMath.median(periodDaysHistory));
 
       final latest = normalizedCycles.last;
-      final ovulationEstimate = AlgoOvulation.compute(
+      final calendarEstimate = AlgoOvulation.compute(
         predictedPeriodDate: baseResult.predictedDate,
         currentPeriodStart: latest.periodStart,
         currentPeriodEnd: latest.periodEnd,
         cycleStd: (baseResult.trace?.finalPrediction.std ?? 2.8),
         predictedPeriodDays: predictedPeriodDays,
         confidence: baseResult.confidence,
+        clampPastBleed: true,
+      );
+      // ML2-008: Preserve mucus/PPG anchored ovulation windows instead of
+      // letting calendar fallback overwrite them.
+      final ovulationEstimate = _resolveOvulationEstimate(
+        calendarEstimate: calendarEstimate,
+        l12: l12,
+        currentPeriodStart: latest.periodStart,
+        currentPeriodEnd: latest.periodEnd,
+        predictedPeriodDate: baseResult.predictedDate,
+        predictedPeriodDays: predictedPeriodDays,
+        fallbackStd: baseResult.trace?.finalPrediction.std ?? 2.8,
       );
 
       return PredictionResult(
@@ -635,8 +660,136 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
     }
   }
 
+  static CalendarDate _safePlusDays(CalendarDate base, int days) {
+    final minDate = CalendarDate(CalendarDate.minYear, 1, 1);
+    final maxDate = CalendarDate(CalendarDate.maxYear, 12, 31);
+    final minDelta = base.daysUntil(minDate);
+    final maxDelta = base.daysUntil(maxDate);
+    final clamped =
+        days < minDelta ? minDelta : (days > maxDelta ? maxDelta : days);
+    return base.plusDays(clamped);
+  }
+
+  static OvulationEstimate _resolveOvulationEstimate({
+    required OvulationEstimate calendarEstimate,
+    required MultiModalPredictionResult l12,
+    required CalendarDate currentPeriodStart,
+    required CalendarDate? currentPeriodEnd,
+    required CalendarDate predictedPeriodDate,
+    required int? predictedPeriodDays,
+    required double fallbackStd,
+  }) {
+    final anchored = l12.snapshot.ovulationWindow;
+    if (!l12.snapshot.isAnchored ||
+        anchored == null ||
+        anchored.tier != OvulationConfidenceTier.anchored ||
+        anchored.ovulationDayOffset == null ||
+        !anchored.ovulationDayOffset!.isFinite ||
+        !(predictedPeriodDate > currentPeriodStart)) {
+      return calendarEstimate;
+    }
+
+    // `ovulationDayOffset` from CervicalMucusDetector / PpgRhrDetector is a
+    // 1-based cycle day (`periodStart.daysUntil(date) + 1`).
+    final ovOffsetDays = PyMath.roundHalfEven(anchored.ovulationDayOffset!) - 1;
+    final ovDay = _safePlusDays(currentPeriodStart, ovOffsetDays);
+    if (!(ovDay > currentPeriodStart) || !(ovDay < predictedPeriodDate)) {
+      return calendarEstimate;
+    }
+
+    final winStartRaw = anchored.windowStartOffset != null
+        ? _safePlusDays(
+            currentPeriodStart,
+            PyMath.roundHalfEven(anchored.windowStartOffset!) - 1,
+          )
+        : _safePlusDays(ovDay, -2);
+    final winEndRaw = anchored.windowEndOffset != null
+        ? _safePlusDays(
+            currentPeriodStart,
+            PyMath.roundHalfEven(anchored.windowEndOffset!) - 1,
+          )
+        : _safePlusDays(ovDay, 1);
+
+    final CalendarDate? bleedEnd =
+        currentPeriodEnd ?? calendarEstimate.currentPeriodPredictedEnd;
+    final PeriodEndBasis? follicularBasis = currentPeriodEnd != null
+        ? PeriodEndBasis.actual
+        : (bleedEnd != null ? PeriodEndBasis.predicted : null);
+
+    var winStart = winStartRaw < currentPeriodStart
+        ? currentPeriodStart
+        : winStartRaw;
+    var winEnd = winEndRaw < predictedPeriodDate
+        ? winEndRaw
+        : _safePlusDays(predictedPeriodDate, -1);
+    if (bleedEnd != null) {
+      final minAfterBleed = _safePlusDays(bleedEnd, 1);
+      if (winStart < minAfterBleed && winEnd >= minAfterBleed) {
+        winStart = minAfterBleed;
+      }
+    }
+    if (winStart > ovDay) winStart = ovDay;
+    if (winEnd < ovDay) winEnd = ovDay;
+
+    final phaseSpans = <CyclePhaseSpan>[];
+    if (bleedEnd != null) {
+      final fs = _safePlusDays(bleedEnd, 1);
+      final fe = _safePlusDays(winStart, -1);
+      if (!(fs > fe)) {
+        phaseSpans.add(
+          CyclePhaseSpan(
+            phase: CyclePhase.follicular,
+            basis: follicularBasis,
+            range: DateRange(start: fs, end: fe),
+          ),
+        );
+      }
+    }
+    final ls = _safePlusDays(winEnd, 1);
+    final le = _safePlusDays(predictedPeriodDate, -1);
+    if (!(ls > le)) {
+      phaseSpans.add(
+        CyclePhaseSpan(
+          phase: CyclePhase.luteal,
+          basis: null,
+          range: DateRange(start: ls, end: le),
+        ),
+      );
+    }
+
+    final sigmaVal = anchored.sigmaO.isFinite && anchored.sigmaO >= 0.0
+        ? anchored.sigmaO
+        : fallbackStd;
+    final sigmaRounded = PyMath.roundTo(math.max(sigmaVal, 0.0), 2);
+    final basisLabel = l12.fusedAnchorSources.isEmpty
+        ? 'anchored'
+        : l12.fusedAnchorSources.join('+');
+
+    return OvulationEstimate(
+      available: true,
+      ovulationWindow: OvulationWindow(
+        ovulationDay: ovDay,
+        windowStart: winStart,
+        windowEnd: winEnd,
+        sigmaDays: sigmaRounded,
+        confidence: anchored.confidence,
+      ),
+      sigmaDays: sigmaRounded,
+      phaseSpans: List<CyclePhaseSpan>.unmodifiable(phaseSpans),
+      predictedPeriodDays: predictedPeriodDays,
+      currentPeriodPredictedEnd: calendarEstimate.currentPeriodPredictedEnd,
+      nextPeriodPredictedEnd: calendarEstimate.nextPeriodPredictedEnd,
+      predictedPeriodWindows: calendarEstimate.predictedPeriodWindows,
+      basis: basisLabel,
+    );
+  }
+
   /// Ergonomic single-call multi-modal prediction from [MultiModalPredictionContext].
-  PredictionResult? predictMultiModal(MultiModalPredictionContext context) {
+  PredictionResult? predictMultiModal(MultiModalPredictionContext context) =>
+      _predictMultiModalInternal(context)?.result;
+
+  ({PredictionResult result, MultiModalPredictionResult l12})?
+      _predictMultiModalInternal(MultiModalPredictionContext context) {
     final safe = context.asOfReferenceDate();
     if (safe.cycles.isEmpty) return null;
 
@@ -652,41 +805,69 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
         buildInitialStateWithS1(age: age, onboarding: safe.onboardingPrior);
     final pastLegal = <double>[];
     final pastDisruptors = <int>[];
+    final disruptorDates =
+        AdaptiveV2Engine.extractDisruptorDates(safe.extraSignals);
 
     if (safe.adaptiveState == null) {
-      for (final c in sorted) {
+      for (var i = 0; i < sorted.length; i++) {
+        final c = sorted[i];
         final len = c.cycleLength;
         if (len != null &&
+            len.isFinite &&
             len >= LogNigWelford.minCycleDays &&
             len <= LogNigWelford.maxCycleDays) {
+          // SEAM2-002: event flags on cycle i-1 mask the interval ending at
+          // start[i]. SEAM2-003: do not suppress legal [7..90] intervals based
+          // on stat-v1's >14d median heuristic (`c.isAnomalous`) so CUSUM adapts.
+          final prev = i > 0 ? sorted[i - 1] : null;
+          final prevFlags = prev != null ? prev.disruptorFlags : kDisruptorNone;
+          final prevHasSignal =
+              prev != null && disruptorDates.contains(prev.periodStart);
+          final prevDisrupted = prevFlags != 0 || prevHasSignal;
           state = fusion.ingestCycle(
             state,
             len,
-            isAnomalous: c.isAnomalous,
-            disruptorFlags: c.disruptorFlags,
+            isAnomalous: prevDisrupted,
+            disruptorFlags: prevFlags,
             cycleStartIso: c.periodStart.toIso(),
           ).state;
-          if (!c.isAnomalous && c.disruptorFlags == 0) {
+          if (!prevDisrupted) {
             pastLegal.add(len);
           }
-          pastDisruptors.add(c.disruptorFlags);
+          pastDisruptors.add(
+            prevDisrupted ? (prevFlags != 0 ? prevFlags : 1) : kDisruptorNone,
+          );
         }
       }
     } else {
-      for (final c in sorted) {
+      for (var i = 0; i < sorted.length; i++) {
+        final c = sorted[i];
         final len = c.cycleLength;
         if (len != null &&
+            len.isFinite &&
             len >= LogNigWelford.minCycleDays &&
             len <= LogNigWelford.maxCycleDays) {
-          if (!c.isAnomalous && c.disruptorFlags == 0) {
+          final prev = i > 0 ? sorted[i - 1] : null;
+          final prevFlags = prev != null ? prev.disruptorFlags : kDisruptorNone;
+          final prevHasSignal =
+              prev != null && disruptorDates.contains(prev.periodStart);
+          final prevDisrupted = prevFlags != 0 || prevHasSignal;
+          if (!prevDisrupted) {
             pastLegal.add(len);
           }
-          pastDisruptors.add(c.disruptorFlags);
+          pastDisruptors.add(
+            prevDisrupted ? (prevFlags != 0 ? prevFlags : 1) : kDisruptorNone,
+          );
         }
       }
     }
 
     final latest = sorted.last;
+    final latestHasSignal = disruptorDates.contains(latest.periodStart);
+    final latestDisrupted = latest.disruptorFlags != 0 || latestHasSignal;
+    final currentDisruptorFlags = latest.disruptorFlags != 0
+        ? latest.disruptorFlags
+        : (latestHasSignal ? 1 : kDisruptorNone);
     final currentCd =
         math.max(1, latest.periodStart.daysUntil(safe.referenceDate) + 1);
 
@@ -720,7 +901,7 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
     final l12 = fusion.predict(
       state,
       currentCycleDay: currentCd,
-      currentDisruptorFlags: latest.disruptorFlags,
+      currentDisruptorFlags: currentDisruptorFlags,
       weightDelta90dPct: wDelta.isFinite ? wDelta : null,
       tzShiftHours: tzJump.isFinite ? tzJump : null,
       mucusObservations: mucusObs,
@@ -751,6 +932,9 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
     final qLoL12 = config.alphaMode == 'asymmetric' ? snap.q12 : snap.q10;
     final qHiL12 = config.alphaMode == 'asymmetric' ? snap.q92 : snap.q90;
 
+    // ML2-004 (`ERR-07`): Gate CatBoost using the feature-backed active
+    // modality mask (slot 13) so a lone PPG sample with NaN luteal delta never
+    // unlocks CatBoost, while keeping predictFromStageInputs parity intact.
     final finalPred = predictFromStageInputs(
       qLoL12: qLoL12,
       q50L12: snap.q50,
@@ -760,19 +944,19 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
       nEff: snap.nEff,
       sdRawEb: featsMap['stat.sd_raw_eb']!,
       featuresV2: featVec.values,
-      activeModalityMask: l12.activeModalityMask,
+      activeModalityMask: featVec.activeModalityMask,
       periodStartDate: latest.periodStart,
       referenceDate: safe.referenceDate,
       statV1Fallback: () => StatV1Emergency.predictTriple(pastLegal),
     );
 
     final start = latest.periodStart;
-    final predDate =
-        finalPred.predictedDate ?? start.plusDays(finalPred.predCycleLenInt);
-    final lowerDate =
-        finalPred.windowLowerDate ?? start.plusDays(finalPred.lowerCycleLenInt);
-    final upperDate =
-        finalPred.windowUpperDate ?? start.plusDays(finalPred.upperCycleLenInt);
+    final predDate = finalPred.predictedDate ??
+        _safePlusDays(start, finalPred.predCycleLenInt);
+    final lowerDate = finalPred.windowLowerDate ??
+        _safePlusDays(start, finalPred.lowerCycleLenInt);
+    final upperDate = finalPred.windowUpperDate ??
+        _safePlusDays(start, finalPred.upperCycleLenInt);
     final conf = PyMath.roundTo(
       (1.0 - finalPred.sigmaMl / 14.0).clamp(0.30, 0.95),
       4,
@@ -796,6 +980,7 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
       'regime': l12.regime,
       'dual_regime_gate': PyMath.roundTo(l12.dualRegimeGate, 6),
       'active_modality_mask': l12.activeModalityMask,
+      'feature_modality_mask': featVec.activeModalityMask,
       'suggest_disruptor_prompt': l12.suggestDisruptorPrompt,
       'suppress_skip_prompt': l12.suppressSkipPrompt,
       'fused_anchor_sources': l12.fusedAnchorSources,
@@ -810,20 +995,24 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
       conf: conf,
     );
 
+    final disruptorMaskedCount =
+        pastDisruptors.where((int f) => f != 0).length +
+            (latestDisrupted ? 1 : 0);
+
     final traceDiagnostics = _buildTraceDiagnostics(
       state: state,
       snap: snap,
       l12: l12,
       finalPred: finalPred,
       effectiveModel: effectiveModel,
-      sortedCycles: sorted,
+      disruptorMaskedCount: disruptorMaskedCount,
       onboarding: safe.onboardingPrior,
       wDelta: wDelta,
       tzJump: tzJump,
       featVec: featVec,
     );
 
-    return PredictionResult(
+    final result = PredictionResult(
       predictedDate: predDate,
       windowLower: lowerDate,
       windowUpper: upperDate,
@@ -843,6 +1032,7 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
         'trace_diagnostics': traceDiagnostics,
       },
     );
+    return (result: result, l12: l12);
   }
 
   static double _finiteOrZero(double v) => v.isFinite ? v : 0.0;
@@ -853,7 +1043,7 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
     required MultiModalPredictionResult l12,
     required Stage6FinalPrediction finalPred,
     required String effectiveModel,
-    required List<CycleV2> sortedCycles,
+    required int disruptorMaskedCount,
     required OnboardingPrior? onboarding,
     required double wDelta,
     required double tzJump,
@@ -867,6 +1057,10 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
         ? 'mature_hybrid_ml'
         : (isFallback ? 'fallback' : 'bayesian_layer12');
 
+    // ML2-002 / SEAM2-001 (Option A): Only claim calibrated / L0 when a real
+    // CQR bucket was applied (`cqrBucket >= 0`) without fallback.
+    final bool cqrCalibrated = !isFallback && finalPred.cqrBucket >= 0;
+
     final String fallbackLevel;
     if (finalPred.degradationLevel == DegradationLevel.level2StatV1Emergency) {
       fallbackLevel = 'L2';
@@ -874,28 +1068,19 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
             DegradationLevel.level1AdaptiveFallback ||
         bundleLoadError != null) {
       fallbackLevel = 'L1';
-    } else if (finalPred.degradationLevel == DegradationLevel.level0Hybrid ||
-        (calibrator != null && state.validCount >= 3)) {
+    } else if (cqrCalibrated) {
       fallbackLevel = 'L0';
     } else {
       fallbackLevel = 'L0-B';
     }
 
-    final double rawHermite = config.gateMode == 'smooth_n4_6'
-        ? l12.dualRegimeGate
-        : snap.mlGateG;
+    // ML2-014: Always emit the actual active Dual-Regime gate (`0.0` when dormant).
+    final double rawHermite = finalPred.gGate;
     final String cpStateName = switch (state.changepointStateEnum) {
       ChangepointState.calm => 'stable',
       ChangepointState.watch => 'monitoring',
       ChangepointState.softReset => 'soft_reset',
     };
-
-    final bool cqrCalibrated = !isFallback &&
-        (finalPred.cqrBucket >= 0 ||
-            (calibrator != null && state.validCount >= 3));
-
-    final int disruptorMaskedCount =
-        sortedCycles.where((CycleV2 c) => c.disruptorFlags != 0).length;
 
     final List<Map<String, Object?>> treeShap = <Map<String, Object?>>[];
     final FrozenResidualBundle? activeBundle = bundle;
@@ -1035,8 +1220,9 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
           ),
           formula:
               'q_lo=${PyMath.fixedFormat(finalPred.lowerContinuous, 2)}, pred=${PyMath.fixedFormat(finalPred.predContinuous, 2)}, q_hi=${PyMath.fixedFormat(finalPred.upperContinuous, 2)} (round=${finalPred.predCycleLenInt})',
-          description:
-              'Calibrated 80% predictive interval ($effectiveModel).',
+          description: finalPred.cqrBucket >= 0
+              ? 'Calibrated 80% predictive interval ($effectiveModel).'
+              : 'Uncalibrated 80% predictive interval ($effectiveModel).',
         ),
       ],
       finalPrediction: PredictionTraceSummary(

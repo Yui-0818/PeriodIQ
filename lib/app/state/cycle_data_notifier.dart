@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/calendar_date.dart';
 import '../../data/prefs/device_prefs_store.dart';
 import '../../data/repositories/sqlite_prediction_repository.dart';
+import '../../data/repositories/sqlite_vault_repository.dart';
 import '../../domain/algo/algo_eval.dart';
 import '../../domain/algo/cycle_prediction_engine.dart';
 import '../../domain/algo/prediction_result.dart';
@@ -228,6 +229,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
   static const Duration journalDebounceDuration = Duration(milliseconds: 450);
 
   Timer? _journalDebounceTimer;
+  int _refreshEpoch = 0;
 
   CalendarDate get today {
     final DateTime now = ref.read(clockProvider)();
@@ -255,6 +257,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
       return;
     }
 
+    final int epoch = ++_refreshEpoch;
     final CalendarDate currentToday = today;
     state = state.copyWith(busy: true, clearLastError: true);
 
@@ -289,6 +292,10 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         today: currentToday,
         engine: engine,
       );
+      // SEAM2-005: derive actual cycle gaps from `cyclesAsc` so abnormal
+      // `<7 || >90d` gaps are excluded from both evaluationReport & backtest.
+      final Map<CalendarDate, int> gapByActualDate =
+          AlgoEval.resolveActualCycleGapDays(cyclesAsc);
       final List<PredictionEvaluationInput> evalInputs = predictions
           .map(
             (Prediction p) => PredictionEvaluationInput(
@@ -298,6 +305,9 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
               predictedStartUpper: p.predictedStartUpper,
               actualDate: p.actualDate,
               createdAt: p.createdAtUtc,
+              actualCycleGapDays: p.actualDate == null
+                  ? null
+                  : gapByActualDate[p.actualDate!],
             ),
           )
           .toList(growable: false);
@@ -314,8 +324,33 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
       final List<BackupSnapshotInfo> snapshots =
           await backupRepo.listEncryptedSnapshots();
 
-      if (!_isUnlocked) {
+      CalendarDate? dismissedCycleStart;
+      if (vaultRepo is SqliteVaultRepository) {
+        final DevicePrefsRepository devicePrefsRepo =
+            ref.read(devicePrefsRepositoryProvider);
+        if (devicePrefsRepo is JsonDevicePrefsRepository) {
+          dismissedCycleStart =
+              await vaultRepo.migrateLegacyDismissedTzTokenIfMatched(
+            devicePrefsStore: devicePrefsRepo,
+            latestCycleStart: cyclesAsc.isEmpty ? null : cyclesAsc.last.periodStart,
+          );
+        } else {
+          dismissedCycleStart = await vaultRepo.getDismissedTzCycleStart();
+        }
+      }
+
+      if (!_isUnlocked || epoch != _refreshEpoch) {
         return;
+      }
+
+      if (vaultRepo is SqliteVaultRepository) {
+        ref.read(devicePrefsProvider.notifier).setDismissedTzPromptCycleStart(
+              dismissedCycleStart == null
+                  ? null
+                  : JsonDevicePrefsRepository.opaqueCycleStartToken(
+                      dismissedCycleStart,
+                    ),
+            );
       }
 
       final Map<CalendarDate, DailyRecord> recordsMap =
@@ -353,6 +388,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         existing: state.tzJumpPrompt,
         cyclesAsc: cyclesAsc,
         devicePrefs: ref.read(devicePrefsProvider),
+        encryptedDismissedCycleStart: dismissedCycleStart,
       );
 
       state = CycleDataSnapshot(
@@ -390,11 +426,11 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
       );
       unawaited(ref.read(devicePrefsProvider.notifier).rescheduleReminders());
     } on DomainError catch (e) {
-      if (_isUnlocked) {
+      if (_isUnlocked && epoch == _refreshEpoch) {
         state = state.copyWith(busy: false, lastError: e.code);
       }
     } catch (_) {
-      if (_isUnlocked) {
+      if (_isUnlocked && epoch == _refreshEpoch) {
         state = state.copyWith(
           busy: false,
           lastError: DomainErrorCode.validationError,
@@ -406,6 +442,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
   /// Cancels any pending journal debounce timer and immediately scrubs all
   /// health/journal state from memory (`Patch #5`).
   void clearInMemory() {
+    _refreshEpoch += 1;
     _cancelJournalDebounceTimer();
     state = const CycleDataSnapshot();
   }
@@ -475,10 +512,19 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
     required CalendarDate recordedDate,
     required double weightKg,
   }) async {
+    final CalendarDate currentToday = today;
+    if (recordedDate > currentToday) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'recordedDate cannot be after today.',
+        field: 'recordedDate',
+      );
+    }
     final WeightLog saved =
         await ref.read(weightLogRepositoryProvider).upsertWeightLog(
               recordedDate: recordedDate,
               weightKg: weightKg,
+              today: currentToday,
             );
     await _refreshPredictionForSignalChange();
     await refreshAll();
@@ -585,8 +631,15 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         JsonDevicePrefsRepository.opaqueCycleStartToken(latest.periodStart);
     final bool alreadyTravel =
         (latest.disruptorFlags & kDisruptorTravelJetlag) != 0;
-    final bool alreadyDismissed =
-        prefs.dismissedTzPromptCycleStart == token;
+    final VaultRepository vaultRepo = ref.read(vaultRepositoryProvider);
+    bool alreadyDismissed;
+    if (vaultRepo is SqliteVaultRepository) {
+      final CalendarDate? dismissedDate =
+          await vaultRepo.getDismissedTzCycleStart();
+      alreadyDismissed = dismissedDate == latest.periodStart;
+    } else {
+      alreadyDismissed = prefs.dismissedTzPromptCycleStart == token;
+    }
     final bool promptPending = !alreadyTravel && !alreadyDismissed;
 
     if (_isUnlocked) {
@@ -624,9 +677,30 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         field: 'cycleStartToken',
       );
     }
-    await ref
-        .read(devicePrefsProvider.notifier)
-        .setDismissedTzPromptCycleStart(cycleStartToken);
+    if (!state.loaded) {
+      await refreshAll();
+    }
+    CalendarDate? matchedCycleStart;
+    for (final Cycle cycle in state.cyclesAsc.reversed) {
+      if (JsonDevicePrefsRepository.opaqueCycleStartToken(cycle.periodStart) ==
+          cycleStartToken) {
+        matchedCycleStart = cycle.periodStart;
+        break;
+      }
+    }
+    final VaultRepository vaultRepo = ref.read(vaultRepositoryProvider);
+    if (vaultRepo is SqliteVaultRepository) {
+      if (matchedCycleStart != null) {
+        await vaultRepo.setDismissedTzCycleStart(matchedCycleStart);
+        ref
+            .read(devicePrefsProvider.notifier)
+            .setDismissedTzPromptCycleStart(cycleStartToken);
+      }
+    } else {
+      ref
+          .read(devicePrefsProvider.notifier)
+          .setDismissedTzPromptCycleStart(cycleStartToken);
+    }
     if (_isUnlocked && state.tzJumpPrompt?.cycleStartToken == cycleStartToken) {
       state = state.copyWith(clearTzJumpPrompt: true);
     }
@@ -636,6 +710,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
     required TzJumpPrompt? existing,
     required List<Cycle> cyclesAsc,
     required DevicePrefs devicePrefs,
+    CalendarDate? encryptedDismissedCycleStart,
   }) {
     if (existing == null || cyclesAsc.isEmpty) {
       return null;
@@ -647,6 +722,10 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
       return null;
     }
     if ((latest.disruptorFlags & kDisruptorTravelJetlag) != 0) {
+      return null;
+    }
+    if (encryptedDismissedCycleStart != null &&
+        encryptedDismissedCycleStart == latest.periodStart) {
       return null;
     }
     if (devicePrefs.dismissedTzPromptCycleStart == token) {

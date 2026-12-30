@@ -33,7 +33,7 @@ void main() {
       expect(PyMath.roundTo(1.5, -500), 0.0);
     });
 
-    test('normalizes +0.0, -0.0, and negative values rounding to zero', () {
+    test('preserves IEEE-754 +0.0 and -0.0 sign bit matching Python 3.14 (AL1-011)', () {
       final posZero = PyMath.roundTo(0.0, 2);
       final negZero = PyMath.roundTo(-0.0, 2);
       final negTiny = PyMath.roundTo(-0.001, 2);
@@ -42,21 +42,33 @@ void main() {
       expect(posZero, 0.0);
       expect(posZero.isNegative, isFalse);
       expect(negZero, 0.0);
-      expect(negZero.isNegative, isFalse);
+      expect(negZero.isNegative, isTrue);
       expect(negTiny, 0.0);
-      expect(negTiny.isNegative, isFalse);
+      expect(negTiny.isNegative, isTrue);
       expect(negHalf, 0.0);
-      expect(negHalf.isNegative, isFalse);
+      expect(negHalf.isNegative, isTrue);
     });
 
-    test('handles subnormals and rejects non-finite doubles', () {
+    test('handles subnormals, overflow, and rejects non-finite doubles', () {
       final minPos = PyMath.roundTo(double.minPositive, 2);
       final negMinPos = PyMath.roundTo(-double.minPositive, 2);
       expect(minPos, 0.0);
       expect(minPos.isNegative, isFalse);
       expect(negMinPos, 0.0);
-      expect(negMinPos.isNegative, isFalse);
+      expect(negMinPos.isNegative, isTrue);
       expect(PyMath.roundTo(double.minPositive, 324), 5e-324);
+      expect(PyMath.roundTo(-double.minPositive, 324), -5e-324);
+
+      expect(
+        () => PyMath.roundTo(double.maxFinite, -308),
+        throwsRangeError,
+      );
+      expect(
+        () => PyMath.roundTo(-double.maxFinite, -308),
+        throwsRangeError,
+      );
+      expect(PyMath.roundTo(double.maxFinite, -309), 0.0);
+      expect(PyMath.roundTo(-double.maxFinite, -309).isNegative, isTrue);
 
       expect(() => PyMath.roundTo(double.nan, 2), throwsArgumentError);
       expect(() => PyMath.roundTo(double.infinity, 2), throwsArgumentError);
@@ -84,13 +96,13 @@ void main() {
       expect(PyMath.fixedFormat(0.05, 3), '0.050');
     });
 
-    test('avoids negative zero and handles subnormals & invalid args', () {
+    test('preserves negative zero matching Python 3.14 and handles subnormals & invalid args', () {
       expect(PyMath.fixedFormat(0.0, 2), '0.00');
-      expect(PyMath.fixedFormat(-0.0, 2), '0.00');
-      expect(PyMath.fixedFormat(-0.001, 2), '0.00');
-      expect(PyMath.fixedFormat(-0.5, 0), '0');
+      expect(PyMath.fixedFormat(-0.0, 2), '-0.00');
+      expect(PyMath.fixedFormat(-0.001, 2), '-0.00');
+      expect(PyMath.fixedFormat(-0.5, 0), '-0');
       expect(PyMath.fixedFormat(double.minPositive, 2), '0.00');
-      expect(PyMath.fixedFormat(-double.minPositive, 2), '0.00');
+      expect(PyMath.fixedFormat(-double.minPositive, 2), '-0.00');
 
       expect(() => PyMath.fixedFormat(1.0, -1), throwsRangeError);
       expect(() => PyMath.fixedFormat(double.nan, 2), throwsArgumentError);
@@ -108,7 +120,7 @@ void main() {
       expect(PyMath.generalFormat(5.26), '5.26');
       expect(PyMath.generalFormat(-5.26), '-5.26');
       expect(PyMath.generalFormat(0.0), '0');
-      expect(PyMath.generalFormat(-0.0), '0');
+      expect(PyMath.generalFormat(-0.0), '-0');
       expect(PyMath.generalFormat(999999.6), '1e+06');
       expect(PyMath.generalFormat(0.00009999999), '0.0001');
       expect(PyMath.generalFormat(100.0, sigDigits: 2), '1e+02');

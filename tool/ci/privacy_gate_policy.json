@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "policyVersion": "3.0.0",
+  "description": "Single Source of Truth policy manifest for PeriodIQ Gate 1 static rules and Gate 4 Privacy Gate v3.",
+  "packages": {
+    "directMainAllowlist": [
+      "cryptography",
+      "ffi",
+      "flutter",
+      "flutter_riverpod",
+      "sqlite3"
+    ],
+    "directDevAllowlist": [
+      "flutter_lints",
+      "flutter_test"
+    ],
+    "domainExternalAllowlist": [
+      "collection",
+      "meta"
+    ],
+    "transitiveLockAllowlist": [
+      "async",
+      "boolean_selector",
+      "characters",
+      "clock",
+      "code_assets",
+      "collection",
+      "crypto",
+      "cupertino_ui",
+      "fake_async",
+      "file",
+      "fixnum",
+      "flutter_localizations",
+      "glob",
+      "hooks",
+      "intl",
+      "leak_tracker",
+      "leak_tracker_flutter_testing",
+      "leak_tracker_testing",
+      "lints",
+      "listen",
+      "logging",
+      "matcher",
+      "material_color_utilities",
+      "material_ui",
+      "meta",
+      "native_toolchain_c",
+      "path",
+      "platform",
+      "process",
+      "pub_semver",
+      "record_use",
+      "riverpod",
+      "sky_engine",
+      "source_span",
+      "stack_trace",
+      "state_notifier",
+      "stream_channel",
+      "string_scanner",
+      "term_glyph",
+      "test_api",
+      "typed_data",
+      "uuid",
+      "vector_math",
+      "vm_service",
+      "web",
+      "yaml"
+    ],
+    "transitiveJustifications": {
+      "cupertino_ui": "Flutter 3.50.2 SDK widget package split; unused in Headless engine.",
+      "material_ui": "Flutter 3.50.2 SDK widget package split; unused in Headless engine.",
+      "web": "Transitive web-stub dependency via riverpod/test_api/flutter_test/cryptography; zero network calls used."
+    },
+    "blockedNameSubstrings": [
+      "analytics",
+      "crashlytics",
+      "telemetry"
+    ],
+    "blockedNamePrefixes": [
+      "firebase_",
+      "sentry_",
+      "umeng_"
+    ]
+  },
+  "android": {
+    "applicationId": "io.github.yui0818.periodiq",
+    "pinnedSigningCertSha256": "b91d5070906b8326ed8603f84f4f55c195fd58699ae29dabd71edb265f57080a",
+    "requireV2Signing": true,
+    "requireV3Signing": true,
+    "forbidV1Signing": true,
+    "requirePageAlignmentBytes": 16384,
+    "abiVersionCodeBases": {
+      "armeabi-v7a": 1000,
+      "arm64-v8a": 2000,
+      "x86_64": 4000
+    },
+    "permissionAllowlist": [
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
+      "android.permission.CAMERA",
+      "${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+    ],
+    "requiredApplicationAttributes": {
+      "android:allowBackup": "false",
+      "android:usesCleartextTraffic": "false",
+      "android:dataExtractionRules": "@xml/data_extraction_rules",
+      "android:fullBackupContent": "@xml/full_backup_content"
+    },
+    "requiredNonExportedComponents": [
+      ".ExportShareProvider",
+      ".ReminderReceiver"
+    ],
+    "requiredExcludedBackupDomains": [
+      "root",
+      "database",
+      "sharedpref",
+      "file",
+      "external",
+      "device_file",
+      "device_database"
+    ],
+    "forbiddenArchiveEntries": [
+      "DebugProbesKt.bin",
+      "META-INF/version-control-info.textproto",
+      "OFL.txt"
+    ],
+    "requiredScreenPrivacyTokens": [
+      "setRecentsScreenshotEnabled(false)",
+      "onPause",
+      "FLAG_SECURE"
+    ]
+  },
+  "windows": {
+    "requiredPeDllCharacteristics": {
+      "highEntropyVa": 32,
+      "dynamicBase": 64,
+      "nxCompat": 256,
+      "guardCf": 16384
+    },
+    "forbiddenBinaryStrings": [
+      "PERIODIQ_TEST_ISOLATION",
+      "PIQ_TEST_SANDBOX_ROOT",
+      "MENSTRUAL_DB_PATH",
+      "keystore.properties"
+    ],
+    "forbiddenPathPatterns": [
+      "[A-Za-z]:\\\\",
+      "/home/",
+      "/Users/",
+      "my_project"
+    ]
+  },
+  "forbiddenFiles": {
+    "exactNamesLowercase": [
+      "mock.js",
+      "api.mock.js",
+      "ofl.txt",
+      "keystore.properties",
+      "signing.properties",
+      "readme.md"
+    ],
+    "extensionsLowercase": [
+      ".db",
+      ".sqlite",
+      ".sqlite3",
+      ".bak",
+      ".jks",
+      ".keystore",
+      ".pem",
+      ".p12",
+      ".pfx",
+      ".pdb",
+      ".map"
+    ],
+    "archiveMaxUncompressedBytes": 268435456
+  },
+  "webForbidden": {
+    "forbiddenApiPatterns": [
+      "\\bfetch\\s*\\(",
+      "\\bXMLHttpRequest\\b",
+      "\\bWebSocket\\b",
+      "\\bEventSource\\b",
+      "\\bindexedDB\\b",
+      "\\bcaches\\s*\\.\\s*open\\s*\\(",
+      "\\bnavigator\\s*\\.\\s*sendBeacon\\s*\\(",
+      "\\beval\\s*\\(",
+      "\\bnew\\s+Function\\s*\\(",
+      "wss?://",
+      "ftp://",
+      "\\blocalStorage\\b",
+      "\\bsessionStorage\\b",
+      "\\bdocument\\.cookie\\b",
+      "@import\\s+url\\s*\\("
+    ],
+    "allowedRemoteUrlExceptions": [
+      "http://www.w3.org/2000/svg"
+    ],
+    "forbiddenBridgeTokenExposurePatterns": [
+      "window\\.__piqBridgeToken"
+    ],
+    "forbiddenCspDirectives": [
+      "unsafe-eval",
+      "https:",
+      "http:",
+      "frame-ancestors"
+    ],
+    "requiredCspTokens": [
+      "script-src 'self'",
+      "base-uri 'none'",
+      "form-action 'none'"
+    ],
+    "forbiddenDomainTerms": [
+      "fertile",
+      "fertility",
+      "safePeriod",
+      "safe_period",
+      "安全期",
+      "易孕期"
+    ],
+    "forbiddenServerSymbols": [
+      "HttpServer",
+      "ServerSocket",
+      "RawServerSocket"
+    ]
+  },
+  "polyform": {
+    "requiredMarker": "PolyForm Noncommercial License 1.0.0",
+    "scanTopLines": 10,
+    "excludedPathSubstrings": [
+      "/.gradle/",
+      "/.kotlin/",
+      "/.cxx/",
+      "/build/",
+      "/generated_plugin_registrant.",
+      "/GeneratedPluginRegistrant.java",
+      "/third_party/"
+    ]
+  },
+  "notices": {
+    "rootFile": "THIRD_PARTY_NOTICES.txt",
+    "bundledAssetPath": "assets/notices/THIRD_PARTY_NOTICES.txt",
+    "forbiddenRuntimeName": "OFL.txt",
+    "mandatoryTokens": [
+      "Inter",
+      "Rasmus Andersson",
+      "The Inter Project Authors",
+      "SIL Open Font License",
+      "sqlite3mc",
+      "Ulrich Telle",
+      "Microsoft",
+      "WebView2",
+      "PolyForm Noncommercial License 1.0.0"
+    ]
+  }
+}

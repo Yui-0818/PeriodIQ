@@ -5,28 +5,12 @@
 
 #include "tray_manager.h"
 
-#include <algorithm>
-#include <cstring>
-
+#include "core/win_utf.h"
 #include "resource.h"
 
-namespace {
-
-void CopyWideTruncated(wchar_t* dest, size_t dest_count,
-                       const std::wstring& src) {
-  if (dest == nullptr || dest_count == 0) {
-    return;
-  }
-  const size_t copy_len = (std::min)(src.size(), dest_count - 1);
-  if (copy_len > 0) {
-    std::wmemcpy(dest, src.data(), copy_len);
-  }
-  dest[copy_len] = L'\0';
-}
-
-}  // namespace
-
-TrayManager::TrayManager() = default;
+TrayManager::TrayManager(std::shared_ptr<piq_win::ModalGuard> modal_guard)
+    : modal_guard_(modal_guard ? std::move(modal_guard)
+                               : std::make_shared<piq_win::ModalGuard>()) {}
 
 TrayManager::~TrayManager() {
   Destroy();
@@ -39,15 +23,23 @@ bool TrayManager::Initialize(HWND hwnd) {
   hwnd_ = hwnd;
   taskbar_created_msg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
 
+#ifdef PERIODIQ_TEST_ISOLATION
+  // Skip Shell_NotifyIconW inside isolated test runs to prevent orphan icons.
+  icon_added_ = false;
+  return true;
+#else
   const int cx = ::GetSystemMetrics(SM_CXSMICON);
   const int cy = ::GetSystemMetrics(SM_CYSMICON);
   icon_ = static_cast<HICON>(::LoadImageW(
       ::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
       cx, cy, LR_DEFAULTCOLOR));
+  owns_icon_ = (icon_ != nullptr);
   if (icon_ == nullptr) {
     icon_ = ::LoadIconW(nullptr, IDI_APPLICATION);
+    owns_icon_ = false;
   }
   return AddIcon();
+#endif
 }
 
 void TrayManager::Destroy() {
@@ -60,8 +52,11 @@ void TrayManager::Destroy() {
     icon_added_ = false;
   }
   if (icon_ != nullptr) {
-    ::DestroyIcon(icon_);
+    if (owns_icon_) {
+      ::DestroyIcon(icon_);
+    }
     icon_ = nullptr;
+    owns_icon_ = false;
   }
   hwnd_ = nullptr;
 }
@@ -93,6 +88,11 @@ void TrayManager::SetLocale(const std::string& locale_code) {
 
 bool TrayManager::ShowNotification(const std::string& title_utf8,
                                    const std::string& body_utf8) {
+#ifdef PERIODIQ_TEST_ISOLATION
+  (void)title_utf8;
+  (void)body_utf8;
+  return false;
+#else
   if (hwnd_ == nullptr) {
     return false;
   }
@@ -106,17 +106,26 @@ bool TrayManager::ShowNotification(const std::string& title_utf8,
   nid.uFlags = NIF_INFO;
   nid.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME;
 
-  const std::wstring title = Utf8ToWide(title_utf8);
-  const std::wstring body = Utf8ToWide(body_utf8);
-  CopyWideTruncated(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), title);
-  CopyWideTruncated(nid.szInfo, ARRAYSIZE(nid.szInfo), body);
+  const std::wstring title = piq_win::Utf8ToWideStrict(title_utf8);
+  const std::wstring body = piq_win::Utf8ToWideStrict(body_utf8);
+  piq_win::CopyWideTruncatedSafe(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle),
+                                 title);
+  piq_win::CopyWideTruncatedSafe(nid.szInfo, ARRAYSIZE(nid.szInfo), body);
 
   return ::Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
+#endif
 }
 
 bool TrayManager::HandleMessage(
     UINT message, WPARAM wparam, LPARAM lparam,
     const std::function<void(TrayAction)>& on_action) {
+  (void)wparam;
+#ifdef PERIODIQ_TEST_ISOLATION
+  (void)message;
+  (void)lparam;
+  (void)on_action;
+  return false;
+#else
   if (taskbar_created_msg_ != 0 && message == taskbar_created_msg_) {
     icon_added_ = false;
     AddIcon();
@@ -144,9 +153,13 @@ bool TrayManager::HandleMessage(
     default:
       return false;
   }
+#endif
 }
 
 bool TrayManager::AddIcon() {
+#ifdef PERIODIQ_TEST_ISOLATION
+  return false;
+#else
   if (hwnd_ == nullptr) {
     return false;
   }
@@ -157,7 +170,7 @@ bool TrayManager::AddIcon() {
   nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   nid.uCallbackMessage = kTrayCallbackMessage;
   nid.hIcon = icon_;
-  CopyWideTruncated(nid.szTip, ARRAYSIZE(nid.szTip), L"PeriodIQ");
+  piq_win::CopyWideTruncatedSafe(nid.szTip, ARRAYSIZE(nid.szTip), L"PeriodIQ");
 
   if (!::Shell_NotifyIconW(NIM_ADD, &nid)) {
     return false;
@@ -166,6 +179,7 @@ bool TrayManager::AddIcon() {
   ::Shell_NotifyIconW(NIM_SETVERSION, &nid);
   icon_added_ = true;
   return true;
+#endif
 }
 
 void TrayManager::ShowContextMenu(
@@ -184,21 +198,38 @@ void TrayManager::ShowContextMenu(
 
   POINT pt{};
   ::GetCursorPos(&pt);
-  ::SetForegroundWindow(hwnd_);
-  const UINT selected = ::TrackPopupMenuEx(
-      menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_NONOTIFY | TPM_RETURNCMD,
-      pt.x, pt.y, hwnd_, nullptr);
-  ::PostMessageW(hwnd_, WM_NULL, 0, 0);
+  HWND hwnd = hwnd_;
+  std::shared_ptr<piq_win::ModalGuard> guard = modal_guard_;
+
+  UINT selected = 0;
+  {
+    piq_win::ModalScope modal_scope(guard.get());
+    ::SetForegroundWindow(hwnd);
+    selected = ::TrackPopupMenuEx(
+        menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_NONOTIFY | TPM_RETURNCMD,
+        pt.x, pt.y, hwnd, nullptr);
+    ::PostMessageW(hwnd, WM_NULL, 0, 0);
+  }
   ::DestroyMenu(menu);
 
-  if (!on_action) {
+  // If teardown was requested while the menu modal loop was active, replay
+  // WM_CLOSE safely now that the nested loop has unwound (WIN-005).
+  if (guard->ConsumeDeferredClose()) {
+    if (::IsWindow(hwnd)) {
+      ::PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
     return;
   }
+  if (!guard->is_alive() || !on_action) {
+    return;
+  }
+
   switch (selected) {
     case kCmdShow:
       on_action(TrayAction::kShow);
       break;
     case kCmdLock:
+      guard->BumpLockEpoch();
       on_action(TrayAction::kLock);
       break;
     case kCmdExit:
@@ -207,19 +238,4 @@ void TrayManager::ShowContextMenu(
     default:
       break;
   }
-}
-
-std::wstring TrayManager::Utf8ToWide(const std::string& utf8) {
-  if (utf8.empty()) {
-    return std::wstring();
-  }
-  const int required = ::MultiByteToWideChar(
-      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-  if (required <= 0) {
-    return std::wstring();
-  }
-  std::wstring out(static_cast<size_t>(required), L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
-                        out.data(), required);
-  return out;
 }

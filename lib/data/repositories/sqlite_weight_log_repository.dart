@@ -53,8 +53,18 @@ final class SqliteWeightLogRepository implements WeightLogRepository {
   Future<WeightLog> upsertWeightLog({
     required CalendarDate recordedDate,
     required double weightKg,
+    CalendarDate? today,
   }) async {
     final db = _vault.requireOpenDatabase();
+    if (today != null && recordedDate > today) {
+      throw DomainError(
+        code: DomainErrorCode.validationError,
+        message:
+            'recordedDate (${recordedDate.toIso()}) cannot be after today '
+            '(${today.toIso()}).',
+        field: 'recorded_date',
+      );
+    }
     if (!weightKg.isFinite ||
         weightKg < WeightLog.minWeightKg ||
         weightKg > WeightLog.maxWeightKg) {

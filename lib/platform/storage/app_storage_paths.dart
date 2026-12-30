@@ -32,9 +32,9 @@ final class AppStorageLocations {
 
   @override
   String toString() =>
-      'AppStorageLocations(dataDirPath: $dataDirPath, '
-      'legacyV3DbPath: $legacyV3DbPath, '
-      'snapshotsDirPath: $snapshotsDirPath)';
+      'AppStorageLocations(dataDirPath: <redacted>, '
+      'legacyV3DbPath: <redacted>, '
+      'snapshotsDirPath: <redacted>)';
 }
 
 /// Platform-isolated resolver for PeriodIQ application data directories.

@@ -218,7 +218,6 @@ abstract final class I18nKeys {
   static const String youThemeSystem = 'you.themeSystem';
   static const String youLanguage = 'you.language';
   static const String youSecurity = 'you.security';
-  static const String youM3bPreviewNote = 'you.m3bPreviewNote';
   static const String youZoneProfile = 'you.zoneProfile';
   static const String youZoneVault = 'you.zoneVault';
   static const String youZoneData = 'you.zoneData';
@@ -242,7 +241,6 @@ abstract final class I18nKeys {
   static const String youImportPickFile = 'you.importPickFile';
   static const String youImportLimitHint = 'you.importLimitHint';
   static const String youImportTooLarge = 'you.importTooLarge';
-  static const String youImportSafPending = 'you.importSafPending';
   static const String youImportSummary = 'you.importSummary';
   static const String youImportConfirmTitle = 'you.importConfirmTitle';
   static const String youImportConfirmBody = 'you.importConfirmBody';
@@ -603,4 +601,10 @@ abstract final class I18nKeys {
   static const String insTraceRegimeHybrid = 'ins.traceRegimeHybrid';
   static const String insTraceRegimeFallback = 'ins.traceRegimeFallback';
   static const String insTraceSignalsNone = 'ins.traceSignalsNone';
+  static const String insTraceSigS1 = 'ins.traceSigS1';
+  static const String insTraceSigDisrupt = 'ins.traceSigDisrupt';
+  static const String insTraceSigWeight = 'ins.traceSigWeight';
+  static const String insTraceSigTz = 'ins.traceSigTz';
+  static const String insTraceSigMucus = 'ins.traceSigMucus';
+  static const String insTraceSigPpg = 'ins.traceSigPpg';
 }

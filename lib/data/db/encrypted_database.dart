@@ -5,7 +5,7 @@
 
 import 'dart:typed_data';
 
-import 'package:periodiq/data/db/schema_v2.dart';
+import 'package:periodiq/data/db/schema_v3.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Exception thrown when an encrypted SQLite database fails integrity checks.
@@ -56,11 +56,17 @@ final class EncryptedDatabase {
   ///
   /// Enforces:
   /// 1. `dek.length == 32`.
-  /// 2. Fail-closed cipher gate (`PRAGMA cipher` and `PRAGMA sqlite3mc_version`).
-  /// 3. Strict PRAGMA order (`cipher='sqlcipher'`, `legacy=4`, `key="x'<hex>'"`).
-  /// 4. `PRAGMA quick_check` single-row `'ok'`.
-  /// 5. `WAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
-  /// 6. Forward-only [SchemaMigrator.migrate].
+  /// 2. Immediate `PRAGMA busy_timeout = 5000` before touching encrypted pages
+  ///    so concurrent locks wait instead of falsely triggering quarantine (`DBM-003`).
+  /// 3. Fail-closed cipher gate (`PRAGMA cipher`, `PRAGMA sqlite3mc_version`,
+  ///    `PRAGMA legacy == 4`, `PRAGMA secure_delete == 1`).
+  /// 4. `PRAGMA temp_store = MEMORY` asserted `== 2` (`DBM-008`).
+  /// 5. `PRAGMA quick_check` single-row `'ok'`.
+  /// 6. `WAL`, `foreign_keys = ON`.
+  /// 7. Forward-only [SchemaV3Migrator.migrate] (rejecting `< 0 || > 3`, `DBM-017`).
+  ///
+  /// Residual runtime note (`DBM-016`): Dart `String` values passed to
+  /// `PRAGMA key` are immutable on the Dart heap and cannot be zeroed in place.
   static EncryptedDatabase openEncrypted({
     required String dbPath,
     required Uint8List dek,
@@ -74,7 +80,12 @@ final class EncryptedDatabase {
     }
 
     final db = sqlite3.open(dbPath);
+    final Uint8List hexBytes = Uint8List(dek.length * 2);
     try {
+      // Must be the very first PRAGMA so busy/locked handles wait up to 5s
+      // before any page read, quick_check, journal_mode, or DDL (`DBM-003`).
+      db.execute('PRAGMA busy_timeout = 5000;');
+
       // Fail-Closed Cipher Gate before writing any byte (PRAGMA cipher does not
       // touch encrypted file pages on existing DBs, whereas SELECT requires key).
       final initialCipher = _readSingleScalarString(db, 'PRAGMA cipher;');
@@ -83,13 +94,19 @@ final class EncryptedDatabase {
       }
 
       // Strict PRAGMA order for SQLCipher v4 raw 256-bit key mode.
-      final hexDek = _toLowerHex(dek);
+      _writeLowerHexBytes(dek, hexBytes);
+      final hexDek = String.fromCharCodes(hexBytes);
+      hexBytes.fillRange(0, hexBytes.length, 0);
+
       db.execute("PRAGMA cipher = 'sqlcipher';");
       db.execute('PRAGMA legacy = 4;');
       db.execute("PRAGMA key = \"x'$hexDek'\";");
 
-      // Confirm sqlite3mc version & SQLCipher mode once key is applied.
-      // Let SqliteException propagate on corrupt/unreadable DB pages.
+      // Keep temporary sort/index/view tables strictly in RAM (`DBM-008`).
+      db.execute('PRAGMA temp_store = MEMORY;');
+
+      // Confirm sqlite3mc version & SQLCipher v4 mode once key is applied.
+      // Let SqliteException propagate on corrupt/unreadable/busy DB pages.
       final activeCipher = _readSingleScalarString(db, 'PRAGMA cipher;');
       final mcVersionRows = db.select('SELECT sqlite3mc_version();');
       final mcVersion = mcVersionRows.isEmpty
@@ -99,6 +116,31 @@ final class EncryptedDatabase {
           mcVersion == null ||
           mcVersion.isEmpty) {
         throw StateError('sqlite3mc cipher extension not active');
+      }
+
+      final int? legacyMode = _readSingleScalarInt(db, 'PRAGMA legacy;');
+      if (legacyMode != 4) {
+        throw StateError(
+          'Expected SQLCipher legacy mode 4, got $legacyMode.',
+        );
+      }
+
+      final int? tempStoreMode = _readSingleScalarInt(db, 'PRAGMA temp_store;');
+      if (tempStoreMode != 2) {
+        throw StateError(
+          'Expected PRAGMA temp_store = MEMORY (2), got $tempStoreMode.',
+        );
+      }
+
+      int? secureDelete = _readSingleScalarInt(db, 'PRAGMA secure_delete;');
+      if (secureDelete == 0) {
+        db.execute('PRAGMA secure_delete = 1;');
+        secureDelete = _readSingleScalarInt(db, 'PRAGMA secure_delete;');
+      }
+      if (secureDelete != 1) {
+        throw StateError(
+          'Expected PRAGMA secure_delete = 1, got $secureDelete.',
+        );
       }
 
       // Integrity gate: fails on wrong key or corrupted ciphertext/header.
@@ -118,9 +160,10 @@ final class EncryptedDatabase {
       db.execute('PRAGMA foreign_keys = ON;');
       db.execute('PRAGMA busy_timeout = 5000;');
 
-      SchemaV2Migrator.migrate(db);
+      SchemaV3Migrator.migrate(db);
       return EncryptedDatabase._(db, dbPath);
     } catch (_) {
+      hexBytes.fillRange(0, hexBytes.length, 0);
       db.close();
       rethrow;
     }
@@ -187,6 +230,11 @@ final class EncryptedDatabase {
       return;
     }
     _closed = true;
+    try {
+      rawDb.execute('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch (_) {
+      // Best-effort WAL truncation on close (`DBM-016`).
+    }
     rawDb.close();
   }
 
@@ -209,13 +257,34 @@ final class EncryptedDatabase {
     }
   }
 
-  static String _toLowerHex(Uint8List bytes) {
-    const hexChars = '0123456789abcdef';
-    final buf = StringBuffer();
-    for (final b in bytes) {
-      buf.write(hexChars[(b >> 4) & 0x0f]);
-      buf.write(hexChars[b & 0x0f]);
+  static int? _readSingleScalarInt(Database db, String sql) {
+    try {
+      final rows = db.select(sql);
+      if (rows.isEmpty || rows.first.values.isEmpty) {
+        return null;
+      }
+      final Object? val = rows.first.values.first;
+      if (val is int) {
+        return val;
+      }
+      if (val is num) {
+        return val.toInt();
+      }
+      return int.tryParse(val?.toString().trim() ?? '');
+    } catch (_) {
+      return null;
     }
-    return buf.toString();
+  }
+
+  static void _writeLowerHexBytes(Uint8List bytes, Uint8List out) {
+    const List<int> hexCodes = <int>[
+      0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+      0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
+    ];
+    for (int i = 0; i < bytes.length; i++) {
+      final int b = bytes[i];
+      out[i * 2] = hexCodes[(b >> 4) & 0x0f];
+      out[i * 2 + 1] = hexCodes[b & 0x0f];
+    }
   }
 }
