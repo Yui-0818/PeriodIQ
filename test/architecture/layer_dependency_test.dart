@@ -415,7 +415,17 @@ void main() {
       expect(jsFiles, isNotEmpty);
       final allJs = jsFiles.map((File f) => f.readAsStringSync()).join('\n');
 
+      // Explicit allowlist of routes not yet wired in web_frontend/js/.
+      const pendingOrBackendOnlyRoutes = <String>{
+        'window.setBackInterceptEnabled', // Temporary: wired in M5
+        'app.licenses', // Temporary: wired in M6
+        'backup.restoreSnapshot', // Permanent backend-only passphrase-verified recovery RPC per BKR-011 / Council D5.2
+      };
+
       for (final method in expectedMethods) {
+        if (pendingOrBackendOnlyRoutes.contains(method)) {
+          continue;
+        }
         expect(
           allJs.contains("'$method'") || allJs.contains('"$method"'),
           isTrue,

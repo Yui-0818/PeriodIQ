@@ -129,5 +129,33 @@ void main() {
       await sub.cancel();
       expect(fake.activeListenerCount, 0);
     });
+
+    test('AND-003: cancel during awaited listen immediately sends cancel',
+        () async {
+      final List<String> calls = <String>[];
+      final Completer<void> listenGate = Completer<void>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(methodChannel, (MethodCall call) async {
+        calls.add(call.method);
+        if (call.method == 'listen') {
+          await listenGate.future;
+        }
+        return null;
+      });
+
+      final AndroidTiltSensorService service = AndroidTiltSensorService(
+        targetPlatformOverride: TargetPlatform.android,
+      );
+      final StreamSubscription<TiltSample> sub = service.stream.listen((_) {});
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, equals(<String>['listen']));
+
+      final Future<void> cancelFut = sub.cancel();
+      listenGate.complete();
+      await cancelFut;
+      await pumpEventQueue();
+
+      expect(calls, equals(<String>['listen', 'cancel']));
+    });
   });
 }

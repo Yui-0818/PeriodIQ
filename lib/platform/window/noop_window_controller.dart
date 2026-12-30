@@ -51,6 +51,9 @@ class NoopWindowController implements WindowController {
   Future<void> setDarkAppearance(bool isDark) async {}
 
   @override
+  Future<void> setBackInterceptEnabled(bool enabled) async {}
+
+  @override
   Future<void> setCloseAction(WindowCloseAction action) async {}
 
   @override

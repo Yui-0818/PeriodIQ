@@ -395,5 +395,124 @@ void main() {
 
       await sub.cancel();
     });
+
+    test('PPG-006: stale sub1.cancel() does not stop session 2, and dispose during teardown prevents startCapture',
+        () async {
+      final TestDefaultBinaryMessenger messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final List<String> calls = <String>[];
+      Completer<void>? stopGate;
+
+      messenger.setMockMethodCallHandler(methodChannel, (MethodCall call) async {
+        calls.add(call.method);
+        if (call.method == 'startCapture') {
+          return true;
+        }
+        if (call.method == 'stopCapture' && stopGate != null) {
+          final Completer<void> g = stopGate!;
+          stopGate = null;
+          await g.future;
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(
+        eventControlChannel,
+        (MethodCall call) async => null,
+      );
+
+      // Part A: session 2 replaces session 1; later sub1.cancel() must NOT send stopCapture.
+      final AndroidPpgCaptureService svcA = AndroidPpgCaptureService(
+        targetPlatformOverride: TargetPlatform.android,
+      );
+      final StreamSubscription<PpgRawSample> sub1 =
+          svcA.startCapture(maxDurationSec: 20).listen((_) {});
+      await pumpEventQueue();
+      expect(calls, equals(<String>['startCapture']));
+
+      final StreamSubscription<PpgRawSample> sub2 =
+          svcA.startCapture(maxDurationSec: 20).listen((_) {});
+      await pumpEventQueue();
+      expect(calls, equals(<String>['startCapture', 'stopCapture', 'startCapture']));
+
+      await sub1.cancel();
+      await pumpEventQueue();
+      expect(calls, equals(<String>['startCapture', 'stopCapture', 'startCapture']));
+
+      await sub2.cancel();
+      await pumpEventQueue();
+      expect(
+        calls,
+        equals(<String>['startCapture', 'stopCapture', 'startCapture', 'stopCapture']),
+      );
+
+      // Part B: dispose() while second stream awaits teardown must never call startCapture again.
+      calls.clear();
+      final AndroidPpgCaptureService svcB = AndroidPpgCaptureService(
+        targetPlatformOverride: TargetPlatform.android,
+      );
+      final StreamSubscription<PpgRawSample> s1 =
+          svcB.startCapture(maxDurationSec: 20).listen((_) {});
+      await pumpEventQueue();
+      calls.clear();
+
+      stopGate = Completer<void>();
+      final StreamSubscription<PpgRawSample> s2 =
+          svcB.startCapture(maxDurationSec: 20).listen((_) {});
+      await Future<void>.delayed(Duration.zero);
+      final Future<void> disposeFut = svcB.dispose();
+      stopGate = null;
+      await pumpEventQueue();
+      await disposeFut;
+      expect(calls.contains('startCapture'), isFalse);
+
+      await s1.cancel();
+      await s2.cancel();
+    });
+
+    test('PPG-016: ignores non-finite timestampMs/elapsedMs without throwing',
+        () async {
+      final TestDefaultBinaryMessenger messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(methodChannel, (MethodCall call) async {
+        if (call.method == 'startCapture') return true;
+        return null;
+      });
+      messenger.setMockMethodCallHandler(
+        eventControlChannel,
+        (MethodCall call) async => null,
+      );
+
+      final AndroidPpgCaptureService service = AndroidPpgCaptureService(
+        targetPlatformOverride: TargetPlatform.android,
+      );
+      final List<PpgRawSample> samples = <PpgRawSample>[];
+      final StreamSubscription<PpgRawSample> sub =
+          service.startCapture(maxDurationSec: 20).listen(samples.add);
+      await pumpEventQueue();
+
+      await messenger.handlePlatformMessage(
+        eventChannelName,
+        codec.encodeSuccessEnvelope(<String, Object?>{
+          'timestampMs': double.nan,
+          'redMean': 180.0,
+          'saturatedRatio': 0.0,
+          'elapsedMs': 100,
+        }),
+        (_) {},
+      );
+      await messenger.handlePlatformMessage(
+        eventChannelName,
+        codec.encodeSuccessEnvelope(<String, Object?>{
+          'timestampMs': 100,
+          'redMean': 180.0,
+          'saturatedRatio': 0.0,
+          'elapsedMs': double.infinity,
+        }),
+        (_) {},
+      );
+      await pumpEventQueue();
+      expect(samples, isEmpty);
+      await sub.cancel();
+    });
   });
 }

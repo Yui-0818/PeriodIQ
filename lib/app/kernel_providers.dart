@@ -143,6 +143,69 @@ final NotifierProvider<TiltParallaxEnabledNotifier, bool>
   TiltParallaxEnabledNotifier.new,
 );
 
+/// Tracks transient OS/user reduced-motion preference (`SEAM3-002`).
+/// Never persisted to `device_prefs.json`.
+class ReducedMotionNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setReducedMotion(bool reduced) {
+    if (state != reduced) {
+      state = reduced;
+    }
+  }
+}
+
+final NotifierProvider<ReducedMotionNotifier, bool> reducedMotionProvider =
+    NotifierProvider<ReducedMotionNotifier, bool>(ReducedMotionNotifier.new);
+
+/// Tracks whether the host window/activity is actively foregrounded (`SEAM3-002`).
+class AppForegroundNotifier extends Notifier<bool> {
+  @override
+  bool build() => true;
+
+  void setForeground(bool foreground) {
+    if (state != foreground) {
+      state = foreground;
+    }
+  }
+}
+
+final NotifierProvider<AppForegroundNotifier, bool> appForegroundProvider =
+    NotifierProvider<AppForegroundNotifier, bool>(AppForegroundNotifier.new);
+
+/// Single-source 5-gate hardware tilt parallax predicate (`V4-D12`, `SEAM3-002`, `SEAM4-004`).
+bool computeEffectiveTiltEnabled({
+  required bool userEnabled,
+  required bool isUnlocked,
+  required bool reducedMotion,
+  required String themeId,
+  required bool isForeground,
+}) {
+  final bool isAstralTheme = themeId == ThemeIds.astralNight ||
+      themeId == ThemeIds.astralDay ||
+      themeId == ThemeIds.system;
+  return userEnabled &&
+      isUnlocked &&
+      !reducedMotion &&
+      isAstralTheme &&
+      isForeground;
+}
+
+/// 5-gate hardware tilt parallax enablement (`V4-D12`, `SEAM3-002`, `SEAM4-004`):
+/// `userEnabled && unlocked && !reducedMotion && isAstralTheme && foreground`.
+final Provider<bool> effectiveTiltEnabledProvider = Provider<bool>((Ref ref) {
+  return computeEffectiveTiltEnabled(
+    userEnabled: ref.watch(tiltParallaxEnabledProvider),
+    isUnlocked: ref.watch(
+      vaultSessionProvider.select((VaultSessionState s) => s.isUnlocked),
+    ),
+    reducedMotion: ref.watch(reducedMotionProvider),
+    themeId: ref.watch(themeIdProvider),
+    isForeground: ref.watch(appForegroundProvider),
+  );
+});
+
 /// Provides the non-sensitive pre-unlock [UiPrefsRepository] (`V4-D11`).
 final Provider<UiPrefsRepository> uiPrefsRepositoryProvider =
     Provider<UiPrefsRepository>(
@@ -180,6 +243,23 @@ final Provider<ReminderService> reminderServiceProvider =
 /// Coordinates non-sensitive device preferences (`device_prefs.json`),
 /// Android tilt toggle, Windows close action, and offline reminder scheduling.
 class DevicePrefsNotifier extends Notifier<DevicePrefs> {
+  int _reminderEpoch = 0;
+  Future<void> _reminderTail = Future<void>.value();
+
+  Future<void> _runReminderSerialized(Future<void> Function() action) {
+    final Completer<void> completer = Completer<void>();
+    final Future<void> prev = _reminderTail;
+    _reminderTail = prev.then((_) async {
+      try {
+        await action();
+        completer.complete();
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
   @override
   DevicePrefs build() => const DevicePrefs();
 
@@ -244,18 +324,33 @@ class DevicePrefsNotifier extends Notifier<DevicePrefs> {
     await _persist(next);
   }
 
-  /// Records an opaque `tz:<16-hex>` cycle-start dismissal token (`#4`).
-  Future<void> setDismissedTzPromptCycleStart(String token) async {
+  /// Clears the persisted UTC offset (`BRG-016`).
+  Future<void> clearLastTzOffsetMin() async {
+    if (state.lastTzOffsetMin == null) {
+      return;
+    }
+    final DevicePrefs next = state.copyWith(clearLastTzOffsetMin: true);
+    state = next;
+    await _persist(next);
+  }
+
+  /// Updates the in-memory opaque `tz:<16-hex>` cycle-start dismissal mirror
+  /// ONLY (`CRV-001`). Encrypted persistence lives exclusively in SQLCipher
+  /// `vault_security_state`; plaintext `device_prefs.json` is never written.
+  void setDismissedTzPromptCycleStart(String? token) {
+    if (token == null) {
+      if (state.dismissedTzPromptCycleStart != null) {
+        state = state.copyWith(clearDismissedTzPromptCycleStart: true);
+      }
+      return;
+    }
     if (!JsonDevicePrefsRepository.isValidOpaqueTzToken(token)) {
       return;
     }
     if (state.dismissedTzPromptCycleStart == token) {
       return;
     }
-    final DevicePrefs next =
-        state.copyWith(dismissedTzPromptCycleStart: token);
-    state = next;
-    await _persist(next);
+    state = state.copyWith(dismissedTzPromptCycleStart: token);
   }
 
   /// Toggles offline reminders, rolling back automatically if Android API 33+
@@ -268,6 +363,7 @@ class DevicePrefsNotifier extends Notifier<DevicePrefs> {
         return false;
       }
       if (perm == ReminderPermissionStatus.denied) {
+        _reminderEpoch += 1;
         if (state.reminders.enabled) {
           final DevicePrefs rolledBack = state.copyWith(
             reminders: state.reminders.copyWith(enabled: false),
@@ -275,9 +371,13 @@ class DevicePrefsNotifier extends Notifier<DevicePrefs> {
           state = rolledBack;
           await _persist(rolledBack);
         }
-        await ref.read(reminderServiceProvider).cancelAll();
+        await _runReminderSerialized(
+          () => ref.read(reminderServiceProvider).cancelAll(),
+        );
         return false;
       }
+    } else {
+      _reminderEpoch += 1;
     }
     final DevicePrefs next = state.copyWith(
       reminders: state.reminders.copyWith(enabled: enabled),
@@ -287,71 +387,95 @@ class DevicePrefsNotifier extends Notifier<DevicePrefs> {
     if (enabled) {
       await rescheduleReminders();
     } else {
-      await ref.read(reminderServiceProvider).cancelAll();
+      await _runReminderSerialized(
+        () => ref.read(reminderServiceProvider).cancelAll(),
+      );
     }
     return true;
   }
 
   Future<void> updateReminders(
-    ReminderSettings Function(ReminderSettings current) transform,
-  ) async {
+    ReminderSettings Function(ReminderSettings current) transform, {
+    bool skipReschedule = false,
+  }) async {
     final ReminderSettings nextReminders = transform(state.reminders);
     if (nextReminders == state.reminders) {
       return;
     }
+    if (!nextReminders.enabled) {
+      _reminderEpoch += 1;
+    }
     final DevicePrefs next = state.copyWith(reminders: nextReminders);
     state = next;
     await _persist(next);
+    if (skipReschedule) {
+      return;
+    }
     if (nextReminders.enabled) {
       await rescheduleReminders();
     } else {
-      await ref.read(reminderServiceProvider).cancelAll();
+      await _runReminderSerialized(
+        () => ref.read(reminderServiceProvider).cancelAll(),
+      );
     }
   }
 
   /// Computes neutral reminder slots from current unlocked snapshot and pushes
   /// them to the active [ReminderService]. Safe no-op while locked.
-  Future<void> rescheduleReminders() async {
-    final ReminderService service = ref.read(reminderServiceProvider);
-    if (!service.isSupported) {
-      return;
-    }
-    final ReminderSettings settings = state.reminders;
-    if (!settings.enabled) {
-      return;
-    }
-    final VaultSessionState session = ref.read(vaultSessionProvider);
-    final CycleDataSnapshot data = ref.read(cycleDataProvider);
-    if (!session.isUnlocked || !data.loaded) {
-      return;
-    }
-    final DateTime nowLocal = ref.read(clockProvider)().toLocal();
-    final CalendarDate today = data.asOfToday ??
-        CalendarDate(nowLocal.year, nowLocal.month, nowLocal.day);
-    final bool hasTodayEntry = data.dailyRecordsByDate.containsKey(today) ||
-        (data.journalsByDate[today]?.note.trim().isNotEmpty ?? false);
-    final List<NeutralReminderSlot> slots = ReminderPlanner.plan(
-      settings: settings,
-      nowLocal: nowLocal,
-      today: today,
-      cycles: data.cyclesAsc,
-      currentPrediction: data.currentFuturePrediction,
-      hasTodayDailyEntry: hasTodayEntry,
-    );
-    final AppLocale locale = ref.read(localeProvider);
-    await service.syncSlots(slots: slots, localeCode: locale.code);
+  Future<void> rescheduleReminders() {
+    final int epoch = _reminderEpoch;
+    return _runReminderSerialized(() async {
+      if (!ref.mounted || epoch != _reminderEpoch) {
+        return;
+      }
+      final ReminderService service = ref.read(reminderServiceProvider);
+      if (!service.isSupported) {
+        return;
+      }
+      final ReminderSettings settings = state.reminders;
+      if (!settings.enabled) {
+        return;
+      }
+      final VaultSessionState session = ref.read(vaultSessionProvider);
+      final CycleDataSnapshot data = ref.read(cycleDataProvider);
+      if (!session.isUnlocked || !data.loaded) {
+        return;
+      }
+      final DateTime nowLocal = ref.read(clockProvider)().toLocal();
+      final CalendarDate today = data.asOfToday ??
+          CalendarDate(nowLocal.year, nowLocal.month, nowLocal.day);
+      final bool hasTodayEntry = data.dailyRecordsByDate.containsKey(today) ||
+          (data.journalsByDate[today]?.note.trim().isNotEmpty ?? false);
+      final List<NeutralReminderSlot> slots = ReminderPlanner.plan(
+        settings: settings,
+        nowLocal: nowLocal,
+        today: today,
+        cycles: data.cyclesAsc,
+        currentPrediction: data.currentFuturePrediction,
+        hasTodayDailyEntry: hasTodayEntry,
+      );
+      final AppLocale locale = ref.read(localeProvider);
+      if (!ref.mounted || epoch != _reminderEpoch) {
+        return;
+      }
+      await service.syncSlots(slots: slots, localeCode: locale.code);
+    });
   }
 
-  /// Cancels all reminders and scrubs `device_prefs.json` on full vault wipe.
-  Future<void> resetOnWipe() async {
+  /// Cancels all reminders and scrubs `device_prefs.json` on full vault wipe,
+  /// serialized against any in-flight [rescheduleReminders] (`SEAM1-005`).
+  Future<void> resetOnWipe() {
+    _reminderEpoch += 1;
     final ReminderService reminders = ref.read(reminderServiceProvider);
     final DevicePrefsRepository repo = ref.read(devicePrefsRepositoryProvider);
     final WindowController win = ref.read(windowControllerProvider);
     state = const DevicePrefs();
     ref.read(tiltParallaxEnabledProvider.notifier).setEnabled(true);
-    await reminders.cancelAll();
-    await repo.reset();
-    unawaited(win.setCloseAction(WindowCloseAction.exit));
+    return _runReminderSerialized(() async {
+      await reminders.cancelAll();
+      await repo.reset();
+      await win.setCloseAction(WindowCloseAction.exit);
+    });
   }
 
   Future<void> _persist(DevicePrefs prefs) async {

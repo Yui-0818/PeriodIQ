@@ -124,6 +124,8 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
 
   StreamController<PpgRawSample>? _activeController;
   StreamSubscription<dynamic>? _activeEventSubscription;
+  void Function()? _markActiveTerminated;
+  int _sessionEpoch = 0;
   bool _disposed = false;
 
   @override
@@ -178,20 +180,45 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
 
     bool terminated = false;
     late final StreamController<PpgRawSample> controller;
+    StreamSubscription<dynamic>? localSub;
+    int? myEpoch;
+
+    void markTerminated() {
+      terminated = true;
+    }
+
+    void clearIfCurrent() {
+      if (identical(_activeController, controller)) {
+        _activeController = null;
+      }
+      if (localSub != null && identical(_activeEventSubscription, localSub)) {
+        _activeEventSubscription = null;
+      }
+      if (identical(_markActiveTerminated, markTerminated)) {
+        _markActiveTerminated = null;
+      }
+    }
 
     controller = StreamController<PpgRawSample>(
       onListen: () async {
+        final int epoch = ++_sessionEpoch;
+        myEpoch = epoch;
         if (_activeController != null || _activeEventSubscription != null) {
           await _teardownActiveStream(notifyNativeStop: true);
         }
-        if (controller.isClosed) {
+        // Abort if disposed, cancelled, or superseded during async teardown (`PPG-006`).
+        if (_disposed || controller.isClosed || terminated || epoch != _sessionEpoch) {
           return;
         }
         _activeController = controller;
+        _markActiveTerminated = markTerminated;
         final StreamSubscription<dynamic> sub =
             _eventChannel.receiveBroadcastStream().listen(
           (dynamic event) {
-            if (controller.isClosed) {
+            if (_disposed ||
+                controller.isClosed ||
+                terminated ||
+                epoch != _sessionEpoch) {
               return;
             }
             final PpgRawSample? sample = _parseSample(event);
@@ -201,6 +228,7 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
           },
           onError: (Object error, StackTrace stackTrace) {
             terminated = true;
+            clearIfCurrent();
             if (!controller.isClosed) {
               controller.addError(error, stackTrace);
               unawaited(controller.close());
@@ -208,12 +236,14 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
           },
           onDone: () {
             terminated = true;
+            clearIfCurrent();
             if (!controller.isClosed) {
               unawaited(controller.close());
             }
           },
           cancelOnError: true,
         );
+        localSub = sub;
         _activeEventSubscription = sub;
 
         try {
@@ -221,12 +251,26 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
             'startCapture',
             <String, Object?>{'maxDurationSec': clampedDurationSec},
           );
-          if (started != true && !terminated && !controller.isClosed) {
+          if (_disposed || terminated || controller.isClosed || epoch != _sessionEpoch) {
+            final bool needNativeStop = started == true &&
+                (_disposed ||
+                    ((terminated || controller.isClosed) &&
+                        epoch == _sessionEpoch));
             terminated = true;
             await sub.cancel();
-            if (identical(_activeEventSubscription, sub)) {
-              _activeEventSubscription = null;
+            clearIfCurrent();
+            if (needNativeStop) {
+              await _invokeStopCapture();
             }
+            if (!controller.isClosed) {
+              await controller.close();
+            }
+            return;
+          }
+          if (started != true) {
+            terminated = true;
+            await sub.cancel();
+            clearIfCurrent();
             controller.addError(
               PlatformException(
                 code: 'UNAVAILABLE',
@@ -239,19 +283,17 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
           if (!terminated && !controller.isClosed) {
             terminated = true;
             await sub.cancel();
-            if (identical(_activeEventSubscription, sub)) {
-              _activeEventSubscription = null;
-            }
+            clearIfCurrent();
             controller.addError(error, stackTrace);
             await controller.close();
+          } else {
+            clearIfCurrent();
           }
         } on MissingPluginException catch (_, stackTrace) {
           if (!terminated && !controller.isClosed) {
             terminated = true;
             await sub.cancel();
-            if (identical(_activeEventSubscription, sub)) {
-              _activeEventSubscription = null;
-            }
+            clearIfCurrent();
             controller.addError(
               PlatformException(
                 code: 'UNAVAILABLE',
@@ -260,15 +302,17 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
               stackTrace,
             );
             await controller.close();
+          } else {
+            clearIfCurrent();
           }
         }
       },
       onCancel: () async {
-        final StreamSubscription<dynamic>? sub = _activeEventSubscription;
-        if (identical(_activeController, controller)) {
-          _activeController = null;
-          _activeEventSubscription = null;
-        }
+        final bool wasTerminated = terminated;
+        terminated = true;
+        final StreamSubscription<dynamic>? sub = localSub;
+        localSub = null;
+        clearIfCurrent();
         if (sub != null) {
           try {
             await sub.cancel();
@@ -276,8 +320,7 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
             // Tolerate teardown race when host detaches.
           }
         }
-        if (!terminated) {
-          terminated = true;
+        if (!wasTerminated && myEpoch != null && myEpoch == _sessionEpoch) {
           await _invokeStopCapture();
         }
         if (!controller.isClosed) {
@@ -300,14 +343,20 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
       return;
     }
     _disposed = true;
+    _sessionEpoch += 1;
     await _teardownActiveStream(notifyNativeStop: true);
   }
 
   Future<void> _teardownActiveStream({required bool notifyNativeStop}) async {
+    final void Function()? markTerminated = _markActiveTerminated;
     final StreamSubscription<dynamic>? sub = _activeEventSubscription;
     final StreamController<PpgRawSample>? controller = _activeController;
+    _markActiveTerminated = null;
     _activeEventSubscription = null;
     _activeController = null;
+    // Mark old session terminated BEFORE closing controller so a later stale
+    // `sub1.cancel()` can never stop a newly started session 2 (`PPG-006`).
+    markTerminated?.call();
 
     if (sub != null) {
       try {
@@ -352,8 +401,13 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
       return null;
     }
     final double redMean = rawRedMean.toDouble();
-    final double saturatedRatio = rawSaturatedRatio.toDouble();
-    if (!redMean.isFinite || !saturatedRatio.isFinite) {
+    final double saturatedRatio = saturatedRatioFromRaw(rawSaturatedRatio);
+    final double timestampVal = rawTimestamp.toDouble();
+    final double elapsedVal = rawElapsedMs.toDouble();
+    if (!redMean.isFinite ||
+        !saturatedRatio.isFinite ||
+        !timestampVal.isFinite ||
+        !elapsedVal.isFinite) {
       return null;
     }
 
@@ -384,11 +438,13 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
     final bool? fingerCovered = rawFingerCovered is bool ? rawFingerCovered : null;
     final bool aeLocked = event['aeLocked'] == true;
 
+    final int timestampMs = timestampVal.toInt();
+    final int elapsedMs = elapsedVal.toInt();
     return PpgRawSample(
-      timestampMs: rawTimestamp.toInt(),
+      timestampMs: timestampMs,
       redMean: redMean.clamp(0.0, 255.0),
       saturatedRatio: saturatedRatio.clamp(0.0, 1.0),
-      elapsedMs: rawElapsedMs.toInt() < 0 ? 0 : rawElapsedMs.toInt(),
+      elapsedMs: elapsedMs < 0 ? 0 : elapsedMs,
       lumaFrame: lumaFrame,
       lumaSize: lumaSize,
       greenMean: greenMean,
@@ -397,6 +453,8 @@ final class AndroidPpgCaptureService implements PpgCaptureService {
       aeLocked: aeLocked,
     );
   }
+
+  static double saturatedRatioFromRaw(num raw) => raw.toDouble();
 }
 
 /// Graceful degradation no-op implementation for Windows/desktop and tests.

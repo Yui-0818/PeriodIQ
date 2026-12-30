@@ -5,9 +5,10 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException, Platform;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/services.dart' show PlatformException, rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/i18n/app_locale.dart';
@@ -18,8 +19,11 @@ import '../app/state/cycle_data_notifier.dart';
 import '../app/state/vault_session_notifier.dart';
 import '../core/calendar_date.dart';
 import '../core/ppg_signal_processor.dart';
+import '../data/crypto/vault_crypto_isolate.dart';
+import '../data/crypto/vault_meta_store.dart';
 import '../data/prefs/device_prefs_store.dart';
 import '../data/repositories/sqlite_prediction_repository.dart';
+import '../data/repositories/sqlite_vault_repository.dart';
 import '../domain/algo/algo_eval.dart';
 import '../domain/algo/v2/contracts_v2.dart';
 import '../domain/entities/entities.dart';
@@ -30,6 +34,7 @@ import '../domain/vault/vault_models.dart';
 import '../platform/app_info/app_info_provider.dart';
 import '../platform/file_io/file_io_service.dart';
 import '../platform/ppg/ppg_capture_service.dart';
+import '../platform/storage/app_storage_paths.dart';
 import '../platform/window/window_controller.dart';
 import 'bridge_protocol.dart';
 import 'bridge_serializers.dart';
@@ -43,9 +48,20 @@ final class BridgeDispatcher {
   BridgeDispatcher(
     this._container, {
     this.ownsContainer = false,
+    this._licensesLoader,
   }) {
     _bindWindowEvents();
   }
+
+  /// Pre-`jsonDecode` UTF-8 request caps (`BRG-011`, `ERR-17`).
+  static const int maxLockedRequestBytes = 128 * 1024;
+  static const int maxUnlockedRequestBytes = 1024 * 1024;
+  static const int maxBackupImportRequestBytes = 20 * 1024 * 1024;
+  static const int maxJsonNestingDepth = 64;
+  static const int maxSystemLocalesCount = 16;
+  static const int maxSystemLocaleTagLength = 64;
+  static const String thirdPartyNoticesAssetPath =
+      'assets/notices/THIRD_PARTY_NOTICES.txt';
 
   /// Strict fail-closed whitelist permitted while the vault is not unlocked.
   static const Set<String> lockedWhitelist = <String>{
@@ -69,7 +85,14 @@ final class BridgeDispatcher {
     'window.startDragging',
     'window.close',
     'window.setDarkAppearance',
+    'window.setBackInterceptEnabled',
     'app.info',
+    'app.licenses',
+  };
+
+  static const Set<String> _backupImportMethods = <String>{
+    'backup.importJson',
+    'backup.importCsv',
   };
 
   static const Set<String> _sensitiveInputMethods = <String>{
@@ -79,6 +102,7 @@ final class BridgeDispatcher {
     'vault.changePassphrase',
     'vault.enableNoPassphrase',
     'vault.wipeAll',
+    'backup.restoreSnapshot',
     'journal.save',
   };
 
@@ -86,16 +110,19 @@ final class BridgeDispatcher {
 
   final ProviderContainer _container;
   final bool ownsContainer;
+  final Future<String> Function()? _licensesLoader;
   final StreamController<BridgeEvent> _eventsController =
       StreamController<BridgeEvent>.broadcast();
 
   StreamSubscription<bool>? _trayHiddenSub;
   StreamSubscription<void>? _trayLockSub;
   StreamSubscription<bool>? _maximizedSub;
+  StreamSubscription<void>? _systemResumeSub;
   StreamSubscription<PpgRawSample>? _ppgSub;
   final List<double> _ppgRedSamples = <double>[];
   final List<double> _ppgGreenSamples = <double>[];
   final List<int> _ppgTimestampsMs = <int>[];
+  final List<double> _ppgSaturatedRatios = <double>[];
   final List<double> _ppgWaveSamples = <double>[];
   int _ppgTargetDurationMs = 25000;
   int _ppgLastPushMs = -1000;
@@ -103,6 +130,7 @@ final class BridgeDispatcher {
   String? _ppgPendingLumaFrame;
   int _ppgPendingLumaSize = 0;
   int _ppgSessionId = 0;
+  int _ppgStartToken = 0;
   bool _ppgFinalizing = false;
   bool _ppgAligned = false;
   int? _ppgStableSinceMs;
@@ -111,6 +139,7 @@ final class BridgeDispatcher {
   double? _ppgLastLiveBpm;
   double _ppgLastLiveSqi = 0.0;
   int _ppgLastDspEvalMs = -1000;
+  bool _isTrayHidden = false;
   bool _disposed = false;
 
   /// Broadcast stream of asynchronous kernel/window events (`vault:locked`,
@@ -125,6 +154,8 @@ final class BridgeDispatcher {
       if (_disposed) {
         return;
       }
+      _isTrayHidden = hidden;
+      _container.read(appForegroundProvider.notifier).setForeground(!hidden);
       final VaultSessionNotifier notifier =
           _container.read(vaultSessionProvider.notifier);
       if (hidden) {
@@ -143,7 +174,8 @@ final class BridgeDispatcher {
       if (_disposed) {
         return;
       }
-      if (!_container.read(vaultSessionProvider).isUnlocked) {
+      final VaultSessionState before = _container.read(vaultSessionProvider);
+      if (!before.isUnlocked && !before.busy) {
         return;
       }
       _scrubPpgRamAndCancel();
@@ -161,12 +193,67 @@ final class BridgeDispatcher {
         <String, Object?>{'isMaximized': isMaximized},
       );
     });
+    // SEAM1-004 / SEAM3-005: evaluate 300s lock timeout on OS sleep resume;
+    // if still hidden in tray and unlocked, keep foreground=false and re-arm pause.
+    _systemResumeSub = win.systemResumes.listen((_) {
+      if (_disposed) {
+        return;
+      }
+      final VaultSessionNotifier notifier =
+          _container.read(vaultSessionProvider.notifier);
+      final bool wasUnlocked = _container.read(vaultSessionProvider).isUnlocked;
+      notifier.onAppResumed();
+      final VaultSessionState after = _container.read(vaultSessionProvider);
+      if (wasUnlocked && !after.isUnlocked) {
+        _scrubPpgRamAndCancel();
+        _emitVaultLocked('auto_timeout');
+      } else if (_isTrayHidden && after.isUnlocked) {
+        _container.read(appForegroundProvider.notifier).setForeground(false);
+        notifier.onAppPaused();
+      }
+    });
   }
 
-  /// Parses and dispatches a raw JSON-encoded [BridgeRequest], returning a
-  /// JSON-encoded [BridgeResponse] without ever echoing raw input payloads.
+  /// Parses and dispatches a raw JSON-encoded [BridgeRequest], enforcing
+  /// pre-`jsonDecode` UTF-8 byte-size & nesting-depth caps (`BRG-011`) and
+  /// never echoing raw input payloads.
   Future<String> dispatchJson(String rawJson) async {
     String fallbackId = '';
+    final bool isUnlocked = _container.read(vaultSessionProvider).isUnlocked;
+    final int maxCap =
+        isUnlocked ? maxBackupImportRequestBytes : maxLockedRequestBytes;
+    final int? byteLen = _utf8ByteLengthWithinCap(rawJson, maxCap);
+    if (byteLen == null) {
+      return BridgeResponse.err(
+        id: fallbackId,
+        error: const BridgeError(
+          code: BridgeErrorCode.badRequest,
+          message: 'Request payload exceeds maximum allowed size.',
+        ),
+      ).toJsonString();
+    }
+    if (isUnlocked && byteLen > maxUnlockedRequestBytes) {
+      final String? peekMethod = _peekUniqueTopLevelMethod(rawJson);
+      if (peekMethod == null || !_backupImportMethods.contains(peekMethod)) {
+        return BridgeResponse.err(
+          id: fallbackId,
+          error: const BridgeError(
+            code: BridgeErrorCode.badRequest,
+            message: 'Request payload exceeds maximum allowed size.',
+          ),
+        ).toJsonString();
+      }
+    }
+    if (_exceedsMaxJsonDepth(rawJson, maxJsonNestingDepth)) {
+      return BridgeResponse.err(
+        id: fallbackId,
+        error: const BridgeError(
+          code: BridgeErrorCode.badRequest,
+          message: 'Request nesting depth exceeds maximum allowed limit.',
+        ),
+      ).toJsonString();
+    }
+
     final Object? decoded;
     try {
       decoded = jsonDecode(rawJson);
@@ -191,8 +278,8 @@ final class BridgeDispatcher {
     }
 
     final Object? rawId = decoded['id'];
-    if (rawId is String && rawId.isNotEmpty) {
-      fallbackId = rawId;
+    if (BridgeRequest.isValidId(rawId)) {
+      fallbackId = rawId! as String;
     }
 
     final BridgeRequest request;
@@ -205,6 +292,17 @@ final class BridgeDispatcher {
           code: BridgeErrorCode.badRequest,
           message: e.message,
           field: e.field,
+        ),
+      ).toJsonString();
+    }
+
+    if (byteLen > maxUnlockedRequestBytes &&
+        !_backupImportMethods.contains(request.method)) {
+      return BridgeResponse.err(
+        id: request.id,
+        error: const BridgeError(
+          code: BridgeErrorCode.badRequest,
+          message: 'Request payload exceeds maximum allowed size.',
         ),
       ).toJsonString();
     }
@@ -276,6 +374,14 @@ final class BridgeDispatcher {
         error: BridgeError.fromDomainError(
           e,
           redactSensitiveInput: sensitive,
+        ),
+      );
+    } on FileSystemException {
+      return BridgeResponse.err(
+        id: request.id,
+        error: const BridgeError(
+          code: BridgeErrorCode.fileIoFailed,
+          message: 'File I/O error.',
         ),
       );
     } catch (_) {
@@ -350,11 +456,12 @@ final class BridgeDispatcher {
       'backup.importJson' => await _handleBackupImportJson(params),
       'backup.importCsv' => await _handleBackupImportCsv(params),
       'backup.listSnapshots' => await _handleBackupListSnapshots(),
+      'backup.restoreSnapshot' => await _handleBackupRestoreSnapshot(params),
       'backup.saveExportFile' => await _handleBackupSaveExportFile(params),
       'backup.shareExportFile' => await _handleBackupShareExportFile(params),
       'backup.pickBackupFile' => await _handleBackupPickBackupFile(params),
       // prefs.*
-      'prefs.getUi' => await _handlePrefsGetUi(),
+      'prefs.getUi' => await _handlePrefsGetUi(params),
       'prefs.setUi' => await _handlePrefsSetUi(params),
       'prefs.setSystemLocales' => await _handlePrefsSetSystemLocales(params),
       'prefs.getDevice' => await _handlePrefsGetDevice(),
@@ -366,8 +473,11 @@ final class BridgeDispatcher {
       'window.startDragging' => await _handleWindowStartDragging(),
       'window.close' => await _handleWindowClose(),
       'window.setDarkAppearance' => await _handleWindowSetDarkAppearance(params),
+      'window.setBackInterceptEnabled' =>
+        await _handleWindowSetBackInterceptEnabled(params),
       // app.*
       'app.info' => await _handleAppInfo(),
+      'app.licenses' => await _handleAppLicenses(),
       _ => throw const _BridgeCodedException(
           code: BridgeErrorCode.methodNotFound,
           message: 'Method not found.',
@@ -388,8 +498,13 @@ final class BridgeDispatcher {
   ) async {
     if (params.containsKey('systemLocales') && params['systemLocales'] != null) {
       final List<String> tags =
-          _requireStringList(params['systemLocales'], 'systemLocales');
+          _requireSystemLocaleTags(params['systemLocales'], 'systemLocales');
       _container.read(systemLocaleTagsProvider.notifier).update(tags);
+    }
+    if (params.containsKey('reducedMotion') && params['reducedMotion'] is bool) {
+      _container
+          .read(reducedMotionProvider.notifier)
+          .setReducedMotion(params['reducedMotion']! as bool);
     }
 
     final UiPrefs uiPrefs =
@@ -407,20 +522,28 @@ final class BridgeDispatcher {
     await win.setCloseAction(devicePrefs.windowCloseAction);
     await win.setTrayLocale(_container.read(localeProvider).code);
 
-    try {
-      await _container
-          .read(legacyMigrationRepositoryProvider)
-          .completePendingLegacyCleanupIfNeeded();
-    } catch (_) {
-      // Cold start must remain resilient if legacy cleanup cannot run.
+    final VaultSessionNotifier sessionNotifier =
+        _container.read(vaultSessionProvider.notifier);
+    if (!sessionNotifier.bootstrappedOnce &&
+        !_container.read(vaultSessionProvider).isUnlocked) {
+      try {
+        await _container
+            .read(legacyMigrationRepositoryProvider)
+            .completePendingLegacyCleanupIfNeeded();
+      } catch (_) {
+        // Cold start must remain resilient if legacy cleanup cannot run.
+      }
     }
 
-    await _container.read(vaultSessionProvider.notifier).bootstrap();
+    await sessionNotifier.bootstrap();
     final VaultSessionState session = _container.read(vaultSessionProvider);
     if (session.isUnlocked) {
       await _container.read(cycleDataProvider.notifier).refreshAll();
     }
-    return serializeVaultStatus(_container.read(vaultSessionProvider));
+    return <String, Object?>{
+      ...serializeVaultStatus(_container.read(vaultSessionProvider)),
+      'resolvedLocale': _container.read(localeProvider).code,
+    };
   }
 
   Future<Map<String, Object?>> _handleVaultSetup(
@@ -512,7 +635,7 @@ final class BridgeDispatcher {
 
   Future<Map<String, Object?>> _handleVaultLock() async {
     final VaultSessionState current = _container.read(vaultSessionProvider);
-    if (!current.isUnlocked) {
+    if (!current.isUnlocked && !current.busy) {
       return const <String, Object?>{
         'locked': true,
         'alreadyLocked': true,
@@ -530,6 +653,15 @@ final class BridgeDispatcher {
   Future<Map<String, Object?>> _handleVaultEmergencyWipe(
     Map<String, Object?> params,
   ) async {
+    // BRG-002 (P0): emergency wipe is strictly locked-only; unlocked callers
+    // MUST return UNAUTHORIZED (use passphrase-verified `vault.wipeAll`).
+    final VaultSessionState current = _container.read(vaultSessionProvider);
+    if (current.vaultState != VaultState.locked || current.isUnlocked) {
+      throw const _BridgeCodedException(
+        code: BridgeErrorCode.unauthorized,
+        message: 'Emergency wipe is only permitted while the vault is locked.',
+      );
+    }
     final Object? rawConfirm = params['confirm'];
     final Object? rawSteps = params['confirmSteps'];
     if (rawConfirm != true || rawSteps != 5) {
@@ -540,21 +672,19 @@ final class BridgeDispatcher {
       );
     }
     final Object? rawToken = params['confirmationToken'];
-    if (rawToken != null) {
-      if (rawToken is! String ||
-          rawToken.trim() != _emergencyWipeConfirmationToken) {
-        throw const DomainError(
-          code: DomainErrorCode.validationError,
-          message: 'Invalid emergency wipe confirmation token.',
-          field: 'confirmation_token',
-        );
-      }
+    if (rawToken is! String ||
+        rawToken.trim() != _emergencyWipeConfirmationToken) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Exact emergency wipe confirmation token is required.',
+        field: 'confirmation_token',
+      );
     }
 
     _scrubPpgRamAndCancel();
     await _container
         .read(vaultSessionProvider.notifier)
-        .emergencyWipeWhenLocked();
+        .emergencyWipeWhenLocked(confirmationToken: rawToken);
     final VaultSessionState after = _container.read(vaultSessionProvider);
     if (after.vaultState != VaultState.uninitialized) {
       throw const _BridgeCodedException(
@@ -569,7 +699,26 @@ final class BridgeDispatcher {
     };
   }
 
+  void _requireLegacyMigrationState() {
+    final VaultSessionState current = _container.read(vaultSessionProvider);
+    if (current.vaultState == VaultState.legacyMigrationRequired) {
+      return;
+    }
+    if (current.isUnlocked || current.vaultState == VaultState.locked) {
+      throw const _BridgeCodedException(
+        code: BridgeErrorCode.unauthorized,
+        message: 'Legacy migration routes are not permitted in current state.',
+      );
+    }
+    throw const DomainError(
+      code: DomainErrorCode.validationError,
+      message: 'No legacy migration is pending.',
+      field: 'vault_state',
+    );
+  }
+
   Future<Map<String, Object?>> _handleVaultLegacyCandidates() async {
+    _requireLegacyMigrationState();
     final List<LegacyUserCandidate> candidates = await _container
         .read(legacyMigrationRepositoryProvider)
         .inspectLegacyCandidates();
@@ -583,25 +732,23 @@ final class BridgeDispatcher {
   Future<Map<String, Object?>> _handleVaultMigrateLegacy(
     Map<String, Object?> params,
   ) async {
+    _requireLegacyMigrationState();
     final int userId = _requireInt(params, 'userId');
     final String passphrase = _requirePassphrase(params, 'passphrase');
     final LegacyCleanupPolicy policy =
         _parseLegacyCleanupPolicy(params['cleanupPolicy']);
 
-    final LegacyMigrationReport report = await _container
-        .read(legacyMigrationRepositoryProvider)
-        .migrateLegacyUser(
+    final res = await _container
+        .read(vaultSessionProvider.notifier)
+        .migrateLegacyUserWithReport(
           userId: userId,
           passphrase: passphrase,
           cleanupPolicy: policy,
         );
-
-    final bool unlocked = await _container
-        .read(vaultSessionProvider.notifier)
-        .unlock(passphrase: passphrase);
-    if (!unlocked) {
+    if (!res.unlocked || res.report == null) {
       final DomainErrorCode code =
-          _container.read(vaultSessionProvider).errorCode ??
+          res.errorCode ??
+              _container.read(vaultSessionProvider).errorCode ??
               DomainErrorCode.legacyMigrationFailed;
       throw DomainError(
         code: code,
@@ -610,12 +757,13 @@ final class BridgeDispatcher {
     }
     await _container.read(cycleDataProvider.notifier).refreshAll();
     return <String, Object?>{
-      'report': serializeLegacyMigrationReport(report),
+      'report': serializeLegacyMigrationReport(res.report!),
       'status': serializeVaultStatus(_container.read(vaultSessionProvider)),
     };
   }
 
   Map<String, Object?> _handleVaultSkipLegacyMigration() {
+    _requireLegacyMigrationState();
     _container
         .read(vaultSessionProvider.notifier)
         .skipLegacyMigrationToSetup();
@@ -623,17 +771,25 @@ final class BridgeDispatcher {
   }
 
   Map<String, Object?> _handleVaultOnAppPaused() {
+    _container.read(appForegroundProvider.notifier).setForeground(false);
     _container.read(vaultSessionProvider.notifier).onAppPaused();
     return const <String, Object?>{'paused': true};
   }
 
   Map<String, Object?> _handleVaultOnAppResumed() {
+    _container
+        .read(appForegroundProvider.notifier)
+        .setForeground(!_isTrayHidden);
+    final VaultSessionNotifier notifier =
+        _container.read(vaultSessionProvider.notifier);
     final bool wasUnlocked = _container.read(vaultSessionProvider).isUnlocked;
-    _container.read(vaultSessionProvider.notifier).onAppResumed();
+    notifier.onAppResumed();
     final VaultSessionState after = _container.read(vaultSessionProvider);
     if (wasUnlocked && !after.isUnlocked) {
       _scrubPpgRamAndCancel();
       _emitVaultLocked('auto_timeout');
+    } else if (_isTrayHidden && after.isUnlocked) {
+      notifier.onAppPaused();
     }
     return <String, Object?>{
       'locked': !after.isUnlocked,
@@ -666,12 +822,27 @@ final class BridgeDispatcher {
     final String currentPassphrase =
         _requirePassphrase(params, 'currentPassphrase');
     final String newPassphrase = _requirePassphrase(params, 'newPassphrase');
-    await _container.read(vaultRepositoryProvider).changePassphrase(
+    final DomainErrorCode? err = await _container
+        .read(vaultSessionProvider.notifier)
+        .changePassphrase(
           currentPassphrase: currentPassphrase,
           newPassphrase: newPassphrase,
         );
-    _container.read(vaultSessionProvider.notifier).clearError();
-    return const <String, Object?>{'changed': true};
+    if (err != null) {
+      throw DomainError(
+        code: err,
+        message: BridgeError.sanitizedMessageForDomainError(err),
+        field: err == DomainErrorCode.wrongPassphrase
+            ? 'currentPassphrase'
+            : (err == DomainErrorCode.invalidPassphrase
+                ? 'newPassphrase'
+                : null),
+      );
+    }
+    return const <String, Object?>{
+      'changed': true,
+      'noPassphraseEnabled': false,
+    };
   }
 
   Future<Map<String, Object?>> _handleVaultEnableNoPassphrase(
@@ -710,6 +881,8 @@ final class BridgeDispatcher {
   ) async {
     final String currentPassphrase =
         _requirePassphrase(params, 'currentPassphrase');
+    // Scrub PPG before awaiting PBKDF2 (`SEAM1-005`, `BRG-008`).
+    _scrubPpgRamAndCancel();
     final DomainErrorCode? err = await _container
         .read(vaultSessionProvider.notifier)
         .wipeAllData(currentPassphrase: currentPassphrase);
@@ -717,10 +890,11 @@ final class BridgeDispatcher {
       throw DomainError(
         code: err,
         message: BridgeError.sanitizedMessageForDomainError(err),
-        field: 'currentPassphrase',
+        field: err == DomainErrorCode.wrongPassphrase
+            ? 'currentPassphrase'
+            : null,
       );
     }
-    _scrubPpgRamAndCancel();
     _emitVaultLocked('wipe');
     return <String, Object?>{
       'wiped': true,
@@ -795,15 +969,15 @@ final class BridgeDispatcher {
     final CalendarDate? periodEnd =
         parseOptionalCalendarDate(params['periodEnd'], 'period_end');
     final int? explicitFlags = _optionalDisruptorFlags(params);
-    final int disruptorFlags;
-    if (explicitFlags != null) {
-      disruptorFlags = explicitFlags;
-    } else {
-      final Cycle? existing =
-          await _container.read(cycleRepositoryProvider).getCycleById(id);
-      disruptorFlags = existing?.disruptorFlags ?? kDisruptorNone;
-    }
-    final String? note = _optionalString(params, 'note');
+    final bool hasNoteKey = params.containsKey('note');
+    // BRG-015: preserve existing note (and disruptorFlags) when omitted.
+    final Cycle? existing = (explicitFlags == null || !hasNoteKey)
+        ? await _container.read(cycleRepositoryProvider).getCycleById(id)
+        : null;
+    final int disruptorFlags =
+        explicitFlags ?? existing?.disruptorFlags ?? kDisruptorNone;
+    final String? note =
+        hasNoteKey ? _optionalString(params, 'note') : existing?.note;
 
     final Cycle updated =
         await _container.read(cycleDataProvider.notifier).updateCycle(
@@ -857,9 +1031,17 @@ final class BridgeDispatcher {
   Future<Map<String, Object?>> _handleWeightsUpsert(
     Map<String, Object?> params,
   ) async {
+    final CalendarDate currentToday = _today();
     final CalendarDate recordedDate = params['recordedDate'] == null
-        ? _today()
+        ? currentToday
         : parseRequiredCalendarDate(params['recordedDate'], 'recordedDate');
+    if (recordedDate > currentToday) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'recordedDate cannot be after today.',
+        field: 'recordedDate',
+      );
+    }
     final double weightKg = _requireFiniteDouble(
       params,
       'weightKg',
@@ -992,9 +1174,19 @@ final class BridgeDispatcher {
         field: 'durationSec',
       );
     }
+    final int startToken = ++_ppgStartToken;
     final PpgCaptureService service = _container.read(ppgCaptureServiceProvider);
     final bool available =
         service.isAvailable && await service.checkAvailability();
+    if (_disposed ||
+        startToken != _ppgStartToken ||
+        !_container.read(vaultSessionProvider).isUnlocked) {
+      return const <String, Object?>{
+        'started': false,
+        'permissionGranted': false,
+        'available': false,
+      };
+    }
     if (!available) {
       _emitEvent('ppg:error', const <String, Object?>{
         'code': 'UNAVAILABLE',
@@ -1008,6 +1200,15 @@ final class BridgeDispatcher {
     }
 
     final PpgPermissionStatus perm = await service.requestPermission();
+    if (_disposed ||
+        startToken != _ppgStartToken ||
+        !_container.read(vaultSessionProvider).isUnlocked) {
+      return <String, Object?>{
+        'started': false,
+        'permissionGranted': perm == PpgPermissionStatus.granted,
+        'available': perm != PpgPermissionStatus.unavailable,
+      };
+    }
     if (perm != PpgPermissionStatus.granted) {
       final String errCode =
           perm == PpgPermissionStatus.denied ? 'PERMISSION_DENIED' : 'UNAVAILABLE';
@@ -1024,7 +1225,15 @@ final class BridgeDispatcher {
       };
     }
 
-    if (_disposed || !_container.read(vaultSessionProvider).isUnlocked) {
+    // Serialize stop -> start so prior stopCapture never tears down the new session (`BRG-013`).
+    final bool hadActiveCapture = _ppgSub != null;
+    _scrubPpgRamAndCancel(bumpStartToken: false);
+    if (hadActiveCapture) {
+      await _stopPpgAndAwait(service);
+    }
+    if (_disposed ||
+        startToken != _ppgStartToken ||
+        !_container.read(vaultSessionProvider).isUnlocked) {
       return const <String, Object?>{
         'started': false,
         'permissionGranted': true,
@@ -1032,7 +1241,6 @@ final class BridgeDispatcher {
       };
     }
 
-    _scrubPpgRamAndCancel();
     final int sessionId = _ppgSessionId;
     _ppgTargetDurationMs = rawDuration * 1000;
     _ppgLastPushMs = -1000;
@@ -1060,7 +1268,7 @@ final class BridgeDispatcher {
         }
         final bool fingerDetected = _isPpgFingerDetected(sample);
         if (!fingerDetected) {
-          _ppgWaveSamples.clear();
+          _zeroAndClearDoubles(_ppgWaveSamples);
         } else {
           _ppgWaveSamples.add(sample.redMean);
           if (_ppgWaveSamples.length > 48) {
@@ -1076,9 +1284,7 @@ final class BridgeDispatcher {
         if (!_ppgAligned) {
           if (!fingerDetected) {
             _ppgStableSinceMs = null;
-            _ppgRedSamples.clear();
-            _ppgGreenSamples.clear();
-            _ppgTimestampsMs.clear();
+            _clearPpgSampleBuffers();
           } else {
             _ppgStableSinceMs ??= sample.elapsedMs;
             final int stableMs = sample.elapsedMs - _ppgStableSinceMs!;
@@ -1093,14 +1299,8 @@ final class BridgeDispatcher {
               _ppgLastLiveBpm = null;
               _ppgLastLiveSqi = 0.0;
               _ppgLastDspEvalMs = -1000;
-              _ppgRedSamples.clear();
-              _ppgGreenSamples.clear();
-              _ppgTimestampsMs.clear();
-              _ppgRedSamples.add(sample.redMean);
-              if (sample.greenMean != null) {
-                _ppgGreenSamples.add(sample.greenMean!);
-              }
-              _ppgTimestampsMs.add(sample.timestampMs);
+              _clearPpgSampleBuffers();
+              _appendPpgSample(sample);
               stageTransitioned = true;
             }
           }
@@ -1119,25 +1319,15 @@ final class BridgeDispatcher {
               _ppgLastLiveBpm = null;
               _ppgLastLiveSqi = 0.0;
               _ppgLastDspEvalMs = -1000;
-              _ppgRedSamples.clear();
-              _ppgGreenSamples.clear();
-              _ppgTimestampsMs.clear();
-              _ppgWaveSamples.clear();
+              _clearPpgSampleBuffers();
+              _zeroAndClearDoubles(_ppgWaveSamples);
               stageTransitioned = true;
             } else {
-              _ppgRedSamples.add(sample.redMean);
-              if (sample.greenMean != null) {
-                _ppgGreenSamples.add(sample.greenMean!);
-              }
-              _ppgTimestampsMs.add(sample.timestampMs);
+              _appendPpgSample(sample);
             }
           } else {
             _ppgLostFingerSinceMs = null;
-            _ppgRedSamples.add(sample.redMean);
-            if (sample.greenMean != null) {
-              _ppgGreenSamples.add(sample.greenMean!);
-            }
-            _ppgTimestampsMs.add(sample.timestampMs);
+            _appendPpgSample(sample);
           }
         }
 
@@ -1252,9 +1442,19 @@ final class BridgeDispatcher {
             _ppgGreenSamples.length == _ppgRedSamples.length
                 ? _ppgGreenSamples.sublist(start)
                 : null;
+        final List<int>? tsSlice =
+            _ppgTimestampsMs.length == _ppgRedSamples.length
+                ? _ppgTimestampsMs.sublist(start)
+                : null;
+        final List<double>? satSlice =
+            _ppgSaturatedRatios.length == _ppgRedSamples.length
+                ? _ppgSaturatedRatios.sublist(start)
+                : null;
         final PpgProcessResult res = PpgSignalProcessor.processLiveCapture(
           redSlice,
           greenSamples: greenSlice,
+          timestampsMs: tsSlice,
+          saturatedRatios: satSlice,
           fsHz: fs,
         );
         _ppgLastLiveSqi = res.sqi;
@@ -1371,10 +1571,9 @@ final class BridgeDispatcher {
     final List<double> samplesCopy = List<double>.of(_ppgRedSamples);
     final List<double> greenCopy = List<double>.of(_ppgGreenSamples);
     final List<int> tsCopy = List<int>.of(_ppgTimestampsMs);
-    _ppgRedSamples.clear();
-    _ppgGreenSamples.clear();
-    _ppgTimestampsMs.clear();
-    _ppgWaveSamples.clear();
+    final List<double> satCopy = List<double>.of(_ppgSaturatedRatios);
+    _clearPpgSampleBuffers();
+    _zeroAndClearDoubles(_ppgWaveSamples);
     _ppgPendingLumaFrame = null;
     _ppgPendingLumaSize = 0;
     _ppgAligned = false;
@@ -1385,82 +1584,127 @@ final class BridgeDispatcher {
     _ppgLastLiveSqi = 0.0;
     _ppgLastDspEvalMs = -1000;
 
-    final StreamSubscription<PpgRawSample>? sub = _ppgSub;
-    _ppgSub = null;
-    if (sub != null) {
-      unawaited(sub.cancel());
-    }
-    unawaited(_container.read(ppgCaptureServiceProvider).stopCapture());
-
-    if (_disposed || !_container.read(vaultSessionProvider).isUnlocked) {
-      _ppgFinalizing = false;
-      return;
-    }
-
-    final double fs = _estimateFsHz(tsCopy);
-    final PpgProcessResult processed = PpgSignalProcessor.processLiveCapture(
-      samplesCopy,
-      greenSamples: greenCopy.length == samplesCopy.length ? greenCopy : null,
-      fsHz: fs,
-    );
-    samplesCopy.clear();
-    greenCopy.clear();
-    tsCopy.clear();
-
-    final CalendarDate today = _today();
-    final double? safeBpm =
-        (processed.bpm != null && processed.bpm!.isFinite)
-            ? processed.bpm
-            : null;
-    final double safeSqi = processed.sqi.isFinite
-        ? processed.sqi.clamp(0.0, 1.0)
-        : 0.0;
-    final bool accepted = processed.accepted &&
-        safeSqi >= CycleSignal.ppgSqiMinAccepted &&
-        safeBpm != null &&
-        safeBpm >= CycleSignal.ppgBpmMinAccepted &&
-        safeBpm <= CycleSignal.ppgBpmMaxAccepted;
-
-    CycleSignal? persisted;
     try {
-      persisted = await _container.read(cycleSignalRepositoryProvider).upsertSignal(
-            CycleSignal(
-              recordedDate: today,
-              signalType: CycleSignal.typePpgRhr,
-              valueNum: safeBpm,
-              sqi: safeSqi,
-              accepted: accepted,
-            ),
-          );
-      if (accepted && _container.read(vaultSessionProvider).isUnlocked) {
-        final PredictionRepository predRepo =
-            _container.read(predictionRepositoryProvider);
-        if (predRepo is SqlitePredictionRepository) {
-          await predRepo.refreshUnverifiedPrediction(
-            today: today,
-            engine: _container.read(cyclePredictionEngineProvider),
-          );
-        }
-        await _container.read(cycleDataProvider.notifier).refreshAll();
+      final StreamSubscription<PpgRawSample>? sub = _ppgSub;
+      _ppgSub = null;
+      if (sub != null) {
+        unawaited(sub.cancel());
       }
-    } catch (_) {
-      // Never leak raw waveform or crash on DB error during finalization.
-    }
+      unawaited(_container.read(ppgCaptureServiceProvider).stopCapture());
 
-    if (!_disposed && sessionId == _ppgSessionId) {
-      _emitEvent('ppg:result', <String, Object?>{
-        'recordedDate': today.toIso(),
-        'bpm': safeBpm,
-        'sqi': safeSqi,
-        'accepted': accepted,
-        'rejectReason': accepted ? null : (processed.rejectReason ?? 'low_sqi'),
-        'signal': persisted == null ? null : serializeCycleSignal(persisted),
-      });
+      if (_disposed || !_container.read(vaultSessionProvider).isUnlocked) {
+        return;
+      }
+
+      final double fs = _estimateFsHz(tsCopy);
+      final PpgProcessResult processed = PpgSignalProcessor.processLiveCapture(
+        samplesCopy,
+        greenSamples: greenCopy.length == samplesCopy.length ? greenCopy : null,
+        timestampsMs: tsCopy.length == samplesCopy.length ? tsCopy : null,
+        saturatedRatios: satCopy.length == samplesCopy.length ? satCopy : null,
+        fsHz: fs,
+      );
+
+      final CalendarDate today = _today();
+      final double? safeBpm =
+          (processed.bpm != null && processed.bpm!.isFinite)
+              ? processed.bpm
+              : null;
+      final double safeSqi = processed.sqi.isFinite
+          ? processed.sqi.clamp(0.0, 1.0)
+          : 0.0;
+      final bool accepted = processed.accepted &&
+          safeSqi >= CycleSignal.ppgSqiMinAccepted &&
+          safeBpm != null &&
+          safeBpm >= CycleSignal.ppgBpmMinAccepted &&
+          safeBpm <= CycleSignal.ppgBpmMaxAccepted;
+
+      CycleSignal? persisted;
+      try {
+        persisted = await _container
+            .read(cycleSignalRepositoryProvider)
+            .upsertSignal(
+              CycleSignal(
+                recordedDate: today,
+                signalType: CycleSignal.typePpgRhr,
+                valueNum: safeBpm,
+                sqi: safeSqi,
+                accepted: accepted,
+              ),
+            );
+        if (accepted &&
+            sessionId == _ppgSessionId &&
+            _container.read(vaultSessionProvider).isUnlocked) {
+          final PredictionRepository predRepo =
+              _container.read(predictionRepositoryProvider);
+          if (predRepo is SqlitePredictionRepository) {
+            await predRepo.refreshUnverifiedPrediction(
+              today: today,
+              engine: _container.read(cyclePredictionEngineProvider),
+            );
+          }
+          await _container.read(cycleDataProvider.notifier).refreshAll();
+        }
+      } catch (_) {
+        // Never leak raw waveform or crash on DB error during finalization.
+      }
+
+      if (!_disposed && sessionId == _ppgSessionId) {
+        _emitEvent('ppg:result', <String, Object?>{
+          'recordedDate': today.toIso(),
+          'bpm': safeBpm,
+          'sqi': safeSqi,
+          'accepted': accepted,
+          'rejectReason': accepted ? null : (processed.rejectReason ?? 'low_sqi'),
+          'signal': persisted == null ? null : serializeCycleSignal(persisted),
+        });
+      }
+    } finally {
+      _zeroAndClearDoubles(samplesCopy);
+      _zeroAndClearDoubles(greenCopy);
+      _zeroAndClearInts(tsCopy);
+      _zeroAndClearDoubles(satCopy);
+      // BRG-013: only clear finalizing flag if this session is still current.
+      if (sessionId == _ppgSessionId) {
+        _ppgFinalizing = false;
+      }
     }
-    _ppgFinalizing = false;
   }
 
-  void _scrubPpgRamAndCancel() {
+  void _appendPpgSample(PpgRawSample sample) {
+    _ppgRedSamples.add(sample.redMean);
+    if (sample.greenMean != null) {
+      _ppgGreenSamples.add(sample.greenMean!);
+    }
+    _ppgTimestampsMs.add(sample.timestampMs);
+    _ppgSaturatedRatios.add(sample.saturatedRatio);
+  }
+
+  void _clearPpgSampleBuffers() {
+    _zeroAndClearDoubles(_ppgRedSamples);
+    _zeroAndClearDoubles(_ppgGreenSamples);
+    _zeroAndClearInts(_ppgTimestampsMs);
+    _zeroAndClearDoubles(_ppgSaturatedRatios);
+  }
+
+  static void _zeroAndClearDoubles(List<double> list) {
+    for (int i = 0; i < list.length; i++) {
+      list[i] = 0.0;
+    }
+    list.clear();
+  }
+
+  static void _zeroAndClearInts(List<int> list) {
+    for (int i = 0; i < list.length; i++) {
+      list[i] = 0;
+    }
+    list.clear();
+  }
+
+  void _scrubPpgRamAndCancel({bool bumpStartToken = true}) {
+    if (bumpStartToken) {
+      _ppgStartToken += 1;
+    }
     _ppgSessionId += 1;
     _ppgFinalizing = false;
     _ppgAligned = false;
@@ -1470,10 +1714,8 @@ final class BridgeDispatcher {
     _ppgLastLiveBpm = null;
     _ppgLastLiveSqi = 0.0;
     _ppgLastDspEvalMs = -1000;
-    _ppgRedSamples.clear();
-    _ppgGreenSamples.clear();
-    _ppgTimestampsMs.clear();
-    _ppgWaveSamples.clear();
+    _clearPpgSampleBuffers();
+    _zeroAndClearDoubles(_ppgWaveSamples);
     _ppgLastPushMs = -1000;
     _ppgLastLumaPushMs = -1000;
     _ppgPendingLumaFrame = null;
@@ -1483,6 +1725,16 @@ final class BridgeDispatcher {
     if (sub != null) {
       unawaited(sub.cancel());
       _safeStopPpgService();
+    }
+  }
+
+  Future<void> _stopPpgAndAwait(PpgCaptureService service) async {
+    try {
+      if (service.isAvailable) {
+        await service.stopCapture();
+      }
+    } catch (_) {
+      // Fail-Closed during teardown or headless unit tests without binding.
     }
   }
 
@@ -1672,6 +1924,12 @@ final class BridgeDispatcher {
       await _container.read(cycleDataProvider.notifier).refreshAll();
       snapshot = _container.read(cycleDataProvider);
     }
+    if (!snapshot.loaded && snapshot.lastError != null) {
+      throw DomainError(
+        code: snapshot.lastError!,
+        message: BridgeError.sanitizedMessageForDomainError(snapshot.lastError!),
+      );
+    }
 
     final LocalizedPredictionTrace? localizedTrace =
         snapshot.predictionTrace == null
@@ -1718,6 +1976,12 @@ final class BridgeDispatcher {
     if (!snapshot.loaded) {
       await _container.read(cycleDataProvider.notifier).refreshAll();
       snapshot = _container.read(cycleDataProvider);
+    }
+    if (!snapshot.loaded && snapshot.lastError != null) {
+      throw DomainError(
+        code: snapshot.lastError!,
+        message: BridgeError.sanitizedMessageForDomainError(snapshot.lastError!),
+      );
     }
 
     final LocalizedPredictionTrace? localizedTrace =
@@ -1791,13 +2055,106 @@ final class BridgeDispatcher {
     };
   }
 
+  /// Restores an encrypted pre-import snapshot after mandatory current
+  /// passphrase verification (`V4-D03`, `BKR-011`).
+  Future<Map<String, Object?>> _handleBackupRestoreSnapshot(
+    Map<String, Object?> params,
+  ) async {
+    final String snapshotId = _requireString(params, 'snapshotId');
+    if (snapshotId.trim().isEmpty) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'snapshotId cannot be empty.',
+        field: 'snapshotId',
+      );
+    }
+    final String currentPassphrase =
+        _requirePassphrase(params, 'currentPassphrase');
+    await _verifyCurrentPassphrase(currentPassphrase);
+
+    final BackupImportSummary summary =
+        await _container.read(backupRepositoryProvider).restoreSnapshot(
+              snapshotId: snapshotId,
+              today: _today(),
+            );
+    await _container.read(cycleDataProvider.notifier).refreshAll();
+    return serializeBackupImportSummary(summary);
+  }
+
+  Future<void> _verifyCurrentPassphrase(String currentPassphrase) async {
+    final AppStorageLocations locations =
+        await _container.read(appStoragePathsProvider).resolve();
+    final String trimmedDir =
+        locations.dataDirPath.replaceAll(RegExp(r'[/\\]+$'), '');
+    final String metaPath =
+        '$trimmedDir${Platform.pathSeparator}${SqliteVaultRepository.metaFileName}';
+    final VaultMeta? meta = VaultMetaStore(metaPath).readSync();
+    if (meta == null) {
+      throw const DomainError(
+        code: DomainErrorCode.vaultLocked,
+        message: 'Vault is not initialized.',
+      );
+    }
+    final Uint8List kek = await VaultCryptoIsolate.deriveKek(
+      passphrase: currentPassphrase,
+      salt: meta.saltBytes,
+      iterations: meta.kdfIterations,
+      engine: _container.read(pbkdf2EngineProvider),
+    );
+    try {
+      final Uint8List dek = await VaultCryptoIsolate.unwrapDek(
+        meta.wrappedDek,
+        kek,
+        aad: meta.dekAad,
+      );
+      try {
+        final bool macOk = await VaultMetaStore.verifyMetaMac(meta, dek);
+        if (!macOk) {
+          throw const DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'Envelope metadata verification failed.',
+            field: 'vault_meta',
+          );
+        }
+      } finally {
+        VaultCryptoIsolate.zeroFill(dek);
+      }
+    } finally {
+      VaultCryptoIsolate.zeroFill(kek);
+    }
+  }
+
+  static void _validateSuggestedExportFileName(String fileName) {
+    final String trimmed = fileName.trim();
+    if (trimmed.isEmpty ||
+        trimmed.length > 180 ||
+        trimmed.contains('/') ||
+        trimmed.contains(r'\') ||
+        trimmed.contains('..') ||
+        trimmed.contains('\x00')) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Invalid export file name.',
+        field: 'suggestedFileName',
+      );
+    }
+  }
+
   Future<Map<String, Object?>> _handleBackupSaveExportFile(
     Map<String, Object?> params,
   ) async {
     final BackupFileFormat format = _parseBackupFormat(params['format']);
     final String suggestedFileName =
         _requireString(params, 'suggestedFileName');
-    final String content = _optionalString(params, 'content') ??
+    _validateSuggestedExportFileName(suggestedFileName);
+    if (params.containsKey('content') && params['content'] != null) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Caller-supplied export content is not permitted.',
+        field: 'content',
+      );
+    }
+    final String content =
         await _container.read(cycleDataProvider.notifier).exportBackup(format);
 
     final FileSaveResult result =
@@ -1824,7 +2181,15 @@ final class BridgeDispatcher {
     final BackupFileFormat format = _parseBackupFormat(params['format']);
     final String suggestedFileName =
         _requireString(params, 'suggestedFileName');
-    final String content = _optionalString(params, 'content') ??
+    _validateSuggestedExportFileName(suggestedFileName);
+    if (params.containsKey('content') && params['content'] != null) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Caller-supplied export content is not permitted.',
+        field: 'content',
+      );
+    }
+    final String content =
         await _container.read(cycleDataProvider.notifier).exportBackup(format);
 
     final FileSaveResult result =
@@ -1850,6 +2215,13 @@ final class BridgeDispatcher {
   ) async {
     final BackupFileFormat format = _parseBackupFormat(params['format']);
     final int? rawMaxBytes = _optionalInt(params, 'maxBytes');
+    if (rawMaxBytes != null && rawMaxBytes <= 0) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'maxBytes must be a positive integer.',
+        field: 'maxBytes',
+      );
+    }
     final int maxBytes = rawMaxBytes == null
         ? FileIoService.defaultMaxImportBytes
         : rawMaxBytes.clamp(1, FileIoService.defaultMaxImportBytes);
@@ -1880,7 +2252,14 @@ final class BridgeDispatcher {
   // prefs.*
   // ---------------------------------------------------------------------------
 
-  Future<Map<String, Object?>> _handlePrefsGetUi() async {
+  Future<Map<String, Object?>> _handlePrefsGetUi(
+    Map<String, Object?> params,
+  ) async {
+    if (params.containsKey('systemLocales') && params['systemLocales'] != null) {
+      final List<String> tags =
+          _requireSystemLocaleTags(params['systemLocales'], 'systemLocales');
+      _container.read(systemLocaleTagsProvider.notifier).update(tags);
+    }
     final UiPrefs loaded =
         await _container.read(uiPrefsRepositoryProvider).load();
     _container.read(themeIdProvider.notifier).seed(loaded.themeId);
@@ -1970,7 +2349,7 @@ final class BridgeDispatcher {
       );
     }
     final List<String> tags =
-        _requireStringList(params['locales'], 'locales');
+        _requireSystemLocaleTags(params['locales'], 'locales');
     _container.read(systemLocaleTagsProvider.notifier).update(tags);
     final AppLocale resolved = _container.read(localeProvider);
     if (_container.read(localeOverrideProvider) == null) {
@@ -1991,6 +2370,25 @@ final class BridgeDispatcher {
     final DevicePrefs loaded =
         await _container.read(devicePrefsRepositoryProvider).load();
     _container.read(devicePrefsProvider.notifier).seed(loaded);
+    final VaultRepository vaultRepo = _container.read(vaultRepositoryProvider);
+    if (vaultRepo is SqliteVaultRepository &&
+        _container.read(vaultSessionProvider).isUnlocked) {
+      final CalendarDate? dismissedDate =
+          await vaultRepo.getDismissedTzCycleStart();
+      _container
+          .read(devicePrefsProvider.notifier)
+          .setDismissedTzPromptCycleStart(
+            dismissedDate == null
+                ? null
+                : JsonDevicePrefsRepository.opaqueCycleStartToken(
+                    dismissedDate,
+                  ),
+          );
+    } else {
+      _container
+          .read(devicePrefsProvider.notifier)
+          .setDismissedTzPromptCycleStart(null);
+    }
     return serializeDevicePrefs(_container.read(devicePrefsProvider));
   }
 
@@ -2010,6 +2408,18 @@ final class BridgeDispatcher {
         );
       }
       await notifier.setTiltParallaxEnabled(rawTilt);
+    }
+
+    if (params.containsKey('reducedMotion')) {
+      final Object? rawReduced = params['reducedMotion'];
+      if (rawReduced is! bool) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message: 'reducedMotion must be a boolean.',
+          field: 'reducedMotion',
+        );
+      }
+      _container.read(reducedMotionProvider.notifier).setReducedMotion(rawReduced);
     }
 
     if (params.containsKey('windowCloseAction')) {
@@ -2048,31 +2458,45 @@ final class BridgeDispatcher {
       await notifier.setPpgEnabled(rawPpg);
     }
 
-    if (params.containsKey('lastTzOffsetMin') &&
-        params['lastTzOffsetMin'] != null) {
-      final int offset = _requireInt(params, 'lastTzOffsetMin');
-      if (offset < -720 || offset > 840) {
-        throw const DomainError(
-          code: DomainErrorCode.validationError,
-          message: 'lastTzOffsetMin must be in [-720, 840].',
-          field: 'lastTzOffsetMin',
-        );
+    // BRG-016: explicit `null` clears `lastTzOffsetMin`.
+    if (params.containsKey('lastTzOffsetMin')) {
+      if (params['lastTzOffsetMin'] == null) {
+        await notifier.clearLastTzOffsetMin();
+      } else {
+        final int offset = _requireInt(params, 'lastTzOffsetMin');
+        if (offset < -720 || offset > 840) {
+          throw const DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'lastTzOffsetMin must be in [-720, 840].',
+            field: 'lastTzOffsetMin',
+          );
+        }
+        await notifier.setLastTzOffsetMin(offset);
       }
-      await notifier.setLastTzOffsetMin(offset);
     }
 
-    if (params.containsKey('dismissedTzPromptCycleStart') &&
-        params['dismissedTzPromptCycleStart'] != null) {
-      final String token =
-          _requireString(params, 'dismissedTzPromptCycleStart');
-      if (!JsonDevicePrefsRepository.isValidOpaqueTzToken(token)) {
-        throw const DomainError(
-          code: DomainErrorCode.validationError,
-          message: 'dismissedTzPromptCycleStart must be an opaque token.',
-          field: 'dismissedTzPromptCycleStart',
-        );
+    // BRG-016 + CRV-001: explicit `null` clears encrypted SQLCipher dismissal;
+    // non-null tokens are matched against cycles and persisted encrypted only.
+    if (params.containsKey('dismissedTzPromptCycleStart')) {
+      final VaultRepository vaultRepo =
+          _container.read(vaultRepositoryProvider);
+      if (params['dismissedTzPromptCycleStart'] == null) {
+        if (vaultRepo is SqliteVaultRepository) {
+          await vaultRepo.setDismissedTzCycleStart(null);
+        }
+        notifier.setDismissedTzPromptCycleStart(null);
+      } else {
+        final String token =
+            _requireString(params, 'dismissedTzPromptCycleStart');
+        if (!JsonDevicePrefsRepository.isValidOpaqueTzToken(token)) {
+          throw const DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'dismissedTzPromptCycleStart must be an opaque token.',
+            field: 'dismissedTzPromptCycleStart',
+          );
+        }
+        await _container.read(cycleDataProvider.notifier).dismissTzPrompt(token);
       }
-      await notifier.setDismissedTzPromptCycleStart(token);
     }
 
     bool? reminderPermissionGranted;
@@ -2087,17 +2511,22 @@ final class BridgeDispatcher {
       }
       final _ReminderUpdatePatch patch = _parseReminderPatch(rawReminders);
       if (patch.hasNonEnabledUpdates) {
-        await notifier.updateReminders((ReminderSettings current) {
-          return current.copyWith(
-            advanceEnabled: patch.advanceEnabled,
-            advanceDays: patch.advanceDays,
-            onDayEnabled: patch.onDayEnabled,
-            overdueEnabled: patch.overdueEnabled,
-            dailyFillEnabled: patch.dailyFillEnabled,
-            cycleNotifyHour: patch.cycleNotifyHour,
-            dailyFillHour: patch.dailyFillHour,
-          );
-        });
+        // BRG-018: defer reschedule/cancel to setReminderEnabled when `enabled`
+        // is also present to prevent redundant OS alarm churn.
+        await notifier.updateReminders(
+          (ReminderSettings current) {
+            return current.copyWith(
+              advanceEnabled: patch.advanceEnabled,
+              advanceDays: patch.advanceDays,
+              onDayEnabled: patch.onDayEnabled,
+              overdueEnabled: patch.overdueEnabled,
+              dailyFillEnabled: patch.dailyFillEnabled,
+              cycleNotifyHour: patch.cycleNotifyHour,
+              dailyFillHour: patch.dailyFillHour,
+            );
+          },
+          skipReschedule: patch.enabled != null,
+        );
       }
       if (patch.enabled != null) {
         reminderPermissionGranted =
@@ -2159,6 +2588,23 @@ final class BridgeDispatcher {
     return <String, Object?>{'isDark': rawIsDark};
   }
 
+  Future<Map<String, Object?>> _handleWindowSetBackInterceptEnabled(
+    Map<String, Object?> params,
+  ) async {
+    final Object? rawEnabled = params['enabled'];
+    if (rawEnabled is! bool) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'enabled must be a boolean.',
+        field: 'enabled',
+      );
+    }
+    await _container
+        .read(windowControllerProvider)
+        .setBackInterceptEnabled(rawEnabled);
+    return <String, Object?>{'enabled': rawEnabled};
+  }
+
   // ---------------------------------------------------------------------------
   // app.*
   // ---------------------------------------------------------------------------
@@ -2198,6 +2644,29 @@ final class BridgeDispatcher {
       'supportsTiltSensor': tilt.isSupported,
       'supportsPpg': supportsPpg,
     };
+  }
+
+  Future<Map<String, Object?>> _handleAppLicenses() async {
+    try {
+      final Future<String> Function()? loader = _licensesLoader;
+      final String text = loader != null
+          ? await loader()
+          : await rootBundle.loadString(thirdPartyNoticesAssetPath);
+      if (text.trim().isEmpty) {
+        throw const _BridgeCodedException(
+          code: BridgeErrorCode.fileIoFailed,
+          message: 'Third-party notices asset is empty.',
+        );
+      }
+      return <String, Object?>{'text': text};
+    } on _BridgeCodedException {
+      rethrow;
+    } catch (_) {
+      throw const _BridgeCodedException(
+        code: BridgeErrorCode.fileIoFailed,
+        message: 'Unable to load third-party notices.',
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2425,9 +2894,204 @@ final class BridgeDispatcher {
     );
   }
 
+  static List<String> _requireSystemLocaleTags(Object? raw, String field) {
+    final List<String> tags = _requireStringList(raw, field);
+    if (tags.length > maxSystemLocalesCount) {
+      throw DomainError(
+        code: DomainErrorCode.validationError,
+        message: '$field exceeds maximum tag count.',
+        field: field,
+      );
+    }
+    for (final String tag in tags) {
+      if (tag.length > maxSystemLocaleTagLength) {
+        throw DomainError(
+          code: DomainErrorCode.validationError,
+          message: '$field contains an oversized locale tag.',
+          field: field,
+        );
+      }
+    }
+    return tags;
+  }
+
+  /// Counts UTF-8 byte length in O(n) without allocating, returning `null`
+  /// immediately once [cap] is exceeded (`BRG-011`).
+  static int? _utf8ByteLengthWithinCap(String input, int cap) {
+    int bytes = 0;
+    final int len = input.length;
+    for (int i = 0; i < len; i++) {
+      final int cu = input.codeUnitAt(i);
+      if (cu <= 0x7f) {
+        bytes += 1;
+      } else if (cu <= 0x7ff) {
+        bytes += 2;
+      } else if (cu >= 0xd800 &&
+          cu <= 0xdbff &&
+          i + 1 < len &&
+          input.codeUnitAt(i + 1) >= 0xdc00 &&
+          input.codeUnitAt(i + 1) <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+      if (bytes > cap) {
+        return null;
+      }
+    }
+    return bytes;
+  }
+
+  /// Returns `true` if unquoted JSON object/array nesting exceeds [maxDepth].
+  static bool _exceedsMaxJsonDepth(String rawJson, int maxDepth) {
+    int depth = 0;
+    bool inString = false;
+    bool escaped = false;
+    final int len = rawJson.length;
+    for (int i = 0; i < len; i++) {
+      final int ch = rawJson.codeUnitAt(i);
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == 0x5c) {
+          escaped = true;
+        } else if (ch == 0x22) {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == 0x22) {
+        inString = true;
+      } else if (ch == 0x7b || ch == 0x5b) {
+        depth += 1;
+        if (depth > maxDepth) {
+          return true;
+        }
+      } else if (ch == 0x7d || ch == 0x5d) {
+        if (depth > 0) {
+          depth -= 1;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Lightweight pre-`jsonDecode` scan for a single unique top-level `"method"`
+  /// string field (`BRG-011`). Returns `null` if absent, duplicated, or non-plain.
+  static String? _peekUniqueTopLevelMethod(String rawJson) {
+    int depth = 0;
+    int i = 0;
+    final int len = rawJson.length;
+    String? found;
+    bool expectKey = true;
+
+    String? readSimpleString() {
+      if (i >= len || rawJson.codeUnitAt(i) != 0x22) {
+        return null;
+      }
+      final int start = ++i;
+      while (i < len) {
+        final int ch = rawJson.codeUnitAt(i);
+        if (ch == 0x5c) {
+          return null;
+        }
+        if (ch == 0x22) {
+          final String s = rawJson.substring(start, i);
+          i += 1;
+          return s;
+        }
+        i += 1;
+      }
+      return null;
+    }
+
+    void skipString() {
+      i += 1;
+      while (i < len) {
+        final int ch = rawJson.codeUnitAt(i);
+        if (ch == 0x5c) {
+          i += 2;
+        } else if (ch == 0x22) {
+          i += 1;
+          return;
+        } else {
+          i += 1;
+        }
+      }
+    }
+
+    while (i < len) {
+      final int ch = rawJson.codeUnitAt(i);
+      if (ch == 0x20 || ch == 0x09 || ch == 0x0a || ch == 0x0d) {
+        i += 1;
+        continue;
+      }
+      if (depth == 1 && expectKey && ch == 0x22) {
+        final String? key = readSimpleString();
+        if (key == null) {
+          return null;
+        }
+        while (i < len) {
+          final int ws = rawJson.codeUnitAt(i);
+          if (ws == 0x20 || ws == 0x09 || ws == 0x0a || ws == 0x0d) {
+            i += 1;
+          } else {
+            break;
+          }
+        }
+        if (i >= len || rawJson.codeUnitAt(i) != 0x3a) {
+          return null;
+        }
+        i += 1;
+        while (i < len) {
+          final int ws = rawJson.codeUnitAt(i);
+          if (ws == 0x20 || ws == 0x09 || ws == 0x0a || ws == 0x0d) {
+            i += 1;
+          } else {
+            break;
+          }
+        }
+        if (key == 'method') {
+          if (found != null) {
+            return null;
+          }
+          final String? methodVal = readSimpleString();
+          if (methodVal == null) {
+            return null;
+          }
+          found = methodVal;
+        }
+        expectKey = false;
+        continue;
+      }
+      if (ch == 0x22) {
+        skipString();
+        continue;
+      }
+      if (ch == 0x7b) {
+        depth += 1;
+        if (depth == 1) {
+          expectKey = true;
+        }
+      } else if (ch == 0x7d) {
+        depth -= 1;
+      } else if (ch == 0x5b) {
+        depth += 1;
+      } else if (ch == 0x5d) {
+        depth -= 1;
+      } else if (ch == 0x2c && depth == 1) {
+        expectKey = true;
+      }
+      i += 1;
+    }
+    return found;
+  }
+
   static LegacyCleanupPolicy _parseLegacyCleanupPolicy(Object? raw) {
     if (raw == null) {
-      return LegacyCleanupPolicy.wipeAfterVerified;
+      // DBM-001: fail closed by deferring legacy plaintext DB cleanup.
+      return LegacyCleanupPolicy.deferCleanup;
     }
     if (raw is String) {
       switch (raw) {
@@ -2507,6 +3171,7 @@ final class BridgeDispatcher {
     await _trayHiddenSub?.cancel();
     await _trayLockSub?.cancel();
     await _maximizedSub?.cancel();
+    await _systemResumeSub?.cancel();
     await _eventsController.close();
     if (ownsContainer) {
       _container.dispose();

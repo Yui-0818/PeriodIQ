@@ -56,7 +56,9 @@ final class HeadlessBridgeHost {
   final MethodChannel channel;
 
   StreamSubscription<BridgeEvent>? _eventsSub;
-  ProviderSubscription<bool>? _tiltSub;
+  final List<ProviderSubscription<Object?>> _tiltSubs =
+      <ProviderSubscription<Object?>>[];
+  bool _lastSentTiltEnabled = false;
   bool _disposed = false;
 
   bool get isDisposed => _disposed;
@@ -95,13 +97,13 @@ final class HeadlessBridgeHost {
         );
     final bool resolvedOwnsContainer = ownsContainer ?? (container == null);
 
+    // BRG-014: Keep headless host alive and emit a recoverable `bridgeReady`
+    // error status instead of aborting `main()` silently on init failures.
+    bool windowInitFailed = false;
     try {
       await resolvedContainer.read(windowControllerProvider).initialize();
     } catch (_) {
-      if (resolvedOwnsContainer) {
-        resolvedContainer.dispose();
-      }
-      rethrow;
+      windowInitFailed = true;
     }
 
     final BridgeDispatcher dispatcher = BridgeDispatcher(
@@ -115,35 +117,58 @@ final class HeadlessBridgeHost {
       channel: channel,
     );
 
-    await host._attach();
+    await host._attach(windowInitFailed: windowInitFailed);
     return host;
   }
 
-  Future<void> _attach() async {
+  Future<void> _attach({required bool windowInitFailed}) async {
     channel.setMethodCallHandler(_handleMethodCall);
 
     _eventsSub = dispatcher.events.listen((BridgeEvent event) {
       if (_disposed) {
         return;
       }
+      // SEAM3-002: synchronously disable hardware tilt immediately on lock/wipe.
+      if (event.event == 'vault:locked' && _lastSentTiltEnabled) {
+        _lastSentTiltEnabled = false;
+        unawaited(_invokeHostVoid('setTiltEnabled', false));
+      }
       unawaited(_invokeHostVoid('onEvent', event.toJsonString()));
     });
 
-    _tiltSub = container.listen<bool>(
-      tiltParallaxEnabledProvider,
-      (bool? _, bool next) {
-        if (_disposed) {
-          return;
-        }
-        unawaited(_invokeHostVoid('setTiltEnabled', next));
-      },
-      fireImmediately: true,
-    );
+    // SEAM3-002: never blind-emit `setTiltEnabled(true)` at startup before
+    // vault unlock & prefs hydration; read all 5 NotifierProviders directly so
+    // transitions are 100% synchronous with zero Riverpod lazy-Provider staleness.
+    void syncTilt([Object? _, Object? _]) {
+      if (_disposed) {
+        return;
+      }
+      final bool next = computeEffectiveTiltEnabled(
+        userEnabled: container.read(tiltParallaxEnabledProvider),
+        isUnlocked: container.read(vaultSessionProvider).isUnlocked,
+        reducedMotion: container.read(reducedMotionProvider),
+        themeId: container.read(themeIdProvider),
+        isForeground: container.read(appForegroundProvider),
+      );
+      if (_lastSentTiltEnabled == next) {
+        return;
+      }
+      _lastSentTiltEnabled = next;
+      unawaited(_invokeHostVoid('setTiltEnabled', next));
+    }
+
+    _tiltSubs
+      ..add(container.listen<bool>(tiltParallaxEnabledProvider, syncTilt))
+      ..add(container.listen<Object?>(vaultSessionProvider, syncTilt))
+      ..add(container.listen<bool>(reducedMotionProvider, syncTilt))
+      ..add(container.listen<String>(themeIdProvider, syncTilt))
+      ..add(container.listen<bool>(appForegroundProvider, syncTilt));
 
     await _invokeHostVoid('bridgeReady', <String, Object?>{
       'pid': pid,
       'platform': Platform.operatingSystem,
       'tsMs': container.read(clockProvider)().millisecondsSinceEpoch,
+      if (windowInitFailed) 'windowInitError': true,
     });
   }
 
@@ -222,8 +247,10 @@ final class HeadlessBridgeHost {
     }
     _disposed = true;
     channel.setMethodCallHandler(null);
-    _tiltSub?.close();
-    _tiltSub = null;
+    for (final ProviderSubscription<Object?> sub in _tiltSubs) {
+      sub.close();
+    }
+    _tiltSubs.clear();
     await _eventsSub?.cancel();
     _eventsSub = null;
     await dispatcher.dispose();

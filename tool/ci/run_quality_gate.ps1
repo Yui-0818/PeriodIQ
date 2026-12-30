@@ -63,8 +63,8 @@ try {
     }
 
     if ($Scope -in @('All', 'Security')) {
-        Invoke-Checked 'Gate 2 — data, bridge, domain security contracts' {
-            fvm flutter test test/data/ test/bridge/ test/domain/
+        Invoke-Checked 'Gate 2 — data, bridge, domain, security contracts' {
+            fvm flutter test test/data/ test/bridge/ test/domain/ test/security/
         }
         $webContractTests = @(Get-ChildItem -Path (Join-Path $RepoRoot 'test\web_runtime') -Filter '*.test.mjs' -ErrorAction SilentlyContinue)
         if ($webContractTests.Count -gt 0) {

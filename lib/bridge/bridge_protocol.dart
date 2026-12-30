@@ -81,20 +81,30 @@ final class BridgeRequest {
   final String method;
   final Map<String, Object?> params;
 
+  static const int maxIdLength = 128;
+  static final RegExp _invalidIdCharPattern =
+      RegExp(r'[\x00-\x1f\x7f\u2028\u2029]');
+
+  /// Validates an inbound RPC request id without echoing untrusted text.
+  static bool isValidId(Object? rawId) =>
+      rawId is String &&
+      rawId.isNotEmpty &&
+      rawId.length <= maxIdLength &&
+      !_invalidIdCharPattern.hasMatch(rawId);
+
   /// Parses an inbound map into a validated [BridgeRequest].
   ///
   /// Throws [BridgeProtocolException] with a sanitized static message (never
   /// echoing raw user payload content) when required fields are invalid.
   factory BridgeRequest.fromJsonMap(Map<Object?, Object?> json) {
     final Object? rawId = json['id'];
-    final String safeId =
-        rawId is String && rawId.isNotEmpty ? rawId : '';
-    if (safeId.isEmpty) {
+    if (!isValidId(rawId)) {
       throw const BridgeProtocolException(
-        message: 'Request id must be a non-empty string.',
+        message: 'Request id must be a valid non-empty string.',
         field: 'id',
       );
     }
+    final String safeId = rawId! as String;
 
     final Object? rawMethod = json['method'];
     if (rawMethod is! String || rawMethod.trim().isEmpty) {
@@ -251,7 +261,7 @@ final class BridgeResponse {
         if (ok) 'result': result else 'error': error!.toJsonMap(),
       };
 
-  String toJsonString() => jsonEncode(toJsonMap());
+  String toJsonString() => _escapeJsonLineSeparators(jsonEncode(toJsonMap()));
 }
 
 /// Unsolicited push event emitted by [BridgeDispatcher.events].
@@ -269,8 +279,12 @@ final class BridgeEvent {
         'payload': payload,
       };
 
-  String toJsonString() => jsonEncode(toJsonMap());
+  String toJsonString() => _escapeJsonLineSeparators(jsonEncode(toJsonMap()));
 }
+
+String _escapeJsonLineSeparators(String json) => json
+    .replaceAll('\u2028', r'\u2028')
+    .replaceAll('\u2029', r'\u2029');
 
 /// Serializes an [ImportAnomaly] warning (`G1`–`G5`) into a JSON-safe map.
 Map<String, Object?> serializeImportAnomaly(ImportAnomaly anomaly) =>
