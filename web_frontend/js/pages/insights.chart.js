@@ -14,7 +14,7 @@ const InsightsChart = (core, PG, state) => {
     T = 70,
     BM = 64,
     X = d => L + ((state.cw - L - RR) * d) / state.DOM,
-    Y = v => T + (state.CHH - T - BM) * (1 - (v - state.Y0) / (state.Y1 - state.Y0)),
+    Y = v => T + (state.CHH - T - BM) * (1 - (v - state.Y0) / Math.max(1, state.Y1 - state.Y0)),
     YA = state.CHH - BM,
     dayOf = x => state.clamp(((x - L) / (state.cw - L - RR)) * state.DOM, 0, state.DOM);
   const val = d => {
@@ -23,7 +23,9 @@ const InsightsChart = (core, PG, state) => {
       if (d <= state.CH[i].d) {
         const a = state.CH[i - 1],
           b = state.CH[i],
-          u = (d - a.d) / (b.d - a.d);
+          dx = b.d - a.d;
+        if (!(dx > 0)) return a.len;
+        const u = (d - a.d) / dx;
         return a.len + ((b.len - a.len) * (1 - Math.cos(u * Math.PI))) / 2;
       }
     }
@@ -156,8 +158,8 @@ const InsightsChart = (core, PG, state) => {
     const ch = state.CH,
       w = Math.ceil(state.cw);
     if (ch.length < 2 || w < 2) return false;
-    const lastP = ch[ch.length - 1],
-      key = `${w}|${state.CHH}|${state.Y0}|${state.Y1}|${state.DOM}|${ch.length}|${ch[0].d}:${ch[0].len}|${lastP.d}:${lastP.len}`;
+    const ptsSig = ch.map(p => p.d + ':' + p.len).join(','),
+      key = `${w}|${state.CHH}|${state.Y0}|${state.Y1}|${state.DOM}|${ch.length}|${ptsSig}`;
     if (cycLutKey === key && cycLut && cycLutLen > w) return true;
     if (!cycLut || cycLut.length <= w) cycLut = new Float32Array(w + 2);
     cycLutLen = w + 1;
@@ -220,18 +222,18 @@ const InsightsChart = (core, PG, state) => {
     c.setLineDash([]);
     const hA = fin(state.AV),
       ya = hA ? Y(state.AV) : -99;
-    c.font = "600 11px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(600, 11, 'Inter,system-ui,sans-serif', { cjk: false });
     c.textAlign = 'right';
     c.textBaseline = 'middle';
     c.fillStyle = state.ik(0.5);
     if (Math.abs(y35 - ya) >= 14) c.fillText(state.T1, L - 10, y35);
     if (Math.abs(y21 - ya) >= 14) c.fillText(state.T0, L - 10, y21);
     if (hA) {
-      c.font = "800 16px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+      c.font = core.canvasFont(800, 16, 'Inter,system-ui,sans-serif', { cjk: false });
       c.fillStyle = state.ik(0.95);
       c.fillText(state.AV, L - 10, ya);
     }
-    c.font = "600 9.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(600, 9.5, 'Inter,system-ui,sans-serif');
     c.textAlign = 'left';
     c.fillStyle = state.ik(0.4);
     try {
@@ -257,7 +259,7 @@ const InsightsChart = (core, PG, state) => {
     }
 
     c.textBaseline = 'middle';
-    c.font = "700 10.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(700, 10.5, 'Inter,system-ui,sans-serif');
     const ly = YA + 36,
       todayLbl = core.i18n.t('ins.todayLbl'),
       tx = X(state.clamp(state.TD, 0, state.DOM)) + 4,
@@ -384,14 +386,15 @@ const InsightsChart = (core, PG, state) => {
       c.arc(state.trx, y, 3.4, 0, 7);
       c.fill();
       if (state.hold) {
-        c.font = "700 10.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+        c.font = core.canvasFont(700, 10.5, 'Inter,system-ui,sans-serif');
         const s = fmt(Math.round(dayOf(state.trx))),
           w = c.measureText(s).width + 18,
           bx = state.clamp(state.trx, L + w / 2, state.cw - RR - w / 2);
         c.textAlign = 'center';
         c.fillStyle = state.ik(1);
         c.beginPath();
-        c.roundRect(bx - w / 2, state.CHH - 22, w, 18, 9);
+        if (typeof c.roundRect === 'function') c.roundRect(bx - w / 2, state.CHH - 22, w, 18, 9);
+        else c.rect(bx - w / 2, state.CHH - 22, w, 18);
         c.fill();
         const isDay = state.root.dataset.theme === 'astral_day' || state.root.dataset.theme === 'light';
         c.fillStyle = `rgb(${isDay ? '255,255,255' : '0,0,0'})`;
@@ -750,8 +753,8 @@ const InsightsChart = (core, PG, state) => {
     const pts = R.pts,
       w = Math.ceil(R.cw);
     if (pts.length < 2 || w < 2) return false;
-    const lastP = pts[pts.length - 1],
-      key = `${w}|${R.H}|${R.y0}|${R.y1}|${R.winStart}|${R.winEnd}|${pts.length}|${pts[0].n}:${pts[0].v}|${lastP.n}:${lastP.v}`;
+    const ptsSig = pts.map(p => p.n + ':' + p.v).join(','),
+      key = `${w}|${R.H}|${R.y0}|${R.y1}|${R.winStart}|${R.winEnd}|${pts.length}|${ptsSig}`;
     if (rhrLutKey === key && rhrLut && rhrLutLen > w) return true;
     if (!rhrLut || rhrLut.length <= w) rhrLut = new Float32Array(w + 2);
     rhrLutLen = w + 1;
@@ -820,17 +823,17 @@ const InsightsChart = (core, PG, state) => {
 
     const yTop = RY(R.y1),
       yBot = RY(R.y0);
-    c.font = "600 10.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(600, 10.5, 'Inter,system-ui,sans-serif', { cjk: false });
     c.textAlign = 'right';
     c.textBaseline = 'middle';
     c.fillStyle = ik(0.46);
     if (Math.abs(yTop - yBase) >= 14) c.fillText(String(Math.round(R.y1)), RL - 8, yTop);
     if (Math.abs(yBot - yBase) >= 14) c.fillText(String(Math.round(R.y0)), RL - 8, yBot);
     if (fin(R.baseline)) {
-      c.font = "800 13.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+      c.font = core.canvasFont(800, 13.5, 'Inter,system-ui,sans-serif', { cjk: false });
       c.fillStyle = ik(0.94);
       c.fillText(fmtBpm(R.baseline), RL - 8, yBase);
-      c.font = "600 9px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+      c.font = core.canvasFont(600, 9, 'Inter,system-ui,sans-serif');
       c.fillStyle = ik(0.42);
       const firstPt = pts[0],
         lastPt = pts[pts.length - 1],
@@ -878,7 +881,7 @@ const InsightsChart = (core, PG, state) => {
     }
 
     // X-axis date labels (collision-free)
-    c.font = "700 10.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(700, 10.5, 'Inter,system-ui,sans-serif');
     c.textBaseline = 'middle';
     const ly = RYA + 39,
       taken = [],

@@ -115,6 +115,7 @@ function boot_hist(core, PG) {
     PMAX = 5,
     OPEN = false,
     PRED = false,
+    NEXT_PRED = null,
     CAP = t('hist.rhythmNoRec'),
     PN = [],
     FM = [];
@@ -146,10 +147,12 @@ function boot_hist(core, PG) {
         PRED && TD < o.segLen ? t('hist.ofSeg', { n: o.segLen }) : ''
       }</span>`;
     }
-    const n = fin(o.len) ? o.len : COV[s],
-      e = s ? R[s - 1].s : o.s + n,
+    const n = fin(o.len) ? o.len : null,
+      e = s ? R[s - 1].s : n != null ? o.s + n : null,
       a = o.first ? dfmt(o.s, { month: 'short' }) : days(o.s);
-    return `${COV[s] * PX >= 120 ? `<span>${a} → ${days(e)}</span>` : ''}<span>${t('hist.nDayCycle', { n })}</span>`;
+    const rangeSpan = COV[s] * PX >= 120 && e != null ? `<span>${a} → ${days(e)}</span>` : '';
+    const lenSpan = n != null ? `<span>${t('hist.nDayCycle', { n })}</span>` : '';
+    return `${rangeSpan}${lenSpan}`;
   };
 
   const seg = s => {
@@ -159,8 +162,8 @@ function boot_hist(core, PG) {
       ongoing = isOngoing(o),
       prLabel = ongoing ? t('hist.inProgress') : PN[s] ? plw(PN[s], 'hist.periodN') : '';
     return `<div class="sg" data-s="${s}" style="height:${COV[s] * PX}px">${
-      top && PRED
-        ? `<span class="nx">${TD >= o.segLen ? t('hist.expected') : t('hist.nextPeriod')} · ${days(o.s + o.segLen)}</span>`
+      top && PRED && NEXT_PRED
+        ? `<span class="nx">${t('hist.nextPeriod')} · ${days(NEXT_PRED.s)}</span>`
         : ''
     }${
       top
@@ -195,7 +198,7 @@ function boot_hist(core, PG) {
             ? mv(o.len, 'ui.dayW', 'hist.wCycLen')
             : ''
       ].join('') || mv(1, 'ui.recordW', 'hist.wLogged');
-    return `<article class="en" data-i="${i}"><button class="hd" aria-expanded="false" aria-controls="d${i}"><span class="eb">${esc(
+    return `<article class="en" data-i="${i}"><button class="hd" aria-expanded="false" aria-controls="d${i}"><span class="eb" data-now-lbl="${esc(' · ' + t('hist.nowTag'))}">${esc(
       o.eb
     )}</span><span class="dn" role="img" aria-label="${esc(o.eb)}">${[...String(o.dn)]
       .map((c, j) => `<i style="--k:${j}">${esc(c)}</i>`)
@@ -213,14 +216,14 @@ function boot_hist(core, PG) {
       LV = Math.min(10, FM[i]),
       rng = pk.length > 1 ? (pk[pk.length - 1] - pk[0] == pk.length - 1 ? pk[0] + '–' + pk[pk.length - 1] : pk.join(', ')) : pk[0],
       nil = s => `<div class="mut x-nil">${s}</div>`,
-      n = fin(o.len) ? o.len : COV[i],
-      end = i ? R[i - 1].s : OPEN || ongoing ? null : o.s + n;
+      n = fin(o.len) ? o.len : null,
+      end = i ? R[i - 1].s : OPEN || ongoing || n == null ? null : o.s + n;
     let k = 0;
     const ln = h => `<div class="ln" style="--k:${k++}">${h}</div>`;
     const bars = F.length
       ? `<div class="bars" role="img" aria-label="${esc(
           t('hist.barsAria', {
-            list: F.map((v, j) => `${t('hist.barDay', { n: j + 1 })} ${v == null ? t('hist.barNone') : esc(fn(v))}`).join(', ')
+            list: F.map((v, j) => `${t('hist.barDay', { n: j + 1 })} ${v == null ? t('hist.barNone') : fn(v)}`).join(', ')
           })
         )}" style="--n:${F.length}">${F.map(
           (v, j) =>
@@ -232,7 +235,11 @@ function boot_hist(core, PG) {
     const head = o.first
         ? ln(
             `<div class="eb">${t('hist.firstRec')}</div><div class="md">${t('hist.whereBegins')}</div><div class="mut">${
-              end == null ? t('hist.stillOpen') : t('hist.closedOn', { d: days(end), n: plw(n, 'ui.day') })
+              end == null
+                ? t('hist.stillOpen')
+                : n != null
+                  ? t('hist.closedOn', { d: days(end), n: plw(n, 'ui.day') })
+                  : t('hist.closedOnNoLen', { d: days(end) })
             }</div>`
           )
         : '',
@@ -332,7 +339,8 @@ function boot_hist(core, PG) {
       sg = core.m.seg;
     OPEN = R[0].len == null;
     TD = Math.max(0, core.m.TODAY - R[0].s);
-    PRED = OPEN && !!sg && Array.isArray(sg.pred) && sg.pred.length > 0;
+    NEXT_PRED = OPEN && sg && Array.isArray(sg.pred) ? sg.pred.find(w => w.s > core.m.TODAY) || null : null;
+    PRED = !!NEXT_PRED;
     COV.length = 0;
     R.forEach((o, i) =>
       COV.push(
@@ -384,7 +392,8 @@ function boot_hist(core, PG) {
     });
     NC = DUR.length;
     PMAX = NC ? Math.max(5, ...DUR) : 5;
-    AVP = fin(st.avgPer) && st.avgPer > 0 ? st.avgPer : NC ? DUR.reduce((a, b) => a + b, 0) / NC : NaN;
+    const closedDur = DUR.filter((_, idx) => R[RIX[idx]] && R[RIX[idx]].per != null);
+    AVP = fin(st.avgPer) && st.avgPer > 0 ? st.avgPer : closedDur.length ? closedDur.reduce((a, b) => a + b, 0) / closedDur.length : NaN;
     oa = R.map(() => 0);
     $('#list').innerHTML = R.map((o, i) => seg(i) + ent(o, i)).join('');
     segs = $$('.sg');
@@ -990,7 +999,7 @@ function boot_hist(core, PG) {
   }
 
   function drawRuler(t, enterM) {
-    if (!segs.length || !mainRect) return;
+    if (!segs.length || !mainRect || !segRects.length || !segRects[0] || !enRects.length || !enRects[enRects.length - 1]) return;
     if (document.body.classList.contains('piq-shell') && innerWidth >= 720) return;
     if (enterM) {
       sc.save();
@@ -1022,7 +1031,7 @@ function boot_hist(core, PG) {
     bm.addColorStop(1, ik(0));
     sc.fillStyle = bm;
     sc.fillRect(X0 - 12, snap(fy), 182, 1);
-    sc.font = "600 9.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    sc.font = core.canvasFont(600, 9.5, 'Inter,system-ui,sans-serif');
     sc.textBaseline = 'middle';
     sc.textAlign = 'left';
     segs.forEach((el, s) => {
@@ -1162,7 +1171,7 @@ function boot_hist(core, PG) {
         ci.height = ciPx;
       }
     }
-    csc.font = "700 11px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    csc.font = core.canvasFont(700, 11, 'Inter,system-ui,sans-serif');
     CX0 = clamp(Math.ceil(Math.max(0, ...LAB.map(l => csc.measureText(l + ' ›').width))) + 10, 46, 76);
   }
 
@@ -1450,7 +1459,7 @@ function boot_hist(core, PG) {
     c.clearRect(0, 0, w, CHH);
     c.lineCap = 'round';
     c.textBaseline = 'middle';
-    c.font = "600 9.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(600, 9.5, 'Inter,system-ui,sans-serif');
     if (!NC) {
       c.strokeStyle = ik(0.3);
       c.lineWidth = 1;
@@ -1487,7 +1496,7 @@ function boot_hist(core, PG) {
       c.stroke();
       c.setLineDash([]);
       c.textAlign = 'center';
-      c.font = "700 9.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+      c.font = core.canvasFont(700, 9.5, 'Inter,system-ui,sans-serif');
       const aw = c.measureText(avgText).width,
         avgX = clamp(ax, CX0 + aw / 2 + 4, w - aw / 2 - 4);
       c.fillStyle = ik(0.62);
@@ -1501,7 +1510,7 @@ function boot_hist(core, PG) {
         flArr = FLS[r].filter(fin),
         pkFl = flArr.length ? Math.max(...flArr) : -1;
       c.textAlign = 'left';
-      c.font = "700 11px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+      c.font = core.canvasFont(700, 11, 'Inter,system-ui,sans-serif');
       c.fillStyle = ik((sel ? 1 : 0.6) * dim);
       c.fillText(LAB[r] + ' ›', 2, y);
       for (let d = 1; d <= Dm; d++) {
@@ -1558,7 +1567,7 @@ function boot_hist(core, PG) {
     c.lineTo(w - 8, bb);
     c.stroke();
     c.textAlign = 'right';
-    c.font = "600 9px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(600, 9, 'Inter,system-ui,sans-serif');
     c.fillStyle = ik(0.42);
     try {
       c.letterSpacing = '1.2px';
@@ -1698,7 +1707,7 @@ function boot_hist(core, PG) {
 
     // Lane 1 (y = 10): Active D{n} pill badge (ALWAYS visible, never hidden)
     const dTag = 'D' + activeDay;
-    c.font = "800 10px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(800, 10, 'Inter,system-ui,sans-serif', { cjk: false });
     if (dTag !== lastDTag) {
       lastDTag = dTag;
       lastDTagW = c.measureText(dTag).width;
@@ -1730,9 +1739,7 @@ function boot_hist(core, PG) {
       c.stroke();
       const showLbl = isAct || ((d === 1 || d === Dm || d % step === 0) && Math.abs(x - axCol) >= 14);
       if (showLbl) {
-        c.font = isAct
-          ? "800 10.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif"
-          : "600 9.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+        c.font = core.canvasFont(isAct ? 800 : 600, isAct ? 10.5 : 9.5, 'Inter,system-ui,sans-serif', { cjk: false });
         c.fillStyle = ik(isAct ? 1 : 0.36);
         c.fillText(String(d), x, bb + 15);
       }
@@ -1900,6 +1907,7 @@ function boot_hist(core, PG) {
     rectDirty = true;
     if (oi >= 0 && ens[oi]) {
       openI = oi;
+      hydrateEntryDetail(oi);
       ens[oi].classList.add('open');
       hds[oi] && hds[oi].setAttribute('aria-expanded', 'true');
       segs[oi] && segs[oi].classList.add('flow');
@@ -1918,16 +1926,18 @@ function boot_hist(core, PG) {
     clearTimeout(cycScrollT);
     cycScrollT = 0;
     cancelCycAnim();
+    ens.forEach((e, k) => {
+      e._fCur = undefined;
+      e._fNum = undefined;
+      if (openI >= 0) {
+        e.classList.remove('open');
+        hds[k] && hds[k].setAttribute('aria-expanded', 'false');
+        segs[k] && segs[k].classList.remove('flow');
+      }
+    });
     if (openI >= 0) {
       openI = -1;
       oa.fill(0);
-      ens.forEach((e, k) => {
-        e.classList.remove('open');
-        e._fCur = undefined;
-        e._fNum = undefined;
-        hds[k] && hds[k].setAttribute('aria-expanded', 'false');
-        segs[k] && segs[k].classList.remove('flow');
-      });
     }
     if (cOpen) {
       cOpen = 0;

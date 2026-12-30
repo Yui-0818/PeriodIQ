@@ -155,12 +155,14 @@ const mergePredictionsFromSnapshot = function mergePredictionsFromSnapshot(snap,
     if (hit >= 0) {
       const prevStart = core._data.un(pw[hit].start);
       const prevEnd = core._data.un(pw[hit].end);
-      const prevLen =
-        prevStart != null && prevEnd != null && prevEnd >= prevStart ? prevEnd - prevStart + 1 : 5;
+      const fallbackLen =
+        ov && typeof ov.predictedPeriodDays === 'number' && isFinite(ov.predictedPeriodDays) && ov.predictedPeriodDays > 0
+          ? ov.predictedPeriodDays
+          : 5;
+      const shiftLen =
+        prevStart != null && prevEnd != null && prevEnd >= prevStart ? prevEnd - prevStart + 1 : fallbackLen;
       pw[hit].start = core._data.iso(predicted);
-      if (prevEnd == null || prevEnd < predicted) {
-        pw[hit].end = core._data.iso(predicted + Math.max(1, prevLen) - 1);
-      }
+      pw[hit].end = core._data.iso(predicted + Math.max(1, shiftLen) - 1);
     } else {
       const len =
         ov && typeof ov.predictedPeriodDays === 'number' && isFinite(ov.predictedPeriodDays) && ov.predictedPeriodDays > 0

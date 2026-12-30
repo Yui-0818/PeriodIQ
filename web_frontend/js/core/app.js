@@ -687,7 +687,8 @@ document.addEventListener('visibilitychange', () => {
         }
       });
     }
-    if (m && typeof m.syncToday === 'function' && m.syncToday()) {
+    const rolledOver = !!(m && typeof m.syncToday === 'function' && m.syncToday());
+    if (rolledOver) {
       commit('api');
     }
     if (!isLockedOrHidden()) {
@@ -696,6 +697,14 @@ document.addEventListener('visibilitychange', () => {
         typeof core !== 'undefined' && core._data && typeof core._data.captureAuthGuard === 'function'
           ? core._data.captureAuthGuard()
           : () => !isLockedOrHidden();
+      if (rolledOver && typeof core !== 'undefined' && core.api && typeof core.api.hydrate === 'function') {
+        core.api.hydrate().then(
+          () => {
+            if (ok()) commit('api');
+          },
+          () => {}
+        );
+      }
       if (
         typeof core !== 'undefined' &&
         core.api &&
@@ -1073,6 +1082,7 @@ function hasBackInterceptLayer() {
     return false;
   }
   if (document.querySelector('#pg-you.cur #dlg.on')) return true;
+  if (document.querySelector('#pg-you.cur #lic-sheet:not([hidden])')) return true;
   if (document.querySelector('#pg-cal.cur #cf:not([hidden])')) return true;
   if (document.querySelector('#pg-journal.cur')) return true;
   if (document.querySelector('#pg-cal.cur #dpw.open')) return true;
@@ -1135,6 +1145,9 @@ function syncBackIntercept(force) {
     // 1) event-horizon dialog (no-passphrase / change passphrase / wipe vault / import overwrite)
     const dlg = document.querySelector('#pg-you.cur #dlg.on');
     if (dlg) return click(document.getElementById('dno'));
+    // 1b) Zone 05 read-only open-source notices sheet
+    const lic = document.querySelector('#pg-you.cur #lic-sheet:not([hidden])');
+    if (lic) return click(document.getElementById('lic-close'));
     // 2) Calendar period-delete confirmation (Cancel keeps the data)
     const cf = document.querySelector('#pg-cal.cur #cf:not([hidden])');
     if (cf) return click(document.getElementById('cfno'));
@@ -1192,6 +1205,7 @@ function syncBackIntercept(force) {
         'pg-cal',
         'pg-you',
         'dlg',
+        'lic-sheet',
         'cf',
         'dpw',
         'ed',

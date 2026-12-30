@@ -155,9 +155,10 @@ void main() {
       }
     });
 
-    test('Gate 4: V4-I02 Chinese half-width space check around Latin words and {d}/{w}', () {
+    test('Gate 4: V4-I02/WCB-013 OptA zh-CN spacing around Latin, {d}/{w}, and tight {n}', () {
       final datePlaceholderAdjacentLeft = RegExp(r'[\u4e00-\u9fff]\{[dw]\}');
       final datePlaceholderAdjacentRight = RegExp(r'\{[dw]\}[\u4e00-\u9fff]');
+      final numPlaceholderSpaced = RegExp(r'[\u4e00-\u9fff]\s+\{n\}|\{n\}\s+[\u4e00-\u9fff]');
       final stripPlaceholders = RegExp(r'\{[A-Za-z0-9_.-]+\}');
       final cjkFollowedByLatin = RegExp(r'[\u4e00-\u9fff][A-Za-z]');
       final latinFollowedByCjk = RegExp(r'[A-Za-z][\u4e00-\u9fff]');
@@ -173,6 +174,11 @@ void main() {
           datePlaceholderAdjacentRight.hasMatch(value),
           isFalse,
           reason: 'zh-CN[${entry.key}] missing space after {d}/{w}: "$value"',
+        );
+        expect(
+          numPlaceholderSpaced.hasMatch(value),
+          isFalse,
+          reason: 'zh-CN[${entry.key}] must omit space between CJK and {n} (WCB-013 OptA): "$value"',
         );
 
         final withoutVars = value.replaceAll(stripPlaceholders, '');
@@ -425,9 +431,10 @@ void main() {
       }
     });
 
-    test('Gate W4: V4-I02 zh-CN spacing around Latin letters and {d}/{w} placeholders', () {
+    test('Gate W4: V4-I02/WCB-013 OptA zh-CN spacing around Latin, {d}/{w}, and tight {n}', () {
       final datePlaceholderAdjacentLeft = RegExp(r'[\u4e00-\u9fff]\{[dw]\}');
       final datePlaceholderAdjacentRight = RegExp(r'\{[dw]\}[\u4e00-\u9fff]');
+      final numPlaceholderSpaced = RegExp(r'[\u4e00-\u9fff]\s+\{n\}|\{n\}\s+[\u4e00-\u9fff]');
       final stripPlaceholders = RegExp(r'\{[A-Za-z0-9_.-]+\}');
       final cjkFollowedByLatin = RegExp(r'[\u4e00-\u9fff][A-Za-z]');
       final latinFollowedByCjk = RegExp(r'[A-Za-z][\u4e00-\u9fff]');
@@ -440,6 +447,12 @@ void main() {
           isFalse,
           reason:
               'web_frontend zh-CN[${entry.key}] missing half-width space around {d}/{w}: "$value"',
+        );
+        expect(
+          numPlaceholderSpaced.hasMatch(value),
+          isFalse,
+          reason:
+              'web_frontend zh-CN[${entry.key}] must omit space between CJK and {n} (WCB-013 OptA): "$value"',
         );
         final withoutPlaceholders = value.replaceAll(stripPlaceholders, '');
         expect(

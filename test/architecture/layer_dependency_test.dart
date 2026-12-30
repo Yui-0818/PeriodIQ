@@ -417,7 +417,6 @@ void main() {
 
       // Explicit allowlist of routes not yet wired in web_frontend/js/.
       const pendingOrBackendOnlyRoutes = <String>{
-        'app.licenses', // Temporary: wired in M6
         'backup.restoreSnapshot', // Permanent backend-only passphrase-verified recovery RPC per BKR-011 / Council D5.2
       };
 
@@ -807,14 +806,14 @@ void main() {
           reason: 'insights.js must prefer snap.backtest single source');
       expect(insightsJs.contains('errors.push(an - pn)'), isTrue,
           reason: 'insights.js persisted fallback must use actual - predicted (an - pn)');
-      expect(insightsJs.contains('errors.push(starts[i] - pred)'), isTrue,
-          reason: 'insights.js replay fallback must use actual - predicted (starts[i] - pred)');
+      expect(insightsJs.contains('errors.push(starts[i] - pred)'), isFalse,
+          reason: 'WCB-011: insights.js must not fabricate local rolling-mean backtest errors');
       expect(insightsJs.contains('errors.push(pn - an)'), isFalse,
           reason: 'insights.js must not use inverted sign pn - an');
       expect(insightsJs.contains('errors.push(pred - starts[i])'), isFalse,
           reason: 'insights.js must not use inverted sign pred - starts[i]');
-      expect(insightsJs.contains('filter(x => x >= 7 && x <= 90)'), isTrue,
-          reason: 'insights.js replay fallback must enforce 7..90 legal cycle range');
+      expect(insightsJs.contains('filter(x => x >= 7 && x <= 90)'), isFalse,
+          reason: 'WCB-011: dead local rolling-mean backtest replay must remain removed from insights.js');
     });
   });
 }

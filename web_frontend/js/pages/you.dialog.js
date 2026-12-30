@@ -171,6 +171,7 @@ const YouDialog = (core, PG, state) => {
           ],
           { duration: 200 }
         ).onfinish = () => {
+          if (state.dS !== o) return;
           paintDlg(o);
           dgi.animate(
             [
@@ -441,7 +442,7 @@ const YouDialog = (core, PG, state) => {
     }
     if (!n) {
       c.fillStyle = state.ib(0.45);
-      c.font = '600 13px Inter,system-ui,sans-serif';
+      c.font = core.canvasFont(600, 13, 'Inter,system-ui,sans-serif');
       c.textAlign = 'left';
       c.textBaseline = 'middle';
       c.fillText(core.i18n.t('you.typePw'), cxp + 10, h / 2 - 4);
@@ -518,8 +519,9 @@ const YouDialog = (core, PG, state) => {
   function fitCv() {
     state.settings.dials.forEach(d => d.size());
     const aw = state.transfer.air.clientWidth || 300;
+    const ah = state.transfer.air.clientHeight || 58;
     state.transfer.air.width = Math.round(aw * state.dpr);
-    state.transfer.air.height = Math.round(58 * state.dpr);
+    state.transfer.air.height = Math.round(ah * state.dpr);
     secW = sec.clientWidth || 300;
     secc.width = Math.round(secW * state.dpr);
     secc.height = Math.round(76 * state.dpr);

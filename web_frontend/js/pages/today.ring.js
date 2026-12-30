@@ -434,7 +434,7 @@ const TodayRing = (core, PG, state) => {
       }
       c.fill();
     }
-    const wkFont = `700 ${DK ? 11.5 : 10.5}px Inter,'Noto Sans SC',system-ui,sans-serif`;
+    const wkFont = core.canvasFont(700, DK ? 11.5 : 10.5, 'Inter,system-ui,sans-serif', { cjk: false });
     state.bc.font = state.fc.font = wkFont;
     state.bc.textAlign = state.fc.textAlign = 'center';
     state.bc.textBaseline = state.fc.textBaseline = 'middle';
@@ -545,7 +545,7 @@ const TodayRing = (core, PG, state) => {
             ? core.i18n.t('today.ringDue')
             : core.i18n.t('today.ringNext', { d: state.dt(state.CL + 1, { month: 'short', day: 'numeric' }) }),
         fs = DK ? 12 : 11;
-      const predFont = `${mm > 0.5 ? 800 : 700} ${fs}px Inter,'Noto Sans SC',system-ui,sans-serif`;
+      const predFont = core.canvasFont(mm > 0.5 ? 800 : 700, fs, 'Inter,system-ui,sans-serif');
       c.font = predFont;
       c.textAlign = 'center';
       c.textBaseline = 'alphabetic';
@@ -593,7 +593,7 @@ const TodayRing = (core, PG, state) => {
         tx = state.sel == state.TODAY ? core.i18n.t('today.todayMark') : state.dt(state.sel, { month: 'short', day: 'numeric' }),
         up = l2[1] > cy ? 11 : -4;
       if (!(state.NEXT && state.sel > state.CL)) {
-        const selFont = `800 ${fs}px Inter,'Noto Sans SC',system-ui,sans-serif`;
+        const selFont = core.canvasFont(800, fs, 'Inter,system-ui,sans-serif');
         c.font = selFont;
         c.textBaseline = 'alphabetic';
         const sKey = selFont + '|' + tx;

@@ -170,12 +170,14 @@ function boot_journal(core, PG) {
     prev = nt.value;
   }
   function onInput(e) {
-    if (!comp && !(e && e.isComposing)) cap();
+    const composing = comp || !!(e && e.isComposing);
+    if (!composing) cap();
     fit();
     if (count()) burst(ct, 1);
     charge = Math.min(1, charge + 0.22);
     clearTimeout(timer);
     timer = 0;
+    if (composing) return;
     if (!dirty()) {
       if (!busy) settle();
       return;
@@ -230,6 +232,8 @@ function boot_journal(core, PG) {
   nt.addEventListener('input', onInput);
   nt.addEventListener('compositionstart', () => {
     comp = true;
+    clearTimeout(timer);
+    timer = 0;
   });
   nt.addEventListener('compositionend', () => {
     comp = false;
@@ -710,6 +714,7 @@ function boot_journal(core, PG) {
   function scrubLock() {
     clearTimeout(timer);
     timer = 0;
+    comp = false;
     busy = false;
     again = false;
     stop();

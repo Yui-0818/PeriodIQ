@@ -117,7 +117,7 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.vaultSetupTitle: 'Begin',
   I18nKeys.vaultSetupSub: 'Set a key that belongs only to you',
   I18nKeys.vaultUnlockTitle: 'Note today',
-  I18nKeys.vaultUnlockSub: 'Enter your key to open the sky',
+  I18nKeys.vaultUnlockSub: 'Enter your key to open your sky.',
   I18nKeys.vaultNicknameLabel: 'Nickname',
   I18nKeys.vaultNicknameHint: 'Optional · stays on this device',
   I18nKeys.vaultPassphraseLabel: 'Passphrase',
@@ -214,7 +214,6 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.youThemeSystem: 'System',
   I18nKeys.youLanguage: 'Language',
   I18nKeys.youSecurity: 'Security & privacy',
-  I18nKeys.youM3bPreviewNote: 'Observation canvases arrive in M3-B',
   I18nKeys.youZoneProfile: 'Profile',
   I18nKeys.youZoneVault: 'Vault',
   I18nKeys.youZoneData: 'Data & Backup',
@@ -239,7 +238,6 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.youImportLimitHint:
       'Max 8 MiB · creates encrypted pre-import snapshot',
   I18nKeys.youImportTooLarge: 'File exceeds the 8 MiB limit',
-  I18nKeys.youImportSafPending: 'Android system file picker arrives in M4',
   I18nKeys.youImportSummary:
       'Imported {c} cycles · {p} predictions · {d} daily records',
   I18nKeys.youImportConfirmTitle: 'Overwrite local vault data?',
@@ -588,7 +586,7 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.mucusLabel: 'Observation',
   I18nKeys.mucusDry: 'Dry',
   I18nKeys.mucusSticky: 'Sticky',
-  I18nKeys.mucusEggwhite: 'Stretchy',
+  I18nKeys.mucusEggwhite: 'Clear & stretchy',
   I18nKeys.mucusInsNote:
       'Forecast window narrowed using recent natural observations',
 
@@ -617,9 +615,9 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.insTraceV2Step2Name: 'Multi-signal fusion',
   I18nKeys.insTraceV2Step2Desc:
       'Regime {regime} · active signals {signals} · fused estimate {val} d',
-  I18nKeys.insTraceV2Step3Name: 'CQR-r 80% conformal interval',
+  I18nKeys.insTraceV2Step3Name: 'CQR-r {pct}% conformal interval',
   I18nKeys.insTraceV2Step3Desc:
-      '80% conformal range {lo}–{hi} d · width {width} d · std {std} d',
+      '{pct}% conformal range {lo}–{hi} d · width {width} d · std {std} d',
   I18nKeys.insTraceCpStable: 'stable',
   I18nKeys.insTraceCpMonitoring: 'monitoring',
   I18nKeys.insTraceCpSoftReset: 'soft reset',
@@ -627,4 +625,10 @@ const Map<String, String> dictEn = <String, String>{
   I18nKeys.insTraceRegimeHybrid: 'Mature Hybrid ML',
   I18nKeys.insTraceRegimeFallback: 'Safe fallback',
   I18nKeys.insTraceSignalsNone: 'cycle baseline only',
+  I18nKeys.insTraceSigS1: 'Initial prior',
+  I18nKeys.insTraceSigDisrupt: 'Disruptor mask',
+  I18nKeys.insTraceSigWeight: 'Weight shift',
+  I18nKeys.insTraceSigTz: 'Timezone shift',
+  I18nKeys.insTraceSigMucus: 'Body observation',
+  I18nKeys.insTraceSigPpg: 'Resting heart rate',
 };

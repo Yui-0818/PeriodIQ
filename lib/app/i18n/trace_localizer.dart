@@ -241,6 +241,8 @@ abstract final class TraceLocalizer {
           (pred + trace.finalPrediction.interval);
       final double width = _asDouble(conformal?['widthDays']) ??
           math.max(0.0, qHi - qLo);
+      final double rawCov = _asDouble(conformal?['targetCoverage']) ?? 0.80;
+      final int pct = (rawCov <= 1.0 ? rawCov * 100.0 : rawCov).round().clamp(1, 100);
       final String loStr = _formatDecimal(qLo, maxDecimals: 1);
       final String hiStr = _formatDecimal(qHi, maxDecimals: 1);
       final String widthStr = _formatDecimal(width, maxDecimals: 1);
@@ -248,11 +250,15 @@ abstract final class TraceLocalizer {
           _formatDecimal(trace.finalPrediction.std, maxDecimals: 2);
       return LocalizedTraceStep(
         step: step.step,
-        name: l10n.t(I18nKeys.insTraceV2Step3Name),
+        name: l10n.t(
+          I18nKeys.insTraceV2Step3Name,
+          <String, Object?>{'pct': pct},
+        ),
         valueText: '$loStr–$hiStr $unitShort',
         description: l10n.t(
           I18nKeys.insTraceV2Step3Desc,
           <String, Object?>{
+            'pct': pct,
             'lo': loStr,
             'hi': hiStr,
             'width': widthStr,
@@ -286,25 +292,25 @@ abstract final class TraceLocalizer {
     if (signals != null) {
       final List<String> tags = <String>[];
       if (signals['s1PriorDays'] != null || signals['s1Regularity'] != null) {
-        tags.add('S1');
+        tags.add(l10n.t(I18nKeys.insTraceSigS1));
       }
       final Object? disruptors = signals['disruptorMaskedCount'];
-      if (disruptors is int && disruptors > 0) {
-        tags.add('#1');
+      if (disruptors is num && disruptors.isFinite && disruptors > 0) {
+        tags.add(l10n.t(I18nKeys.insTraceSigDisrupt));
       }
       if (signals['weightDeltaPct'] != null) {
-        tags.add('#3');
+        tags.add(l10n.t(I18nKeys.insTraceSigWeight));
       }
       final double? tzJump = _asDouble(signals['tzJumpHours']);
-      if (tzJump != null && tzJump > 0.0) {
-        tags.add('#4');
+      if (tzJump != null && tzJump.abs() > 0.0) {
+        tags.add(l10n.t(I18nKeys.insTraceSigTz));
       }
       if (signals['mucusNarrowed'] == true || signals['mucusPeakDay'] != null) {
-        tags.add('#5');
+        tags.add(l10n.t(I18nKeys.insTraceSigMucus));
       }
       final Object? ppgCount = signals['ppgAcceptedCount'];
-      if (ppgCount is int && ppgCount > 0) {
-        tags.add('#6');
+      if (ppgCount is num && ppgCount.isFinite && ppgCount > 0) {
+        tags.add(l10n.t(I18nKeys.insTraceSigPpg));
       }
       if (tags.isNotEmpty) {
         return tags.join(' · ');
@@ -317,12 +323,12 @@ abstract final class TraceLocalizer {
       return l10n.t(I18nKeys.insTraceSignalsNone);
     }
     final List<String> tags = <String>[];
-    if ((mask & (1 << 0)) != 0) tags.add('S1');
-    if ((mask & (1 << 1)) != 0) tags.add('#1');
-    if ((mask & (1 << 2)) != 0) tags.add('#3');
-    if ((mask & (1 << 3)) != 0) tags.add('#4');
-    if ((mask & (1 << 4)) != 0) tags.add('#5');
-    if ((mask & (1 << 5)) != 0) tags.add('#6');
+    if ((mask & (1 << 0)) != 0) tags.add(l10n.t(I18nKeys.insTraceSigS1));
+    if ((mask & (1 << 1)) != 0) tags.add(l10n.t(I18nKeys.insTraceSigDisrupt));
+    if ((mask & (1 << 2)) != 0) tags.add(l10n.t(I18nKeys.insTraceSigWeight));
+    if ((mask & (1 << 3)) != 0) tags.add(l10n.t(I18nKeys.insTraceSigTz));
+    if ((mask & (1 << 4)) != 0) tags.add(l10n.t(I18nKeys.insTraceSigMucus));
+    if ((mask & (1 << 5)) != 0) tags.add(l10n.t(I18nKeys.insTraceSigPpg));
     return tags.isEmpty ? l10n.t(I18nKeys.insTraceSignalsNone) : tags.join(' · ');
   }
 

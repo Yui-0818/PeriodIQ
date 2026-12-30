@@ -186,6 +186,7 @@ const CalendarDetail = (core, PG, state) => {
       prevSel = state.sel,
       isMobView = !document.body.classList.contains('piq-shell');
     if (n !== state.sel) {
+      flushPendingSave();
       if (nt === document.activeElement) nt.blur();
       closeNtTip(wasOpen ? 580 : 1);
       closeCalOvPop(wasOpen ? 580 : 1);
@@ -461,6 +462,7 @@ const CalendarDetail = (core, PG, state) => {
 
   let D = BLANK(),
     saveT = 0,
+    saveSnap = null,
     svClearT = 0,
     wasOk = null,
     noteN = 0,
@@ -544,7 +546,8 @@ const CalendarDetail = (core, PG, state) => {
         const r_ = await core.api.cycles.setDisruptors(c.id, nextFlags);
         if (!r_ || !r_.ok) {
           c.disruptorFlags = curFlags;
-          syncDisruptors(c);
+          const curC = state.sel != null ? cycAt(state.sel) : null;
+          if (curC && curC.id === c.id) syncDisruptors(curC);
         }
       });
     });
@@ -622,12 +625,17 @@ const CalendarDetail = (core, PG, state) => {
       state.wave(r.left + r.width / 2, r.top + r.height / 2);
       state.buzz(6);
       if (!nextOpen && cur != null && core.api.signals && typeof core.api.signals.upsertMucus === 'function') {
+        const targetN = state.sel;
+        const dateIso = core._data.iso(targetN);
         if (mucusBox) {
           mucusBox.querySelectorAll('.mucus-seg').forEach(b => b.setAttribute('aria-pressed', 'false'));
         }
         if (mucusVal) mucusVal.textContent = '—';
         if (mucusSub) mucusSub.textContent = core.i18n.t('mucus.none');
-        await core.api.signals.upsertMucus(null, core._data.iso(state.sel));
+        const res = await core.api.signals.upsertMucus(null, dateIso);
+        if (!res || !res.ok) {
+          if (state.sel === targetN) syncMucus(targetN);
+        }
       }
     });
   }
@@ -1388,6 +1396,10 @@ const CalendarDetail = (core, PG, state) => {
     detailSizedKey = '';
   }
   function resetDetailScrub() {
+    clearTimeout(saveT);
+    saveT = 0;
+    saveSnap = null;
+    ntComp = false;
     mucusOpen = false;
     clearSvTimer();
     closeMucusInfo(1);
@@ -1479,24 +1491,38 @@ const CalendarDetail = (core, PG, state) => {
     );
   }
 
-  async function save() {
-    if (state.sel == null) return;
-    const n = state.sel,
-      note = api.journal.truncate(nt.value),
+  function flushPendingSave() {
+    if (!saveT && !saveSnap) return;
+    clearTimeout(saveT);
+    saveT = 0;
+    const snap = saveSnap;
+    saveSnap = null;
+    if (snap && snap.n != null) {
+      save(snap);
+    }
+  }
+
+  async function save(target) {
+    const isOverride = !!(target && typeof target === 'object' && target.n != null);
+    const n = isOverride ? target.n : state.sel;
+    if (n == null) return;
+    const rawNote = isOverride && typeof target.note === 'string' ? target.note : nt.value;
+    const note = api.journal.truncate(rawNote),
       period = api.gate(n).ok;
+    const dObj = isOverride && target.daily ? target.daily : D;
     let fail = '',
       skip = false,
       saved = false,
       dailyFailed = false;
     if (period) {
-      if (D.mood_level == null) {
+      if (dObj.mood_level == null) {
         skip = true;
-        say(core.i18n.t('cal.pickMood'));
+        if (n === state.sel) say(core.i18n.t('cal.pickMood'));
       } else {
-        const r = await api.putDaily(n, D);
+        const r = await api.putDaily(n, dObj);
         if (r && r.ok) {
           saved = true;
-          state.roll(state.$('#ds'), subOf(n, cycAt(n)), 0);
+          if (n === state.sel) state.roll(state.$('#ds'), subOf(n, cycAt(n)), 0);
         } else {
           fail = r && r.code ? core.errors.text(r.code) : (r && r.message) || core.errors.text('INTERNAL_ERROR');
           dailyFailed = true;
@@ -1512,7 +1538,8 @@ const CalendarDetail = (core, PG, state) => {
         fail = fail || (jr && jr.code ? core.errors.text(jr.code) : (jr && jr.message) || core.errors.text('INTERNAL_ERROR'));
       }
     }
-    if (n === state.sel && dailyFailed && !journalFailed) det();
+    if (n !== state.sel) return;
+    if (dailyFailed && !journalFailed) det();
     if (fail) say(fail);
     else if (saved && !skip) {
       if (api.journal.writable(n)) {
@@ -1619,7 +1646,8 @@ const CalendarDetail = (core, PG, state) => {
   }
   let ntComp = false;
   function syncNoteInput(e) {
-    if (!ntComp && !(e && e.isComposing)) {
+    const composing = ntComp || !!(e && e.isComposing);
+    if (!composing && api.journal.countNote(nt.value) > NM) {
       nt.value = api.journal.truncate(nt.value);
     }
     noteN = api.journal.countNote(nt.value);
@@ -1637,11 +1665,31 @@ const CalendarDetail = (core, PG, state) => {
       state.buzz(12);
     } else if (noteN < NM) wasFull = false;
     clearTimeout(saveT);
-    if (api.journal.writable(state.sel)) saveT = setTimeout(save, 450);
+    saveT = 0;
+    if (composing) {
+      saveSnap = null;
+      return;
+    }
+    if (api.journal.writable(state.sel)) {
+      const snap = {
+        n: state.sel,
+        note: nt.value,
+        daily: D ? Object.assign({}, D) : null
+      };
+      saveSnap = snap;
+      saveT = setTimeout(() => {
+        saveT = 0;
+        if (saveSnap === snap) saveSnap = null;
+        save(snap);
+      }, 450);
+    }
   }
   nt.oninput = syncNoteInput;
   nt.addEventListener('compositionstart', () => {
     ntComp = true;
+    clearTimeout(saveT);
+    saveT = 0;
+    saveSnap = null;
   });
   nt.addEventListener('compositionend', () => {
     ntComp = false;
@@ -1693,7 +1741,7 @@ const CalendarDetail = (core, PG, state) => {
       c.fill();
     }
     c.fillStyle = state.ik(0.85);
-    c.font = "700 12px Inter,'Noto Sans CJK SC',system-ui,sans-serif";
+    c.font = core.canvasFont(700, 12, 'Inter,system-ui,sans-serif', { cjk: false });
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(String(Math.max(0, NM - noteN)), cx, cy + 0.5);
@@ -1880,13 +1928,13 @@ const CalendarDetail = (core, PG, state) => {
           x = r.X(u);
         if (lab != null) {
           c.fillStyle = state.ik(on ? 1 : 0.5);
-          c.font = `${on ? 800 : 700} 10.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif`;
+          c.font = core.canvasFont(on ? 800 : 700, 10.5, 'Inter,system-ui,sans-serif');
           c.textAlign = u == cfg.min ? 'left' : u == cfg.max ? 'right' : 'center';
           c.fillText(lab, x + (u == cfg.min ? -6 : u == cfg.max ? 6 : 0), y0 + 19);
         }
         if (cfg.num) {
           c.fillStyle = state.ik(on ? 0.95 : 0.24 + 0.4 * state.gauss(u - nv, 1.2));
-          c.font = `${on ? 800 : 600} 9.5px Inter,'Noto Sans CJK SC',system-ui,sans-serif`;
+          c.font = core.canvasFont(on ? 800 : 600, 9.5, 'Inter,system-ui,sans-serif', { cjk: false });
           c.textAlign = 'center';
           c.fillText(String(u), x, y0 + 35);
         }

@@ -5,8 +5,11 @@
 const YouSettings = (core, PG, state) => {
   const t = (k, v) => core.i18n.t(k, v);
   const normAp = m => (m === 'light' ? 'astral_day' : m === 'dark' ? 'astral_night' : m || 'astral_night');
-  const apLabel = m =>
-    ({ astral_day: t('you.light'), astral_night: t('you.dark'), system: t('you.system') }[normAp(m)] || t('you.dark'));
+  const apLabel = m => {
+    const labels = { astral_day: t('you.light'), astral_night: t('you.dark'), system: t('you.system') };
+    const k = normAp(m);
+    return Object.hasOwn(labels, k) ? labels[k] : t('you.dark');
+  };
   const sysDark = () =>
     typeof window.__piqSystemDark === 'boolean' ? window.__piqSystemDark : state.mq.matches;
 
@@ -421,19 +424,19 @@ const YouSettings = (core, PG, state) => {
         c.globalCompositeOperation = 'source-over';
       }
       c.fillStyle = state.ik(A);
-      c.font = `800 ${(s * 0.19).toFixed(1)}px Inter,system-ui,sans-serif`;
+      c.font = core.canvasFont(800, (s * 0.19).toFixed(1), 'Inter,system-ui,sans-serif', { cjk: false });
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       const en = core.i18n.locale() === 'en';
       if (en) {
         c.fillText(String(h % 12 || 12), cx, cx + s * 0.02);
         c.fillStyle = state.ik(0.6 * A);
-        c.font = `700 ${(s * 0.07).toFixed(1)}px Inter,system-ui,sans-serif`;
+        c.font = core.canvasFont(700, (s * 0.07).toFixed(1), 'Inter,system-ui,sans-serif', { cjk: false });
         c.fillText(h < 12 ? 'AM' : 'PM', cx, cx + s * 0.15);
       } else {
         c.fillText(String(h).padStart(2, '0'), cx, cx + s * 0.02);
         c.fillStyle = state.ik(0.6 * A);
-        c.font = `700 ${(s * 0.07).toFixed(1)}px Inter,system-ui,sans-serif`;
+        c.font = core.canvasFont(700, (s * 0.07).toFixed(1), 'Inter,system-ui,sans-serif', { cjk: false });
         c.fillText(':00', cx, cx + s * 0.15);
       }
     };

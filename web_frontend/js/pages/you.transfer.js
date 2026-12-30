@@ -463,7 +463,12 @@ const YouTransfer = (core, PG, state) => {
       }
       imTxt = d.content;
       imName = d.fileName || (imK === 'json' ? 'backup.json' : 'cycles.csv');
-      imSz = typeof d.sizeBytes === 'number' ? d.sizeBytes : imTxt.length;
+      imSz =
+        typeof d.sizeBytes === 'number'
+          ? d.sizeBytes
+          : typeof TextEncoder === 'function'
+            ? new TextEncoder().encode(imTxt).length
+            : imTxt.length;
       fileLine();
       state.$('#ipa').classList.remove('on');
       state.say('#ims', '');
@@ -610,6 +615,8 @@ const YouTransfer = (core, PG, state) => {
       const cycN = d.cyclesCount != null ? d.cyclesCount : d.imported_cycles || 0;
       const predN = d.predictionsCount != null ? d.predictionsCount : d.imported_predictions || 0;
       const dailyN = d.dailyRecordsCount != null ? d.dailyRecordsCount : d.imported_daily_records || 0;
+      const weightN = d.weightLogsCount != null ? d.weightLogsCount : d.imported_weight_logs || 0;
+      const sigN = d.cycleSignalsCount != null ? d.cycleSignalsCount : d.imported_cycle_signals || 0;
       lastAnom = [];
       csvCache = { txt: null, rows: null, daily: null, err: null };
       jsCache = { txt: null, doc: null, err: null };
@@ -624,14 +631,15 @@ const YouTransfer = (core, PG, state) => {
       countUp('#e1', cycN);
       countUp('#e2', predN);
       countUp('#e3', dailyN);
-      state.say(
-        '#ims',
-        t('tra.imported', {
-          c: state.pl(cycN, 'cycle'),
-          p: state.pl(predN, 'prediction'),
-          d: state.pl(dailyN, 'daily record')
-        })
-      );
+      const baseSummary = t('tra.imported', {
+        c: state.pl(cycN, 'cycle'),
+        p: state.pl(predN, 'prediction'),
+        d: state.pl(dailyN, 'daily record')
+      });
+      const extraParts = [];
+      if (weightN > 0) extraParts.push(t('tra.importedWeight', { n: weightN }));
+      if (sigN > 0) extraParts.push(t('tra.importedSignals', { n: sigN }));
+      state.say('#ims', extraParts.length ? `${baseSummary} · ${extraParts.join(' · ')}` : baseSummary);
       state.wipeT = state.now;
       state.wave(innerWidth / 2, innerHeight * 0.4);
       core.fx({ type: 'bloom', x: innerWidth / 2, y: innerHeight * 0.4, dur: 1100 });
@@ -679,10 +687,15 @@ const YouTransfer = (core, PG, state) => {
     });
     function syncLangTra() {
       if (imSt === 2) state.$('#imp-file').textContent = t('tra.chooseFmt', { fmt: imK.toUpperCase() });
+      const imanoEl = state.$('#imano');
+      if (imanoEl) imanoEl.dataset.lbl = t('tra.unusualTitle');
+      const echoEl = state.$('#echo');
+      if (echoEl) echoEl.dataset.lbl = t('tra.importedTitle');
       fileLine();
       paintSnapCount();
       if (state.$('#ipa').classList.contains('on')) paintAnomalies();
     }
+    syncLangTra();
     core.on('lang', syncLangTra);
   } catch (_) {}
 
@@ -774,12 +787,14 @@ const YouTransfer = (core, PG, state) => {
       c.stroke();
     }
     c.setLineDash([]);
-    c.font = '700 8px Inter,system-ui,sans-serif';
+    const isZh = (core.i18n.locale() || '').indexOf('zh') === 0;
+    c.font = core.canvasFont(700, isZh ? 9 : 8, 'Inter,system-ui,sans-serif');
     c.textAlign = 'center';
     c.textBaseline = 'alphabetic';
-    ['Format', 'File', 'Confirm'].forEach((l, i) => {
+    [t('tra.stepFormat'), t('tra.stepFile'), t('tra.stepConfirm')].forEach((l, i) => {
       c.fillStyle = state.ik(0.3 + 0.6 * (1 - state.clamp(Math.abs(s - i))));
-      c.fillText(l.toUpperCase().split('').join(String.fromCharCode(8202)), cx, cy + R[i] * Y + 9);
+      const lbl = isZh ? l : l.toUpperCase().split('').join(String.fromCharCode(8202));
+      c.fillText(lbl, cx, cy + R[i] * Y + 9);
     });
     const front = Math.sin(airA) >= 0;
     if (!front) body(0.5);

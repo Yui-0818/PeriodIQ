@@ -1611,8 +1611,9 @@ function boot_you(core, PG) {
   }
   ebtn.onclick = () => setEdit(!editOpen);
   const count = () => {
-    ncnt.textContent = `${nin.value.length} / 24`;
-    ncnt.classList.toggle('hot', nin.value.length >= 22);
+    const len = Array.from(nin.value || '').length;
+    ncnt.textContent = `${len} / 24`;
+    ncnt.classList.toggle('hot', len >= 22);
   };
   function preview() {
     const typed = editOpen ? nin.value.trim() : '';
@@ -1757,9 +1758,89 @@ function boot_you(core, PG) {
   state.$$ = $$;
   state.requestAnimationFrame = requestAnimationFrame;
 
-  // ---------- Zone 05 About: dynamic version from core.platform / app.info
+  // ---------- Zone 05 About: dynamic version from core.platform / app.info + read-only licenses viewer
   const aver = $('#aver'),
-    avlab = $('#avlab');
+    avlab = $('#avlab'),
+    licBtn = PG.querySelector('#lic-btn'),
+    licSheet = PG.querySelector('#lic-sheet'),
+    licClose = PG.querySelector('#lic-close'),
+    licBody = PG.querySelector('#lic-body');
+  let licReqTok = 0;
+
+  function closeLicenses() {
+    licReqTok++;
+    if (licBtn) licBtn.setAttribute('aria-expanded', 'false');
+    if (licSheet) {
+      licSheet.hidden = true;
+      licSheet.inert = true;
+      licSheet.setAttribute('aria-hidden', 'true');
+    }
+    if (licBody) licBody.textContent = '';
+    if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
+  }
+
+  async function openLicenses() {
+    if (!licSheet || !licBody) return;
+    const reqTok = ++licReqTok;
+    const isValid =
+      core._data && typeof core._data.captureAuthGuard === 'function'
+        ? core._data.captureAuthGuard()
+        : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
+    licBody.textContent = t('you.licLoading');
+    licSheet.hidden = false;
+    licSheet.inert = false;
+    licSheet.setAttribute('aria-hidden', 'false');
+    if (licBtn) licBtn.setAttribute('aria-expanded', 'true');
+    if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
+    try {
+      (licClose || licBody).focus && (licClose || licBody).focus({ preventScroll: true });
+    } catch (_) {}
+    try {
+      const bridge = core.bridge || (typeof PIQCore !== 'undefined' ? PIQCore : null);
+      if (!bridge || typeof bridge.invoke !== 'function') {
+        if (reqTok === licReqTok && isValid()) licBody.textContent = t('you.licLoadFail');
+        return;
+      }
+      const res = await bridge.invoke('app.licenses', {});
+      if (reqTok !== licReqTok || !isValid()) return;
+      const txt = res && res.ok && res.result && typeof res.result.text === 'string' ? res.result.text : '';
+      licBody.textContent = txt.trim() ? txt : t('you.licLoadFail');
+    } catch (_) {
+      if (reqTok === licReqTok && isValid()) licBody.textContent = t('you.licLoadFail');
+    }
+  }
+
+  if (licBtn) {
+    licBtn.onclick = () => {
+      openLicenses();
+      core.buzz(6);
+    };
+  }
+  if (licClose) {
+    licClose.onclick = () => {
+      closeLicenses();
+      core.buzz(4);
+      try {
+        licBtn && licBtn.focus && licBtn.focus({ preventScroll: true });
+      } catch (_) {}
+    };
+  }
+  if (licSheet) {
+    licSheet.addEventListener('click', e => {
+      if (e.target === licSheet) closeLicenses();
+    });
+    licSheet.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeLicenses();
+        try {
+          licBtn && licBtn.focus && licBtn.focus({ preventScroll: true });
+        } catch (_) {}
+      }
+    });
+  }
+
   function paintVersion() {
     const pv = core.platform && typeof core.platform.versionName === 'function' ? core.platform.versionName() : '';
     const raw = pv || (typeof core.api._version === 'string' && core.api._version ? core.api._version : '');
@@ -1827,6 +1908,7 @@ function boot_you(core, PG) {
 
   function setNoPassUI(on) {
     al.setAttribute('aria-checked', on ? 'true' : 'false');
+    al.dataset.stateLbl = on ? t('you.stateOn') : t('you.stateOff');
     const p = pos(al.querySelector('.tk2'));
     wave(p.x, p.y);
   }
@@ -1842,7 +1924,9 @@ function boot_you(core, PG) {
   }
 
   function syncVaultZone() {
-    al.setAttribute('aria-checked', core.api.auth.state().noPassphraseEnabled ? 'true' : 'false');
+    const on = !!core.api.auth.state().noPassphraseEnabled;
+    al.setAttribute('aria-checked', on ? 'true' : 'false');
+    al.dataset.stateLbl = on ? t('you.stateOn') : t('you.stateOff');
     syncCloseAction();
   }
 
@@ -2890,10 +2974,9 @@ function boot_you(core, PG) {
     paintVersion();
     ebtn.textContent = editOpen ? t('ui.cancel') : t('you.edit');
     state.settings.paintSettings(false);
-    state.setState(
-      0,
-      { astral_day: t('you.light'), astral_night: t('you.dark'), system: t('you.system') }[state.appearance] || t('you.dark')
-    );
+    al.dataset.stateLbl = al.getAttribute('aria-checked') === 'true' ? t('you.stateOn') : t('you.stateOff');
+    const apLabels = { astral_day: t('you.light'), astral_night: t('you.dark'), system: t('you.system') };
+    state.setState(0, Object.hasOwn(apLabels, state.appearance) ? apLabels[state.appearance] : t('you.dark'));
     if (state.dS && state.dialog.repaintDlg) state.dialog.repaintDlg();
     computeEditClearance();
     nmDirty = true;
@@ -2908,6 +2991,7 @@ function boot_you(core, PG) {
   });
 
   function resetView() {
+    closeLicenses();
     if (state.dS) state.dialog.closeDlg();
     if (state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
     clearTimeout(morphT);
@@ -3096,6 +3180,7 @@ function boot_you(core, PG) {
   }
 
   function scrubLock() {
+    closeLicenses();
     DB.records = [];
     customSeed = null;
     state.avSeed = 0;

@@ -45,7 +45,7 @@ function boot_auth(c) {
   const t = (k, v) => K.i18n.t(k, v);
   const pl = (n, base) => K.i18n.t(K.i18n.plural(n, base), { n });
   const esc = s =>
-    String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const MASKED_TYPE = ['pass', 'word'].join('');
   const LEGACY_HANDLE_KEY = ['user', 'name'].join('');
   const SUPPORTED_LANGS = ['zh-CN', 'en', 'es'];
@@ -387,7 +387,7 @@ function boot_auth(c) {
         }
         if (!n) {
           c2.fillStyle = inkAlpha(focused ? 0.58 : 0.42);
-          c2.font = '600 13px Inter,system-ui,sans-serif';
+          c2.font = K.canvasFont(600, 13, 'Inter,system-ui,sans-serif');
           c2.textAlign = 'left';
           c2.textBaseline = 'middle';
           c2.fillText(t(chain.phKey), focused ? cxp + 10 : pad + 8, h / 2 - 2);

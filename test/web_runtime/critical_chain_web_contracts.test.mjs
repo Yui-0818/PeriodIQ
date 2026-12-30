@@ -1341,3 +1341,141 @@ test('Gate 2C (ix): insights.js scrubLock removes #six .nd, preserves #x-forecas
   assert.ok(sixBox.children.every(nd => nd.querySelector('.st') !== null), 'Rebuilt .nd nodes must contain .st');
   assert.equal(fcSec._rows[0].querySelector('[data-fc=hit]').textContent, '1');
 });
+
+// ---------------------------------------------------------------------------
+// (x) Module 6 behavioral & contract suite: SEAM2-008, WCB-003..012,
+//     WCA-007/008/011/012/013, RTD-004, CRV-012, TRD-003, AND-004
+// ---------------------------------------------------------------------------
+test('Gate 2C (x): M6 rollover, SEAM2-008 shift, chart/ring guards, CJK tokens, CRV-012, TRD-003 & AND-004', async () => {
+  // 1) SEAM2-008 behavioral: mergePredictionsFromSnapshot shifts pw[hit].end with pw[hit].start
+  const h = createHarness({ reducedMotion: true });
+  loadCoreStack(h);
+  h.eval(`
+    applyVaultStatus({ vaultState: 'unlocked', nickname: 'Luna' }, { silent: true });
+    core.m.syncToday('2026-12-15');
+  `);
+  const mergedJson = h.eval(`JSON.stringify(mergePredictionsFromSnapshot({
+    ovulationEstimate: {
+      predictedPeriodDays: 5,
+      predictedPeriodWindows: [{ start: '2026-12-20', end: '2026-12-25' }]
+    },
+    currentFuturePrediction: { predictedDate: '2026-12-28' }
+  }, core._data.un('2026-12-15')))`);
+  const merged = JSON.parse(mergedJson);
+  assert.equal(merged.predicted_period_windows[0].start, '2026-12-28');
+  assert.equal(merged.predicted_period_windows[0].end, '2027-01-02', 'SEAM2-008 must preserve 6-day window length without inverting');
+
+  // Also check fallback to predictedPeriodDays when existing window is inverted/degenerate
+  const mergedJson2 = h.eval(`JSON.stringify(mergePredictionsFromSnapshot({
+    ovulationEstimate: {
+      predictedPeriodDays: 4,
+      predictedPeriodWindows: [{ start: '2026-12-25', end: '2026-12-20' }]
+    },
+    currentFuturePrediction: { predictedDate: '2026-12-28' }
+  }, core._data.un('2026-12-15')))`);
+  const merged2 = JSON.parse(mergedJson2);
+  assert.equal(merged2.predicted_period_windows[0].start, '2026-12-28');
+  assert.equal(merged2.predicted_period_windows[0].end, '2026-12-31', 'SEAM2-008 fallback length must come from predictedPeriodDays');
+
+  // 2) WCB-003: app.js midnight/wake rollover re-hydrates when syncToday() === true while unlocked
+  const appSrc = readWeb('js/core/app.js');
+  assert.match(appSrc, /syncToday\(\)[\s\S]{0,600}if\s*\(\s*rolledOver\b[\s\S]{0,160}core\.api\.hydrate\(\)/, 'app.js must re-hydrate on midnight rollover');
+  assert.ok(appSrc.includes('#pg-you.cur #lic-sheet:not([hidden])'), 'app.js must include #lic-sheet in back-intercept');
+
+  // 3) WCB-003 / WCB-011 / RTD-004 / SEAM4-001: insights.js & history.js contracts
+  const insSrc = readWeb('js/pages/insights.js');
+  assert.ok(insSrc.includes('rawCpPred > today'), 'insights.js must reject past currentFuturePrediction dates');
+  assert.ok(insSrc.includes('rawCpLo > today'), 'insights.js must reject past conformal window starts');
+  assert.ok(insSrc.includes('c.ns > today'), 'insights.js must reject past cycleNow fallback dates');
+  assert.ok(insSrc.includes('v.toFixed(1)'), 'insights.js must format median error with 1 decimal (preserving 0.5d)');
+  assert.ok(insSrc.includes('Q.validIntervals'), 'insights.js must drive Hero ring from paired validIntervals');
+  assert.ok(insSrc.includes("t('ins.confReasonZero')") && insSrc.includes("t('ins.confReasonOne')"), 'RTD-004 must handle complete < 2');
+  assert.ok(!insSrc.includes('errors.push(starts[i] - pred)'), 'WCB-011 dead rolling-mean replay must be deleted');
+
+  const histSrc = readWeb('js/pages/history.js');
+  assert.ok(histSrc.includes('w.s > core.m.TODAY'), 'history.js must check w.s > core.m.TODAY');
+  assert.ok(histSrc.includes('hydrateEntryDetail(oi)'), 'WCB-006 history.js must re-render expanded detail on lang switch');
+  assert.ok(histSrc.includes('hist.closedOnNoLen'), 'history.js must guard missing len on closed first cycle');
+
+  // 4) WCB-007 / WCB-008 / WCB-010: insights.chart.js LUT key, dup-X & roundRect guards
+  const chartSrc = readWeb('js/pages/insights.chart.js');
+  assert.ok(chartSrc.includes('dx > 0'), 'WCB-008 chart val() must guard duplicate-X divide-by-zero');
+  assert.ok(chartSrc.includes('c.roundRect') && chartSrc.includes('c.rect('), 'WCB-010 must fall back when ctx.roundRect is missing');
+  assert.ok(chartSrc.includes('core.canvasFont('), 'WCB-012 insights.chart.js must use core.canvasFont');
+  assert.ok(insSrc.includes('rhrY1 < rhrY0 + 2'), 'WCB-008 insights.js must prevent inverted RHR axis');
+
+  // 5) WCA-007 / WCA-008 / WCA-011 / WCA-012 / WCA-013
+  const todaySrc = readWeb('js/pages/today.js');
+  assert.ok(todaySrc.includes('barPct') && todaySrc.includes('Math.min(100'), 'WCA-011 today.js #k3 must clamp bar width <= 100%');
+  const calGridSrc = readWeb('js/pages/calendar.grid.js');
+  assert.ok(!calGridSrc.includes('#tdy'), 'WCA-012 dead #tdy binding must be removed from calendar.grid.js');
+  const calDetSrc = readWeb('js/pages/calendar.detail.js');
+  assert.ok(calDetSrc.includes('flushPendingSave'), 'WCA-007 calendar.detail.js must flush pending save on day switch');
+  assert.ok(calDetSrc.includes('compositionstart'), 'WCA-013 calendar.detail.js must defer autosave during IME composition');
+  const calSrc = readWeb('js/pages/calendar.js');
+  assert.ok(calSrc.includes('closeOrbital') && calSrc.includes('cancel'), 'WCA-008 calendar.js must flush or cancel orb save cleanly');
+  const jrnSrc = readWeb('js/pages/journal.js');
+  assert.ok(jrnSrc.includes('compositionstart'), 'WCA-013 journal.js must defer autosave during IME composition');
+
+  // 6) CRV-012 JS half + WCB-014 import summary + TRD-003 app.licenses viewer
+  const ysSrc = readWeb('js/pages/you.settings.js');
+  assert.ok(ysSrc.includes('Object.hasOwn(labels,'), 'CRV-012 you.settings.js must use Object.hasOwn');
+  const trSrc = readWeb('js/pages/you.transfer.js');
+  assert.ok(trSrc.includes('tra.importedWeight') && trSrc.includes('tra.importedSignals'), 'WCB-014 transfer summary must surface weights/signals');
+  assert.ok(!trSrc.includes("['Format', 'File', 'Confirm']") && !trSrc.includes("['Format','File','Confirm']"), 'WCB-005 drawAir must localize step labels');
+
+  const youSrc = readWeb('js/pages/you.js');
+  assert.ok(youSrc.includes("invoke('app.licenses'"), 'TRD-003 you.js must call app.licenses RPC');
+  assert.ok(youSrc.includes('closeLicenses()'), 'TRD-003 you.js must close & scrub #lic-sheet on lock/reset');
+  const html = readWeb('index.html');
+  assert.ok(html.includes('id="lic-btn"') && html.includes('id="lic-sheet"') && html.includes('id="lic-body"'), 'TRD-003 index.html must define Zone 05 licenses viewer');
+
+  // 7) WCB-005 / WCB-012 / AND-004 CSS & Canvas font invariants across all 11 stylesheets & JS tree
+  const baseCss = readWeb('css/base.css');
+  for (const tok of ['--fw-med:', '--fw-semi:', '--fw-bold:', '--fw-heavy:', '--fw-num-heavy:']) {
+    assert.ok(baseCss.includes(tok), `base.css must define ${tok}`);
+  }
+  assert.ok(baseCss.includes('body.piq-shell:lang(zh){--fw-med:400;--fw-semi:400;--fw-bold:700;--fw-heavy:700;font-weight:400}'), 'WCB-012 desktop zh clamp must override --fw-*');
+  const cssDir = path.join(WEB_ROOT, 'css');
+  for (const f of fs.readdirSync(cssDir).filter(n => n.endsWith('.css'))) {
+    const css = readWeb(`css/${f}`);
+    const stripped = (f === 'base.css' ? css.replace(/--fw-(?:med|semi|bold|heavy|num-heavy)\s*:\s*\d+/g, '') : css)
+      .replace(/font-weight\s*:\s*100\s+900\b/g, '');
+    for (const m of stripped.matchAll(/font-weight\s*:\s*(\d{3})\b/g)) {
+      const w = Number(m[1]);
+      assert.ok(!(w >= 500 && w <= 900 && w !== 700), `WCB-012 ${f} must not retain raw font-weight:${w}`);
+    }
+  }
+  const calCss = readWeb('css/calendar.css');
+  const histCss = readWeb('css/history.css');
+  assert.ok(!/#pg-cal \.s \.r b\{[^}]*--fw-num-heavy/.test(calCss), 'WCB-012 #pg-cal .s .r b must use --fw-heavy');
+  assert.ok(!/#pg-cal \.rh b\{[^}]*--fw-num-heavy/.test(calCss), 'WCB-012 #pg-cal .rh b must use --fw-heavy');
+  assert.ok(!/#pg-hist \.mv b\{[^}]*--fw-num-heavy/.test(histCss), 'WCB-012 #pg-hist .mv b must use --fw-heavy');
+  assert.ok(!/#pg-hist \.fv\{[^}]*--fw-num-heavy/.test(histCss), 'WCB-012 #pg-hist .fv must use --fw-heavy');
+
+  const walkJs = dir => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walkJs(full));
+      else if (ent.isFile() && ent.name.endsWith('.js')) out.push(full);
+    }
+    return out;
+  };
+  const jsRoot = path.join(WEB_ROOT, 'js');
+  for (const full of walkJs(jsRoot)) {
+    const rel = path.relative(WEB_ROOT, full).replace(/\\/g, '/');
+    if (rel === 'js/core/state.js') continue;
+    const src = fs.readFileSync(full, 'utf8');
+    assert.ok(!/\.font\s*=\s*['"`]/.test(src), `WCB-012 ${rel} must not assign raw .font string literal (use core.canvasFont)`);
+  }
+  assert.ok(readWeb('js/pages/auth.js').includes('K.canvasFont(600, 13,'), 'WCB-012 auth.js must route placeholder canvas font through canvasFont');
+  assert.ok(readWeb('js/pages/auth.js').includes("'&#39;'"), 'auth.js esc() must escape single quotes');
+  assert.ok(readWeb('css/history.css').includes('content:attr(data-now-lbl)'), 'WCB-005 history.css must use attr(data-now-lbl)');
+  assert.ok(readWeb('css/you.css').includes('content:attr(data-state-lbl)'), 'WCB-005 you.css must use attr(data-state-lbl)');
+  assert.ok(readWeb('css/you.data.css').includes('content:attr(data-lbl)'), 'WCB-005 you.data.css must use attr(data-lbl)');
+  for (const f of ['base.css', 'auth.css', 'calendar.css', 'journal.css', 'you.css']) {
+    assert.ok(readWeb(`css/${f}`).includes('var(--piq-inset-ime,0px)') || readWeb(`css/${f}`).includes('var(--piq-inset-ime, 0px)'), `AND-004 ${f} must consume --piq-inset-ime`);
+  }
+  assert.ok(readWeb('css/you.css').includes('#pg-you .lic-sheet'), 'TRD-003 you.css must style #lic-sheet');
+});
