@@ -37,13 +37,13 @@ void main() {
       final salt = VaultCryptoIsolate.generateRandomBytes(16);
       final dek = VaultCryptoIsolate.generateRandomBytes(32);
       final kek = VaultCryptoIsolate.generateRandomBytes(32);
-      final wrapped = await VaultCryptoIsolate.wrapDek(dek, kek);
 
-      final meta = VaultMeta(
-        saltBase64: base64Encode(salt),
-        wrappedDekBase64: base64Encode(wrapped.cipherText),
-        dekNonceBase64: base64Encode(wrapped.nonce),
-        dekMacBase64: base64Encode(wrapped.macBytes),
+      final meta = await VaultMetaStore.buildSignedMetaV2(
+        dek: dek,
+        kek: kek,
+        salt: salt,
+        kdfIterations: VaultMeta.defaultKdfIterations,
+        metaEpoch: 1,
       );
       store.writeSync(meta);
 
@@ -62,6 +62,10 @@ void main() {
           'noPassphraseEnabled',
           'migrationPendingLegacyCleanup',
           'pendingCorruptionNotice',
+          'metaEpoch',
+          'migrationStage',
+          'migrationMarkerId',
+          'metaMacBase64',
         }),
       );
       expect(rawJsonText.toLowerCase(), isNot(contains('nickname')));
@@ -70,11 +74,14 @@ void main() {
       expect(store.readSync(), equals(meta));
       expect(File(store.tempFilePath).existsSync(), isFalse);
 
-      // Zero-overwrite delete removes both meta and any leftover .tmp file.
+      // Zero-overwrite delete removes meta, legacy .tmp, and CSPRNG .<hex>.tmp.
       File(store.tempFilePath).writeAsBytesSync(<int>[1, 2, 3, 4], flush: true);
+      final File randTmp = File('$metaPath.abcdef0123456789.tmp')
+        ..writeAsBytesSync(<int>[5, 6, 7, 8], flush: true);
       store.deleteZeroOverwriteSync();
       expect(File(metaPath).existsSync(), isFalse);
       expect(File(store.tempFilePath).existsSync(), isFalse);
+      expect(randTmp.existsSync(), isFalse);
     });
 
     test('wrong passphrase fails at AEAD DEK unwrap and never touches DB or triggers quarantine',

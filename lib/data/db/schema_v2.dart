@@ -96,10 +96,9 @@ abstract final class SchemaV2Migrator {
     final ResultSet versionRows = db.select('PRAGMA user_version;');
     final int dbVersion = (versionRows.first.values.first as int?) ?? 0;
 
-    if (dbVersion > SchemaV2.currentSchemaVersion) {
+    if (dbVersion < 0 || dbVersion > SchemaV2.currentSchemaVersion) {
       throw StateError(
-        'Database schema version $dbVersion is newer than supported version '
-        '${SchemaV2.currentSchemaVersion}.',
+        'Database schema version $dbVersion is unsupported (expected 0..${SchemaV2.currentSchemaVersion}).',
       );
     }
     if (dbVersion == SchemaV2.currentSchemaVersion) {
@@ -124,5 +123,11 @@ abstract final class SchemaV2Migrator {
       } catch (_) {}
       rethrow;
     }
+  }
+
+  /// Applies v1->v2 DDL without opening a nested transaction (for use inside
+  /// [SchemaV3Migrator]).
+  static void applyV1ToV2InTransaction(Database db) {
+    SchemaV2._applyV1ToV2(db);
   }
 }

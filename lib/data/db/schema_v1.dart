@@ -121,10 +121,9 @@ abstract final class SchemaMigrator {
     final versionRows = db.select('PRAGMA user_version;');
     final dbVersion = (versionRows.first.values.first as int?) ?? 0;
 
-    if (dbVersion > SchemaV1.currentSchemaVersion) {
+    if (dbVersion < 0 || dbVersion > SchemaV1.currentSchemaVersion) {
       throw StateError(
-        'Database schema version $dbVersion is newer than supported version '
-        '${SchemaV1.currentSchemaVersion}.',
+        'Database schema version $dbVersion is unsupported (expected 0..${SchemaV1.currentSchemaVersion}).',
       );
     }
     if (dbVersion == SchemaV1.currentSchemaVersion) {

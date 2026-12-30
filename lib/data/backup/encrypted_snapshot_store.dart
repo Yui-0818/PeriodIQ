@@ -37,18 +37,15 @@ final class EncryptedSnapshotStore {
         _writeAtomicBytes =
             writeAtomicBytes ?? SecureFileOps.writeAtomicBytesSync;
 
-  /// Encrypts [plaintextBytes] under [dek] inside [VaultCryptoIsolate], writes
-  /// `pre-import-<yyyyMMdd_HHmmss_SSS>.enc` atomically, and prunes oldest
-  /// snapshots beyond [maxSnapshots] (15).
+  /// Encrypts [plaintextBytes] under [dek] with canonical `PIQ1 v2` AES-GCM AAD
+  /// bound to the final [snapshotId] and writes atomically.
+  ///
+  /// Does **not** prune older snapshots so callers prune strictly **after**
+  /// committing their DB replacement transaction (`BKR-002`, `V4-I05`).
   Future<BackupSnapshotInfo> createSnapshot({
     required Uint8List plaintextBytes,
     required Uint8List dek,
   }) async {
-    final encrypted = await VaultCryptoIsolate.encryptBytesInIsolate(
-      plaintextBytes,
-      dek,
-    );
-
     final dir = Directory(snapshotsDirPath);
     dir.createSync(recursive: true);
 
@@ -56,6 +53,12 @@ final class EncryptedSnapshotStore {
     final baseName = '$filePrefix${_formatStamp(nowUtc)}';
     final targetPath = _nextNonCollidingPath(baseName);
     final fileName = _basename(targetPath);
+    final aad = VaultCryptoIsolate.buildSnapshotAad(snapshotId: fileName);
+    final encrypted = await VaultCryptoIsolate.encryptBytesInIsolate(
+      plaintextBytes,
+      dek,
+      aad: aad,
+    );
 
     try {
       _writeAtomicBytes(targetPath, encrypted);
@@ -63,8 +66,6 @@ final class EncryptedSnapshotStore {
       SecureFileOps.zeroOverwriteAndDeleteSync('$targetPath.tmp');
       rethrow;
     }
-
-    _pruneBeyondLimitSync();
 
     return BackupSnapshotInfo(
       snapshotId: fileName,
@@ -74,27 +75,46 @@ final class EncryptedSnapshotStore {
   }
 
   /// Reads and decrypts the snapshot identified by [snapshotId] using [dek].
+  ///
+  /// `PIQ1 v2` blobs strictly verify AES-GCM AAD bound to [snapshotId];
+  /// legacy v4.1.0 `PIQ1 v1` blobs fall back transparently without AAD.
   Future<Uint8List> readSnapshot({
     required String snapshotId,
     required Uint8List dek,
   }) async {
-    final path = _resolveSnapshotPath(snapshotId);
-    final file = File(path);
+    final resolved = _resolveSnapshotPath(snapshotId);
+    if (FileSystemEntity.isLinkSync(resolved.path)) {
+      throw FileSystemException(
+        'Refusing to read symlink snapshot.',
+        resolved.path,
+      );
+    }
+    final file = File(resolved.path);
     if (!file.existsSync()) {
-      throw FileSystemException('Snapshot not found.', path);
+      throw FileSystemException('Snapshot not found.', resolved.path);
     }
     final blob = file.readAsBytesSync();
-    return VaultCryptoIsolate.decryptBytesInIsolate(blob, dek);
+    final version = VaultCryptoIsolate.peekBlobVersion(blob);
+    final aad = version == VaultCryptoIsolate.blobVersionV2
+        ? VaultCryptoIsolate.buildSnapshotAad(snapshotId: resolved.fileName)
+        : null;
+    return VaultCryptoIsolate.decryptBytesInIsolate(blob, dek, aad: aad);
   }
 
   /// Zero-overwrites and deletes the snapshot identified by [snapshotId].
   Future<void> deleteSnapshot(String snapshotId) async {
-    final path = _resolveSnapshotPath(snapshotId);
-    SecureFileOps.zeroOverwriteAndDeleteSync(path);
-    SecureFileOps.zeroOverwriteAndDeleteSync('$path.tmp');
+    final resolved = _resolveSnapshotPath(snapshotId);
+    if (FileSystemEntity.isLinkSync(resolved.path)) {
+      throw FileSystemException(
+        'Refusing to delete symlink snapshot.',
+        resolved.path,
+      );
+    }
+    SecureFileOps.zeroOverwriteAndDeleteSync(resolved.path);
+    SecureFileOps.zeroOverwriteAndDeleteSync('${resolved.path}.tmp');
   }
 
-  /// Lists all `.enc` snapshots in [snapshotsDirPath] ordered newest-first.
+  /// Lists all valid `.enc` snapshots in [snapshotsDirPath] ordered newest-first.
   Future<List<BackupSnapshotInfo>> listSnapshots() async {
     final entries = _scanEntriesAscSync();
     return entries.reversed
@@ -108,19 +128,37 @@ final class EncryptedSnapshotStore {
         .toList(growable: false);
   }
 
-  void _pruneBeyondLimitSync() {
+  /// Prunes oldest snapshots beyond [maxSnapshots] (15) while explicitly
+  /// exempting [protectSnapshotId] so backward clock skew never self-prunes
+  /// a newly created snapshot (`BKR-002`, `V4-I05`).
+  int pruneBeyondLimitSync({String? protectSnapshotId}) {
+    final protectedName = protectSnapshotId == null
+        ? null
+        : (protectSnapshotId.endsWith(fileExtension)
+            ? _basename(protectSnapshotId)
+            : '${_basename(protectSnapshotId)}$fileExtension');
     final entries = _scanEntriesAscSync();
     if (entries.length <= maxSnapshots) {
-      return;
+      return 0;
     }
-    final excess = entries.length - maxSnapshots;
-    for (var i = 0; i < excess; i++) {
+    var excess = entries.length - maxSnapshots;
+    var pruned = 0;
+    for (final entry in entries) {
+      if (excess <= 0) {
+        break;
+      }
+      if (protectedName != null && entry.fileName == protectedName) {
+        continue;
+      }
       try {
-        SecureFileOps.zeroOverwriteAndDeleteSync(entries[i].file.path);
+        SecureFileOps.zeroOverwriteAndDeleteSync(entry.file.path);
+        excess--;
+        pruned++;
       } catch (_) {
-        // Best-effort pruning of stale backups should not abort a valid snapshot.
+        // Best-effort pruning of stale backups should not abort a valid commit.
       }
     }
+    return pruned;
   }
 
   List<_SnapshotEntry> _scanEntriesAscSync() {
@@ -131,22 +169,26 @@ final class EncryptedSnapshotStore {
 
     final entries = <_SnapshotEntry>[];
     for (final entity in dir.listSync(followLinks: false)) {
-      if (entity is! File) {
+      if (entity is! File || FileSystemEntity.isLinkSync(entity.path)) {
         continue;
       }
       final name = _basename(entity.path);
-      if (!name.startsWith(filePrefix) || !name.endsWith(fileExtension)) {
+      if (!_snapshotNameRegex.hasMatch(name)) {
         continue;
       }
       final stat = entity.statSync();
-      entries.add(
-        _SnapshotEntry.fromFile(
-          file: entity,
-          fileName: name,
-          sizeBytes: stat.size,
-          modifiedUtc: stat.modified.toUtc(),
-        ),
+      if (stat.type != FileSystemEntityType.file) {
+        continue;
+      }
+      final parsed = _SnapshotEntry.tryFromFile(
+        file: entity,
+        fileName: name,
+        sizeBytes: stat.size,
+        modifiedUtc: stat.modified.toUtc(),
       );
+      if (parsed != null) {
+        entries.add(parsed);
+      }
     }
 
     entries.sort((_SnapshotEntry a, _SnapshotEntry b) {
@@ -180,21 +222,33 @@ final class EncryptedSnapshotStore {
     }
   }
 
-  String _resolveSnapshotPath(String snapshotId) {
-    final normalized = snapshotId.endsWith(fileExtension)
-        ? snapshotId
-        : '$snapshotId$fileExtension';
-    if (normalized.isEmpty ||
-        normalized.contains('/') ||
-        normalized.contains('\\') ||
-        normalized.contains('..')) {
+  ({String fileName, String path}) _resolveSnapshotPath(String snapshotId) {
+    if (snapshotId.isEmpty ||
+        snapshotId.contains('\x00') ||
+        snapshotId.contains(':') ||
+        snapshotId.contains('/') ||
+        snapshotId.contains('\\') ||
+        snapshotId.contains('..')) {
       throw ArgumentError.value(
         snapshotId,
         'snapshotId',
         'Invalid snapshot identifier.',
       );
     }
-    return _joinPath(snapshotsDirPath, normalized);
+    final normalized = snapshotId.endsWith(fileExtension)
+        ? snapshotId
+        : '$snapshotId$fileExtension';
+    if (!_snapshotNameRegex.hasMatch(normalized)) {
+      throw ArgumentError.value(
+        snapshotId,
+        'snapshotId',
+        'Snapshot identifier does not match canonical format.',
+      );
+    }
+    return (
+      fileName: normalized,
+      path: _joinPath(snapshotsDirPath, normalized),
+    );
   }
 
   static String _formatStamp(DateTime utc) {
@@ -237,33 +291,38 @@ final class _SnapshotEntry {
     required this.sizeBytes,
   });
 
-  factory _SnapshotEntry.fromFile({
+  static _SnapshotEntry? tryFromFile({
     required File file,
     required String fileName,
     required int sizeBytes,
     required DateTime modifiedUtc,
   }) {
     final match = EncryptedSnapshotStore._snapshotNameRegex.firstMatch(fileName);
-    if (match != null) {
-      final stamp = match.group(1)!;
-      final seqStr = match.group(2);
-      final seq = seqStr == null ? 0 : int.parse(seqStr);
-      final parsedUtc = _parseStampUtc(stamp) ?? modifiedUtc;
-      return _SnapshotEntry(
-        file: file,
-        fileName: fileName,
-        sortStamp: stamp,
-        collisionSeq: seq,
-        createdAtUtc: parsedUtc.toIso8601String(),
-        sizeBytes: sizeBytes,
-      );
+    if (match == null) {
+      return null;
+    }
+    final stamp = match.group(1)!;
+    final seqStr = match.group(2);
+    final int seq;
+    if (seqStr == null) {
+      seq = 0;
+    } else {
+      final parsedSeq = int.tryParse(seqStr);
+      if (parsedSeq == null || parsedSeq < 0) {
+        return null;
+      }
+      seq = parsedSeq;
+    }
+    final parsedUtc = _parseStampUtc(stamp);
+    if (parsedUtc == null) {
+      return null;
     }
     return _SnapshotEntry(
       file: file,
       fileName: fileName,
-      sortStamp: EncryptedSnapshotStore._formatStamp(modifiedUtc),
-      collisionSeq: 0,
-      createdAtUtc: modifiedUtc.toIso8601String(),
+      sortStamp: stamp,
+      collisionSeq: seq,
+      createdAtUtc: parsedUtc.toIso8601String(),
       sizeBytes: sizeBytes,
     );
   }
@@ -289,6 +348,17 @@ final class _SnapshotEntry {
         milli == null) {
       return null;
     }
-    return DateTime.utc(year, month, day, hour, minute, second, milli);
+    final parsed = DateTime.utc(year, month, day, hour, minute, second, milli);
+    // Reject silent calendar rollover (e.g. Feb 30 -> Mar 2) (BKR-016).
+    if (parsed.year != year ||
+        parsed.month != month ||
+        parsed.day != day ||
+        parsed.hour != hour ||
+        parsed.minute != minute ||
+        parsed.second != second ||
+        parsed.millisecond != milli) {
+      return null;
+    }
+    return parsed;
   }
 }

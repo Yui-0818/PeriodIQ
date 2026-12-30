@@ -447,8 +447,8 @@ void main() {
     });
 
     test(
-        'CSV 7-col & 2-col round-trip replaces cycles/predictions while '
-        'preserving daily_records and daily_journal', () async {
+        'CSV 7-col replaces daily_records (stripping mood_tags), 2-col '
+        'preserves daily_records, and both protect daily_journal', () async {
       final ctx = await createUnlockedContext();
       final today = CalendarDate(2026, 12, 11);
 
@@ -481,37 +481,59 @@ void main() {
       expect(csv7, isNot(contains('CSV_PROTECTED_JOURNAL')));
       expect(csv7, isNot(contains('steady')));
 
-      // Add an extra cycle, then import 7-col CSV back.
+      // Add an extra cycle and delete daily_records, then import 7-col CSV back.
       await ctx.cycles.addCycle(
         periodStart: CalendarDate(2026, 11, 1),
         periodEnd: CalendarDate(2026, 11, 4),
       );
+      await ctx.daily.deleteDailyRecord(today);
       expect((await ctx.cycles.listCyclesAscending()).length, equals(3));
+      expect(await ctx.daily.listDailyRecords(), isEmpty);
 
       final res7 = await ctx.backup.importCsv(rawCsv: csv7, today: today);
       expect(res7.cyclesCount, equals(2));
+      expect(res7.dailyRecordsCount, equals(1));
       expect((await ctx.cycles.listCyclesAscending()).length, equals(2));
-      // daily_records & daily_journal preserved.
+      // 7-col CSV persists daily_records (with mood_tags stripped) & preserves journal (BKR-011).
       final dailyAfter7 = await ctx.daily.listDailyRecords();
       expect(dailyAfter7.length, equals(1));
-      expect(dailyAfter7.single.moodTags, equals(const <String>['steady']));
+      expect(dailyAfter7.single.painLevel, equals(3));
+      expect(dailyAfter7.single.flowLevel, equals(5));
+      expect(dailyAfter7.single.moodLevel, equals(8));
+      expect(dailyAfter7.single.moodTags, isEmpty);
       expect(
         (await ctx.daily.getDailyJournal(today))?.note,
         equals('CSV_PROTECTED_JOURNAL'),
       );
 
-      // 2-col CSV round-trip also preserves daily_records & daily_journal and
+      // Add mood_tags locally and confirm 2-col CSV preserves daily_records & mood_tags.
+      await ctx.daily.upsertDailyRecord(
+        DailyRecord(
+          recordDate: CalendarDate(2026, 12, 11),
+          painPresent: true,
+          painLevel: 3,
+          flowLevel: 5,
+          moodLevel: 8,
+          moodTags: const <String>['steady'],
+        ),
+        today: today,
+      );
+
+      // 2-col CSV round-trip preserves daily_records & daily_journal and
       // regenerates prediction.
       const csv2 = '\uFEFFstart,end\r\n'
           '2026/08/01,2026/08/05\r\n'
           '2026/08/29,2026/09/02\r\n';
       final res2 = await ctx.backup.importCsv(rawCsv: csv2, today: today);
       expect(res2.cyclesCount, equals(2));
+      expect(res2.dailyRecordsCount, equals(0));
       final cyclesAfter2 = await ctx.cycles.listCyclesAscending();
       expect(cyclesAfter2.length, equals(2));
       expect(cyclesAfter2[1].cycleLength, equals(28.0));
       expect(await ctx.predictions.getCurrentPrediction(), isNotNull);
-      expect((await ctx.daily.listDailyRecords()).length, equals(1));
+      final dailyAfter2 = await ctx.daily.listDailyRecords();
+      expect(dailyAfter2.length, equals(1));
+      expect(dailyAfter2.single.moodTags, equals(const <String>['steady']));
       expect(
         (await ctx.daily.getDailyJournal(today))?.note,
         equals('CSV_PROTECTED_JOURNAL'),
@@ -610,6 +632,7 @@ void main() {
           plaintextBytes: Uint8List.fromList(utf8.encode('{"idx":$i}')),
           dek: dek,
         );
+        store.pruneBeyondLimitSync(protectSnapshotId: info.snapshotId);
         createdIds.add(info.snapshotId);
       }
 
@@ -699,11 +722,11 @@ void main() {
                 '"predictions":[{"predicted_date":"2026-12-29",'
                 '"predicted_start_lower":"2026-12-27",'
                 '"predicted_start_upper":"2026-12-31",'
-                '"confidence":0.8,"model_version":"cold_1",'
+                '"confidence":0.8,"model_version":"cold_start_1",'
                 '"model_params_json":{}}],"daily_records":[]}',
             today: today,
           ),
-          throwsA(anything),
+          throwsA(isNot(isA<DomainError>())),
         );
       } finally {
         db.rawDb.execute('DROP TRIGGER IF EXISTS fail_import_tx;');

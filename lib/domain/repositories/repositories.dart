@@ -153,7 +153,7 @@ abstract interface class CycleRepository {
     required int id,
     required CalendarDate periodStart,
     CalendarDate? periodEnd,
-    int disruptorFlags = 0,
+    int? disruptorFlags,
     String? note,
     CalendarDate? today,
   });
@@ -164,7 +164,7 @@ abstract interface class CycleRepository {
     CalendarDate? today,
   });
 
-  Future<void> deleteCycle(int id);
+  Future<void> deleteCycle(int id, {CalendarDate? today});
 
   Future<bool> isPeriodDay(CalendarDate date);
 
@@ -253,6 +253,11 @@ abstract interface class BackupRepository {
   });
 
   Future<List<BackupSnapshotInfo>> listEncryptedSnapshots();
+
+  Future<BackupImportSummary> restoreSnapshot({
+    required String snapshotId,
+    required CalendarDate today,
+  });
 }
 
 /// Abstract repository for inspecting and migrating legacy v3 (`app.db`) data
@@ -297,6 +302,7 @@ abstract interface class WeightLogRepository {
   Future<WeightLog> upsertWeightLog({
     required CalendarDate recordedDate,
     required double weightKg,
+    CalendarDate? today,
   });
 
   Future<bool> deleteWeightLog(CalendarDate recordedDate);

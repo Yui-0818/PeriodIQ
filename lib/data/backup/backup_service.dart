@@ -3,6 +3,7 @@
 // Commercial use is prohibited without separate written authorization.
 // See LICENSE and COMMERCIAL.md in the repository root.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -43,13 +44,23 @@ final class BackupService implements BackupRepository {
   static const int maxExportCycles = 1000;
   static const int maxExportPredictions = 1000;
   static const int maxExportDailyRecords = 2000;
+  static const int maxExportWeightLogs = 2000;
+  static const int maxExportCycleSignals = 4000;
+  static const int minImportYear = 1900;
   static const int _maxCreatedAtLength = 32;
   static const int _maxCycleNoteLength = 2000;
+  static const int _maxSignalValueTextLength = 64;
+  static const double _maxRejectedPpgBpm = 300.0;
+  static const Set<String> _forbiddenPrivacyKeys = <String>{
+    'height_cm',
+    'bmi',
+  };
 
   final SqliteVaultRepository _vault;
   final EncryptedSnapshotStore? _snapshotStore;
   final CyclePredictionEngine _engine;
   final DateTime Function() _clock;
+  Future<void> _mutationTail = Future<void>.value();
 
   BackupService({
     required this._vault,
@@ -58,6 +69,39 @@ final class BackupService implements BackupRepository {
     DateTime Function()? clock,
   })  : _engine = engine ?? const StatisticalPredictionEngine(),
         _clock = clock ?? DateTime.now;
+
+  Future<T> _runSerialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    final prev = _mutationTail;
+    _mutationTail = prev.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
+  static void _enforceRawUtf8LimitBeforeEncode(String raw) {
+    if (raw.length > ImportBodyGate.maxImportBytes) {
+      throw const DomainError(
+        code: DomainErrorCode.importTooLarge,
+        message: 'Import payload exceeds the 8 MiB size limit.',
+        field: 'body',
+      );
+    }
+    final byteLen = ImportBodyGate.utf8ByteLength(raw);
+    if (byteLen > ImportBodyGate.maxImportBytes) {
+      throw DomainError(
+        code: DomainErrorCode.importTooLarge,
+        message:
+            'Import payload ($byteLen bytes) exceeds the 8 MiB limit '
+            '(${ImportBodyGate.maxImportBytes} bytes).',
+        field: 'body',
+      );
+    }
+  }
 
   @override
   Future<String> exportJson({required CalendarDate today}) async {
@@ -87,8 +131,19 @@ final class BackupService implements BackupRepository {
 
     final modelParams = _readModelParamsMapSync(raw);
     final profilePrior = _readProfilePriorMapSync(raw);
-    final weightLogs = _readAllWeightLogsAscSync(raw);
-    final cycleSignals = _readAllCycleSignalsAscSync(raw);
+    final allWeightLogs = _readAllWeightLogsAscSync(raw);
+    final weightLogsTotal = allWeightLogs.length;
+    final weightLogsTruncated = weightLogsTotal > maxExportWeightLogs;
+    final exportedWeightLogs = weightLogsTruncated
+        ? allWeightLogs.sublist(weightLogsTotal - maxExportWeightLogs)
+        : allWeightLogs;
+
+    final allCycleSignals = _readAllCycleSignalsAscSync(raw);
+    final cycleSignalsTotal = allCycleSignals.length;
+    final cycleSignalsTruncated = cycleSignalsTotal > maxExportCycleSignals;
+    final exportedCycleSignals = cycleSignalsTruncated
+        ? allCycleSignals.sublist(cycleSignalsTotal - maxExportCycleSignals)
+        : allCycleSignals;
 
     final payload = <String, Object?>{
       'schema_version': 2,
@@ -98,9 +153,14 @@ final class BackupService implements BackupRepository {
       'model_params': modelParams,
       'profile_prior': profilePrior,
       'weight_logs':
-          weightLogs.map(_weightLogToExportMap).toList(growable: false),
-      'cycle_signals':
-          cycleSignals.map(_cycleSignalToExportMap).toList(growable: false),
+          exportedWeightLogs.map(_weightLogToExportMap).toList(growable: false),
+      'weight_logs_total': weightLogsTotal,
+      'weight_logs_truncated': weightLogsTruncated,
+      'cycle_signals': exportedCycleSignals
+          .map(_cycleSignalToExportMap)
+          .toList(growable: false),
+      'cycle_signals_total': cycleSignalsTotal,
+      'cycle_signals_truncated': cycleSignalsTruncated,
       'app_settings': <String, Object?>{},
       'exported_at': today.toIso(),
       'cycles_total': cyclesTotal,
@@ -133,27 +193,41 @@ final class BackupService implements BackupRepository {
     required String rawJson,
     required CalendarDate today,
     bool allowAnomalies = false,
+  }) =>
+      _runSerialized(
+        () => _importJsonInternal(
+          rawJson: rawJson,
+          today: today,
+          allowAnomalies: allowAnomalies,
+        ),
+      );
+
+  Future<BackupImportSummary> _importJsonInternal({
+    required String rawJson,
+    required CalendarDate today,
+    required bool allowAnomalies,
   }) async {
     final db = _vault.requireOpenDatabase();
     final dek = _vault.requireActiveDekCopy();
+    Uint8List? rawBytes;
+    Uint8List? snapshotBytes;
     try {
-      final rawBytes = Uint8List.fromList(utf8.encode(rawJson));
-      final parsed = await VaultCryptoIsolate.parseImportPayloadInIsolate(
+      _enforceRawUtf8LimitBeforeEncode(rawJson);
+      rawBytes = Uint8List.fromList(utf8.encode(rawJson));
+      final nowUtc = PyMath.formatSqliteUtc(_clock());
+      final parsedBundle = await _parseJsonBackupInIsolate(
         rawBytes,
+        today: today,
+        fallbackCreatedAt: nowUtc,
+        allowEmptyCycles: false,
       );
 
-      final cycleMaps = _requireMapList(parsed.cycles, 'cycles');
-      final predMaps = _requireMapList(parsed.predictions, 'predictions');
-      final dailyMaps = parsed.dailyRecords == null
-          ? null
-          : _requireMapList(parsed.dailyRecords!, 'daily_records');
-
-      final effectiveAllowAnomalies = allowAnomalies || parsed.allowAnomalies;
+      // Strictly honor ONLY the explicit caller allowAnomalies flag (BKR-008).
       final anomalies = ImportAnomalyGate.evaluate(
-        parsed.indexedCycleMaps,
+        parsedBundle.indexedCycleMaps,
         today: today,
       );
-      if (anomalies.isNotEmpty && !effectiveAllowAnomalies) {
+      if (anomalies.isNotEmpty && !allowAnomalies) {
         throw DomainError(
           code: DomainErrorCode.dataAnomaly,
           message: 'Import data contains ${anomalies.length} anomaly warning(s).',
@@ -162,50 +236,27 @@ final class BackupService implements BackupRepository {
         );
       }
 
-      final nowUtc = PyMath.formatSqliteUtc(_clock());
-      final validatedCycles = _validateImportedCycles(
-        cycleMaps,
-        today: today,
-        fallbackCreatedAt: nowUtc,
-      );
-      final validatedPreds = _validateImportedPredictions(
-        predMaps,
-        fallbackCreatedAt: nowUtc,
-      );
-      final validatedDaily = dailyMaps == null
-          ? null
-          : _validateImportedDailyRecords(
-              dailyMaps,
-              today: today,
-              fallbackTimestamp: nowUtc,
-            );
-
-      final v2Extras = _parseAndValidateV2Extras(
-        rawJson,
-        today: today,
-        fallbackCreatedAt: nowUtc,
-      );
-
       final snapshotStore = await _resolveSnapshotStore();
-      final snapshotBytes = _buildPreImportSnapshotBytesSync(db.rawDb);
+      snapshotBytes = _buildPreImportSnapshotBytesSync(db.rawDb);
       final snapshot = await snapshotStore.createSnapshot(
         plaintextBytes: snapshotBytes,
         dek: dek,
       );
 
+      final ({int dailyCount, int weightCount, int signalCount}) counts;
       try {
-        _executeReplacementTransaction(
+        counts = _executeReplacementTransaction(
           db: db,
-          cycles: validatedCycles,
-          predictions: validatedPreds,
-          dailyRecords: validatedDaily,
-          replaceDailyRecords: validatedDaily != null,
-          weightLogs: v2Extras.weightLogs,
-          replaceWeightLogs: v2Extras.weightLogs != null,
-          cycleSignals: v2Extras.cycleSignals,
-          replaceCycleSignals: v2Extras.cycleSignals != null,
-          profilePrior: v2Extras.profilePrior,
-          hasProfilePrior: v2Extras.hasProfilePrior,
+          cycles: parsedBundle.cycles,
+          predictions: parsedBundle.predictions,
+          dailyRecords: parsedBundle.dailyRecords,
+          replaceDailyRecords: parsedBundle.dailyRecords != null,
+          weightLogs: parsedBundle.weightLogs,
+          replaceWeightLogs: parsedBundle.weightLogs != null,
+          cycleSignals: parsedBundle.cycleSignals,
+          replaceCycleSignals: parsedBundle.cycleSignals != null,
+          profilePrior: parsedBundle.profilePrior,
+          hasProfilePrior: parsedBundle.hasProfilePrior,
           today: today,
           nowUtc: nowUtc,
         );
@@ -216,15 +267,24 @@ final class BackupService implements BackupRepository {
         rethrow;
       }
 
+      // Prune strictly AFTER transaction commit while exempting the fresh snapshot (BKR-002).
+      snapshotStore.pruneBeyondLimitSync(protectSnapshotId: snapshot.snapshotId);
+
       return BackupImportSummary(
-        cyclesCount: validatedCycles.length,
-        predictionsCount: validatedPreds.length,
-        dailyRecordsCount: validatedDaily?.length ?? 0,
-        weightLogsCount: v2Extras.weightLogs?.length ?? 0,
-        cycleSignalsCount: v2Extras.cycleSignals?.length ?? 0,
+        cyclesCount: parsedBundle.cycles.length,
+        predictionsCount: parsedBundle.predictions.length,
+        dailyRecordsCount: counts.dailyCount,
+        weightLogsCount: counts.weightCount,
+        cycleSignalsCount: counts.signalCount,
         snapshotId: snapshot.snapshotId,
       );
     } finally {
+      if (rawBytes != null) {
+        VaultCryptoIsolate.zeroFill(rawBytes);
+      }
+      if (snapshotBytes != null) {
+        VaultCryptoIsolate.zeroFill(snapshotBytes);
+      }
       VaultCryptoIsolate.zeroFill(dek);
     }
   }
@@ -234,11 +294,27 @@ final class BackupService implements BackupRepository {
     required String rawCsv,
     required CalendarDate today,
     bool allowAnomalies = false,
+  }) =>
+      _runSerialized(
+        () => _importCsvInternal(
+          rawCsv: rawCsv,
+          today: today,
+          allowAnomalies: allowAnomalies,
+        ),
+      );
+
+  Future<BackupImportSummary> _importCsvInternal({
+    required String rawCsv,
+    required CalendarDate today,
+    required bool allowAnomalies,
   }) async {
     final db = _vault.requireOpenDatabase();
     final dek = _vault.requireActiveDekCopy();
+    Uint8List? rawBytes;
+    Uint8List? snapshotBytes;
     try {
-      final rawBytes = Uint8List.fromList(utf8.encode(rawCsv));
+      _enforceRawUtf8LimitBeforeEncode(rawCsv);
+      rawBytes = Uint8List.fromList(utf8.encode(rawCsv));
       final parsed = await _parseCsvInIsolate(rawBytes);
 
       if (parsed.cycles.length > ImportBodyGate.maxImportCycles) {
@@ -260,6 +336,89 @@ final class BackupService implements BackupRepository {
         );
       }
 
+      final nowUtc = PyMath.formatSqliteUtc(_clock());
+      final validatedCycles = <_ValidatedImportCycle>[];
+      for (final cycle in parsed.cycles) {
+        _validateImportYearBound(
+          cycle.periodStart,
+          today: today,
+          field: 'period_start',
+          allowNextYear: false,
+        );
+        if (cycle.periodStart > today) {
+          throw DomainError(
+            code: DomainErrorCode.invalidImport,
+            message:
+                'Cycle ${cycle.periodStart.toIso()} period_start cannot be '
+                'after today (${today.toIso()}).',
+            field: 'period_start',
+          );
+        }
+        if (cycle.periodEnd != null) {
+          _validateImportYearBound(
+            cycle.periodEnd!,
+            today: today,
+            field: 'period_end',
+            allowNextYear: false,
+          );
+          if (cycle.periodEnd! > today) {
+            throw DomainError(
+              code: DomainErrorCode.invalidImport,
+              message:
+                  'Cycle ${cycle.periodStart.toIso()} period_end '
+                  '(${cycle.periodEnd!.toIso()}) cannot be after today '
+                  '(${today.toIso()}).',
+              field: 'period_end',
+            );
+          }
+        }
+        validatedCycles.add(
+          _ValidatedImportCycle(
+            periodStart: cycle.periodStart,
+            periodEnd: cycle.periodEnd,
+            disruptorFlags: 0,
+            note: null,
+            createdAtUtc: nowUtc,
+          ),
+        );
+      }
+      _checkNoOverlappingCycles(validatedCycles);
+
+      List<_ValidatedImportDailyRecord>? validatedDaily;
+      if (parsed.isSevenColumn) {
+        validatedDaily = <_ValidatedImportDailyRecord>[];
+        for (final record in parsed.dailyRecords) {
+          _validateImportYearBound(
+            record.recordDate,
+            today: today,
+            field: 'record_date',
+            allowNextYear: false,
+          );
+          if (record.recordDate > today) {
+            throw DomainError(
+              code: DomainErrorCode.invalidDaily,
+              message:
+                  'Daily record ${record.recordDate.toIso()} cannot be after '
+                  'today (${today.toIso()}).',
+              field: 'record_date',
+            );
+          }
+          validatedDaily.add(
+            _ValidatedImportDailyRecord(
+              recordDate: record.recordDate,
+              painPresent: record.painPresent,
+              painLevel: record.painLevel,
+              flowLevel: record.flowLevel,
+              moodLevel: record.moodLevel,
+              createdAtUtc: nowUtc,
+              updatedAtUtc: nowUtc,
+            ),
+          );
+        }
+      }
+
+      // Run G1-G5 anomaly gate strictly after structural/overlap/year checks
+      // (matching importJson so duplicate/overlapping CSV always returns invalidImport).
       final gateRows = <(int, Map<String, Object?>)>[
         for (var i = 0; i < parsed.cycles.length; i++)
           (
@@ -267,7 +426,6 @@ final class BackupService implements BackupRepository {
             <String, Object?>{
               'period_start': parsed.cycles[i].periodStart.toIso(),
               'period_end': parsed.cycles[i].periodEnd?.toIso(),
-              'period_days': parsed.cycles[i].periodDays,
             },
           ),
       ];
@@ -282,53 +440,21 @@ final class BackupService implements BackupRepository {
         );
       }
 
-      final nowUtc = PyMath.formatSqliteUtc(_clock());
-      final validatedCycles = <_ValidatedImportCycle>[];
-      for (final cycle in parsed.cycles) {
-        if (cycle.periodStart > today) {
-          throw DomainError(
-            code: DomainErrorCode.invalidImport,
-            message:
-                'Cycle ${cycle.periodStart.toIso()} period_start cannot be '
-                'after today (${today.toIso()}).',
-            field: 'period_start',
-          );
-        }
-        if (cycle.periodEnd != null && cycle.periodEnd! > today) {
-          throw DomainError(
-            code: DomainErrorCode.invalidImport,
-            message:
-                'Cycle ${cycle.periodStart.toIso()} period_end '
-                '(${cycle.periodEnd!.toIso()}) cannot be after today '
-                '(${today.toIso()}).',
-            field: 'period_end',
-          );
-        }
-        validatedCycles.add(
-          _ValidatedImportCycle(
-            periodStart: cycle.periodStart,
-            periodEnd: cycle.periodEnd,
-            disruptorFlags: 0,
-            note: null,
-            createdAtUtc: nowUtc,
-          ),
-        );
-      }
-
       final snapshotStore = await _resolveSnapshotStore();
-      final snapshotBytes = _buildPreImportSnapshotBytesSync(db.rawDb);
+      snapshotBytes = _buildPreImportSnapshotBytesSync(db.rawDb);
       final snapshot = await snapshotStore.createSnapshot(
         plaintextBytes: snapshotBytes,
         dek: dek,
       );
 
+      final ({int dailyCount, int weightCount, int signalCount}) counts;
       try {
-        _executeReplacementTransaction(
+        counts = _executeReplacementTransaction(
           db: db,
           cycles: validatedCycles,
           predictions: const <_ValidatedImportPrediction>[],
-          dailyRecords: null,
-          replaceDailyRecords: false,
+          dailyRecords: validatedDaily,
+          replaceDailyRecords: parsed.isSevenColumn,
           today: today,
           nowUtc: nowUtc,
         );
@@ -339,13 +465,106 @@ final class BackupService implements BackupRepository {
         rethrow;
       }
 
+      snapshotStore.pruneBeyondLimitSync(protectSnapshotId: snapshot.snapshotId);
+
       return BackupImportSummary(
         cyclesCount: validatedCycles.length,
         predictionsCount: 0,
-        dailyRecordsCount: 0,
+        dailyRecordsCount: counts.dailyCount,
         snapshotId: snapshot.snapshotId,
       );
     } finally {
+      if (rawBytes != null) {
+        VaultCryptoIsolate.zeroFill(rawBytes);
+      }
+      if (snapshotBytes != null) {
+        VaultCryptoIsolate.zeroFill(snapshotBytes);
+      }
+      VaultCryptoIsolate.zeroFill(dek);
+    }
+  }
+
+  @override
+  Future<BackupImportSummary> restoreSnapshot({
+    required String snapshotId,
+    required CalendarDate today,
+  }) =>
+      _runSerialized(
+        () => _restoreSnapshotInternal(snapshotId: snapshotId, today: today),
+      );
+
+  Future<BackupImportSummary> _restoreSnapshotInternal({
+    required String snapshotId,
+    required CalendarDate today,
+  }) async {
+    final db = _vault.requireOpenDatabase();
+    final dek = _vault.requireActiveDekCopy();
+    Uint8List? restoredBytes;
+    Uint8List? safetyBytes;
+    try {
+      final snapshotStore = await _resolveSnapshotStore();
+      restoredBytes = await snapshotStore.readSnapshot(
+        snapshotId: snapshotId,
+        dek: dek,
+      );
+      final nowUtc = PyMath.formatSqliteUtc(_clock());
+      final parsedBundle = await _parseJsonBackupInIsolate(
+        restoredBytes,
+        today: today,
+        fallbackCreatedAt: nowUtc,
+        allowEmptyCycles: true,
+      );
+
+      // Take a pre-restore safety snapshot before overwriting the DB (BKR-011).
+      safetyBytes = _buildPreImportSnapshotBytesSync(db.rawDb);
+      final safetySnapshot = await snapshotStore.createSnapshot(
+        plaintextBytes: safetyBytes,
+        dek: dek,
+      );
+
+      final ({int dailyCount, int weightCount, int signalCount}) counts;
+      try {
+        counts = _executeReplacementTransaction(
+          db: db,
+          cycles: parsedBundle.cycles,
+          predictions: parsedBundle.predictions,
+          dailyRecords: parsedBundle.dailyRecords,
+          replaceDailyRecords: parsedBundle.dailyRecords != null,
+          weightLogs: parsedBundle.weightLogs,
+          replaceWeightLogs: parsedBundle.weightLogs != null,
+          cycleSignals: parsedBundle.cycleSignals,
+          replaceCycleSignals: parsedBundle.cycleSignals != null,
+          profilePrior: parsedBundle.profilePrior,
+          hasProfilePrior: parsedBundle.hasProfilePrior,
+          today: today,
+          nowUtc: nowUtc,
+        );
+      } catch (_) {
+        try {
+          await snapshotStore.deleteSnapshot(safetySnapshot.snapshotId);
+        } catch (_) {}
+        rethrow;
+      }
+
+      snapshotStore.pruneBeyondLimitSync(
+        protectSnapshotId: safetySnapshot.snapshotId,
+      );
+
+      return BackupImportSummary(
+        cyclesCount: parsedBundle.cycles.length,
+        predictionsCount: parsedBundle.predictions.length,
+        dailyRecordsCount: counts.dailyCount,
+        weightLogsCount: counts.weightCount,
+        cycleSignalsCount: counts.signalCount,
+        snapshotId: safetySnapshot.snapshotId,
+      );
+    } finally {
+      if (restoredBytes != null) {
+        VaultCryptoIsolate.zeroFill(restoredBytes);
+      }
+      if (safetyBytes != null) {
+        VaultCryptoIsolate.zeroFill(safetyBytes);
+      }
       VaultCryptoIsolate.zeroFill(dek);
     }
   }
@@ -367,26 +586,213 @@ final class BackupService implements BackupRepository {
     );
   }
 
+  static Future<_ParsedBackupBundle> _parseJsonBackupInIsolate(
+    Uint8List rawBytes, {
+    required CalendarDate today,
+    required String fallbackCreatedAt,
+    required bool allowEmptyCycles,
+  }) {
+    final transferable = TransferableTypedData.fromList(<Uint8List>[rawBytes]);
+    return Isolate.run<_ParsedBackupBundle>(() {
+      final bytesCopy = transferable.materialize().asUint8List();
+      try {
+        if (bytesCopy.length > ImportBodyGate.maxImportBytes) {
+          throw const DomainError(
+            code: DomainErrorCode.importTooLarge,
+            message: 'Import payload exceeds the 8 MiB size limit.',
+            field: 'body',
+          );
+        }
+        final decodedText = utf8.decode(bytesCopy, allowMalformed: true);
+        final bomStripped = decodedText.startsWith('\uFEFF')
+            ? decodedText.substring(1)
+            : decodedText;
+
+        final Map<String, Object?> root;
+        final List<Object?> rawCycles;
+        final List<Object?> rawPreds;
+        final List<Object?>? rawDaily;
+        final List<(int, Map<String, Object?>)> indexedCycleMaps;
+
+        if (!allowEmptyCycles) {
+          final parsed = ImportBodyGate.parseBytes(bytesCopy);
+          rawCycles = parsed.cycles;
+          rawPreds = parsed.predictions;
+          rawDaily = parsed.dailyRecords;
+          indexedCycleMaps = parsed.indexedCycleMaps;
+          root = jsonDecode(bomStripped) as Map<String, Object?>;
+        } else {
+          if (bomStripped.trim().isEmpty) {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message: 'Snapshot body is empty.',
+              field: 'body',
+            );
+          }
+          if (bomStripped.contains('\uFFFD') ||
+              ImportBodyGate.containsLoneSurrogate(bomStripped)) {
+            throw const DomainError(
+              code: DomainErrorCode.invalidImport,
+              message: 'Snapshot contains invalid UTF-8 characters.',
+              field: 'body',
+            );
+          }
+          ImportBodyGate.enforceJsonNestingDepth(
+            bomStripped,
+            ImportBodyGate.maxNestingDepth,
+          );
+          final decoded = jsonDecode(bomStripped);
+          if (decoded is! Map<String, Object?>) {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message: 'Snapshot JSON top-level value must be an object.',
+              field: 'body',
+            );
+          }
+          root = decoded;
+          final cVal = root['cycles'];
+          if (cVal == null) {
+            rawCycles = const <Object?>[];
+          } else if (cVal is List<Object?>) {
+            rawCycles = cVal;
+          } else {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message: 'cycles should be a list.',
+              field: 'cycles',
+            );
+          }
+          final pVal = root['predictions'];
+          if (pVal == null) {
+            rawPreds = const <Object?>[];
+          } else if (pVal is List<Object?>) {
+            rawPreds = pVal;
+          } else {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message: 'predictions should be a list.',
+              field: 'predictions',
+            );
+          }
+          if (root.containsKey('daily_records') &&
+              root['daily_records'] == null) {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message: 'daily_records should be a list, not null.',
+              field: 'daily_records',
+            );
+          }
+          final dVal = root['daily_records'];
+          if (dVal == null) {
+            rawDaily = null;
+          } else if (dVal is List<Object?>) {
+            rawDaily = dVal;
+          } else {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message: 'daily_records should be a list.',
+              field: 'daily_records',
+            );
+          }
+          if (rawCycles.length > ImportBodyGate.maxImportCycles ||
+              rawPreds.length > ImportBodyGate.maxImportPredictions ||
+              (rawDaily != null &&
+                  rawDaily.length > ImportBodyGate.maxImportDailyRecords)) {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message: 'Snapshot exceeds maximum import row limits.',
+              field: 'body',
+            );
+          }
+          indexedCycleMaps = const <(int, Map<String, Object?>)>[];
+        }
+
+        if (root.containsKey('schema_version') &&
+            root['schema_version'] != null) {
+          final sv = root['schema_version'];
+          if (sv is! int || (sv != 1 && sv != 2)) {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message: 'schema_version must be integer 1 or 2.',
+              field: 'schema_version',
+            );
+          }
+        }
+
+        final cycleMaps = _requireMapList(rawCycles, 'cycles');
+        final predMaps = _requireMapList(rawPreds, 'predictions');
+        final dailyMaps = rawDaily == null
+            ? null
+            : _requireMapList(rawDaily, 'daily_records');
+
+        final validatedCycles = _validateImportedCycles(
+          cycleMaps,
+          today: today,
+          fallbackCreatedAt: fallbackCreatedAt,
+        );
+        _checkNoOverlappingCycles(validatedCycles);
+
+        final validatedPreds = _validateImportedPredictions(
+          predMaps,
+          today: today,
+          fallbackCreatedAt: fallbackCreatedAt,
+        );
+        final validatedDaily = dailyMaps == null
+            ? null
+            : _validateImportedDailyRecords(
+                dailyMaps,
+                today: today,
+                fallbackTimestamp: fallbackCreatedAt,
+              );
+        final v2Extras = _validateV2ExtrasMap(
+          root,
+          today: today,
+          fallbackCreatedAt: fallbackCreatedAt,
+        );
+
+        return _ParsedBackupBundle(
+          indexedCycleMaps: indexedCycleMaps,
+          cycles: validatedCycles,
+          predictions: validatedPreds,
+          dailyRecords: validatedDaily,
+          weightLogs: v2Extras.weightLogs,
+          cycleSignals: v2Extras.cycleSignals,
+          hasProfilePrior: v2Extras.hasProfilePrior,
+          profilePrior: v2Extras.profilePrior,
+        );
+      } finally {
+        VaultCryptoIsolate.zeroFill(bytesCopy);
+      }
+    });
+  }
+
   static Future<CsvCycleImportResult> _parseCsvInIsolate(Uint8List rawBytes) {
-    final bytesCopy = Uint8List.fromList(rawBytes);
+    final transferable = TransferableTypedData.fromList(<Uint8List>[rawBytes]);
     return Isolate.run<CsvCycleImportResult>(() {
-      if (bytesCopy.length > ImportBodyGate.maxImportBytes) {
-        throw const DomainError(
-          code: DomainErrorCode.importTooLarge,
-          message: 'Import payload exceeds the 8 MiB size limit.',
-          field: 'body',
-        );
+      final bytesCopy = transferable.materialize().asUint8List();
+      try {
+        if (bytesCopy.length > ImportBodyGate.maxImportBytes) {
+          throw const DomainError(
+            code: DomainErrorCode.importTooLarge,
+            message: 'Import payload exceeds the 8 MiB size limit.',
+            field: 'body',
+          );
+        }
+        final text = utf8.decode(bytesCopy, allowMalformed: true);
+        if (text.contains('\uFFFD') ||
+            ImportBodyGate.containsLoneSurrogate(text)) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message:
+                'Import text contains U+FFFD replacement characters or lone '
+                'UTF-16 surrogates; save as valid UTF-8.',
+            field: 'body',
+          );
+        }
+        return CsvCycleCodec.parse(text);
+      } finally {
+        VaultCryptoIsolate.zeroFill(bytesCopy);
       }
-      final text = utf8.decode(bytesCopy, allowMalformed: true);
-      if (text.contains('\uFFFD')) {
-        throw const DomainError(
-          code: DomainErrorCode.invalidImport,
-          message:
-              'Import text contains U+FFFD replacement characters; save as UTF-8.',
-          field: 'body',
-        );
-      }
-      return CsvCycleCodec.parse(text);
     });
   }
 
@@ -424,7 +830,8 @@ final class BackupService implements BackupRepository {
     return Uint8List.fromList(utf8.encode(jsonEncode(payload)));
   }
 
-  void _executeReplacementTransaction({
+  ({int dailyCount, int weightCount, int signalCount})
+      _executeReplacementTransaction({
     required EncryptedDatabase db,
     required List<_ValidatedImportCycle> cycles,
     required List<_ValidatedImportPrediction> predictions,
@@ -439,7 +846,7 @@ final class BackupService implements BackupRepository {
     required CalendarDate today,
     required String nowUtc,
   }) {
-    db.runInTransaction((Database raw) {
+    return db.runInTransaction((Database raw) {
       raw.execute('DELETE FROM cycles;');
       raw.execute('DELETE FROM predictions;');
 
@@ -536,7 +943,8 @@ final class BackupService implements BackupRepository {
             'value_text = excluded.value_text, '
             'sqi = excluded.sqi, '
             'accepted = excluded.accepted, '
-            'created_at = excluded.created_at;',
+            'created_at = excluded.created_at '
+            'WHERE excluded.accepted >= cycle_signals.accepted;',
             <Object?>[
               s.recordedDate.toIso(),
               s.signalType,
@@ -551,14 +959,27 @@ final class BackupService implements BackupRepository {
       }
 
       if (hasProfilePrior && profilePrior != null) {
+        final existingRows = raw.select(
+          'SELECT typical_cycle_days, self_regularity FROM profile WHERE id = 1;',
+        );
+        final existingTyp = existingRows.isNotEmpty
+            ? (existingRows.first['typical_cycle_days'] is num
+                ? (existingRows.first['typical_cycle_days'] as num).toDouble()
+                : null)
+            : null;
+        final existingReg = existingRows.isNotEmpty
+            ? existingRows.first['self_regularity'] as String?
+            : null;
+        final nextTyp = profilePrior.hasTypicalCycleDays
+            ? profilePrior.typicalCycleDays
+            : existingTyp;
+        final nextReg = profilePrior.hasSelfRegularity
+            ? profilePrior.selfRegularity
+            : existingReg;
         raw.execute(
           'UPDATE profile SET typical_cycle_days = ?, self_regularity = ?, '
           'updated_at = ? WHERE id = 1;',
-          <Object?>[
-            profilePrior.typicalCycleDays,
-            profilePrior.selfRegularity,
-            nowUtc,
-          ],
+          <Object?>[nextTyp, nextReg, nowUtc],
         );
       }
 
@@ -623,6 +1044,27 @@ final class BackupService implements BackupRepository {
           );
         }
       }
+
+      final int dailyCount = replaceDailyRecords
+          ? (raw.select('SELECT COUNT(*) AS cnt FROM daily_records;').first['cnt']
+                  as num)
+              .toInt()
+          : 0;
+      final int weightCount = replaceWeightLogs
+          ? (raw.select('SELECT COUNT(*) AS cnt FROM weight_logs;').first['cnt']
+                  as num)
+              .toInt()
+          : 0;
+      final int signalCount = replaceCycleSignals
+          ? (raw.select('SELECT COUNT(*) AS cnt FROM cycle_signals;').first['cnt']
+                  as num)
+              .toInt()
+          : 0;
+      return (
+        dailyCount: dailyCount,
+        weightCount: weightCount,
+        signalCount: signalCount,
+      );
     });
   }
 
@@ -692,6 +1134,76 @@ final class BackupService implements BackupRepository {
     return out;
   }
 
+  static void _validateImportYearBound(
+    CalendarDate date, {
+    required CalendarDate today,
+    required String field,
+    required bool allowNextYear,
+  }) {
+    final maxYear = allowNextYear ? today.year + 1 : today.year;
+    if (date.year < minImportYear || date.year > maxYear) {
+      throw DomainError(
+        code: DomainErrorCode.invalidImport,
+        message:
+            '$field year (${date.year}) must be within [$minImportYear, $maxYear].',
+        field: field,
+      );
+    }
+  }
+
+  static void _checkNoOverlappingCycles(List<_ValidatedImportCycle> cycles) {
+    if (cycles.length < 2) {
+      return;
+    }
+    final sorted = List<_ValidatedImportCycle>.of(cycles)
+      ..sort((_ValidatedImportCycle a, _ValidatedImportCycle b) {
+        final cmp = a.periodStart.compareTo(b.periodStart);
+        if (cmp != 0) {
+          return cmp;
+        }
+        final endA = a.periodEnd ?? a.periodStart;
+        final endB = b.periodEnd ?? b.periodStart;
+        return endA.compareTo(endB);
+      });
+    for (var i = 1; i < sorted.length; i++) {
+      final prev = sorted[i - 1];
+      final curr = sorted[i];
+      if (curr.periodStart == prev.periodStart) {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message:
+              'Duplicate cycle period_start ${curr.periodStart.toIso()}.',
+          field: 'period_start',
+        );
+      }
+      final prevEnd = prev.periodEnd ?? prev.periodStart;
+      if (curr.periodStart <= prevEnd) {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message:
+              'Cycle ${curr.periodStart.toIso()} overlaps previous cycle '
+              '(${prev.periodStart.toIso()}..${prevEnd.toIso()}).',
+          field: 'period_start',
+        );
+      }
+    }
+  }
+
+  static void _rejectForbiddenPrivacyKeys(
+    Map<String, Object?> row,
+    String field,
+  ) {
+    for (final key in row.keys) {
+      if (_forbiddenPrivacyKeys.contains(key.toLowerCase())) {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message: '$field must not contain disallowed key "$key".',
+          field: field,
+        );
+      }
+    }
+  }
+
   static List<_ValidatedImportCycle> _validateImportedCycles(
     List<Map<String, Object?>> rows, {
     required CalendarDate today,
@@ -703,10 +1215,24 @@ final class BackupService implements BackupRepository {
         row['period_start'],
         'cycles[].period_start',
       );
+      _validateImportYearBound(
+        start,
+        today: today,
+        field: 'period_start',
+        allowNextYear: false,
+      );
       final end = _optionalImportDate(
         row['period_end'],
         'cycles[].period_end',
       );
+      if (end != null) {
+        _validateImportYearBound(
+          end,
+          today: today,
+          field: 'period_end',
+          allowNextYear: false,
+        );
+      }
       if (start > today) {
         throw DomainError(
           code: DomainErrorCode.invalidImport,
@@ -819,6 +1345,7 @@ final class BackupService implements BackupRepository {
 
   static List<_ValidatedImportPrediction> _validateImportedPredictions(
     List<Map<String, Object?>> rows, {
+    required CalendarDate today,
     required String fallbackCreatedAt,
   }) {
     final out = <_ValidatedImportPrediction>[];
@@ -835,6 +1362,24 @@ final class BackupService implements BackupRepository {
       final upper = _requireImportDate(
         row['predicted_start_upper'],
         'predictions[].predicted_start_upper',
+      );
+      _validateImportYearBound(
+        predicted,
+        today: today,
+        field: 'predicted_date',
+        allowNextYear: true,
+      );
+      _validateImportYearBound(
+        lower,
+        today: today,
+        field: 'predicted_start_lower',
+        allowNextYear: true,
+      );
+      _validateImportYearBound(
+        upper,
+        today: today,
+        field: 'predicted_start_upper',
+        allowNextYear: true,
       );
       if (lower > predicted || predicted > upper) {
         throw DomainError(
@@ -867,8 +1412,47 @@ final class BackupService implements BackupRepository {
         row['actual_date'],
         'predictions[].actual_date',
       );
+      if (actual != null) {
+        _validateImportYearBound(
+          actual,
+          today: today,
+          field: 'actual_date',
+          allowNextYear: false,
+        );
+        if (actual > today) {
+          throw DomainError(
+            code: DomainErrorCode.invalidImport,
+            message:
+                'Prediction ${predicted.toIso()} actual_date '
+                '(${actual.toIso()}) cannot be after today (${today.toIso()}).',
+            field: 'actual_date',
+          );
+        }
+      }
       final rawErr = row['error_days'];
-      final int? errorDays = rawErr is int ? rawErr : null;
+      final int? errorDays;
+      if (rawErr == null) {
+        errorDays = null;
+      } else if (rawErr is int && rawErr >= 0 && rawErr <= 3660) {
+        if (actual == null) {
+          throw DomainError(
+            code: DomainErrorCode.invalidImport,
+            message:
+                'Prediction ${predicted.toIso()} error_days must be null when '
+                'actual_date is null.',
+            field: 'error_days',
+          );
+        }
+        errorDays = rawErr;
+      } else {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message:
+              'Prediction ${predicted.toIso()} error_days must be null or a '
+              'non-negative integer.',
+          field: 'error_days',
+        );
+      }
       final createdAt = _validateCreatedAt(
         row['created_at'],
         fallbackCreatedAt,
@@ -911,6 +1495,12 @@ final class BackupService implements BackupRepository {
       final recordDate = _requireImportDate(
         row['record_date'],
         'daily_records[].record_date',
+      );
+      _validateImportYearBound(
+        recordDate,
+        today: today,
+        field: 'record_date',
+        allowNextYear: false,
       );
       if (recordDate > today) {
         throw DomainError(
@@ -1062,8 +1652,15 @@ final class BackupService implements BackupRepository {
     String fallback,
     String subject,
   ) {
-    if (raw is! String || raw.isEmpty) {
+    if (raw == null || (raw is String && raw.isEmpty)) {
       return fallback;
+    }
+    if (raw is! String) {
+      throw DomainError(
+        code: DomainErrorCode.invalidImport,
+        message: '$subject created_at must be a string or null.',
+        field: 'created_at',
+      );
     }
     if (raw.length > _maxCreatedAtLength) {
       throw DomainError(
@@ -1082,7 +1679,17 @@ final class BackupService implements BackupRepository {
         );
       }
     }
-    return raw;
+    final epochSec = PredictionActualBackfill.tryParseUtcEpochSeconds(raw);
+    if (epochSec == null) {
+      throw DomainError(
+        code: DomainErrorCode.invalidImport,
+        message: '$subject created_at is not a valid ISO-8601/SQLite timestamp.',
+        field: 'created_at',
+      );
+    }
+    return PyMath.formatSqliteUtc(
+      DateTime.fromMillisecondsSinceEpoch(epochSec * 1000, isUtc: true),
+    );
   }
 
   static List<Cycle> _readAllCyclesAscSync(Database raw) {
@@ -1192,16 +1799,11 @@ final class BackupService implements BackupRepository {
     };
   }
 
-  static _ParsedV2Extras _parseAndValidateV2Extras(
-    String rawJson, {
+  static _ParsedV2Extras _validateV2ExtrasMap(
+    Map<String, Object?> decoded, {
     required CalendarDate today,
     required String fallbackCreatedAt,
   }) {
-    final decoded = jsonDecode(rawJson);
-    if (decoded is! Map<String, Object?>) {
-      return const _ParsedV2Extras();
-    }
-
     List<WeightLog>? weightLogs;
     if (decoded.containsKey('weight_logs')) {
       final rawWeights = decoded['weight_logs'];
@@ -1209,6 +1811,15 @@ final class BackupService implements BackupRepository {
         throw const DomainError(
           code: DomainErrorCode.validationError,
           message: 'weight_logs must be a list.',
+          field: 'weight_logs',
+        );
+      }
+      if (rawWeights.length > ImportBodyGate.maxImportWeightLogs) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message:
+              'weight_logs exceeds maximum import count '
+              '(${ImportBodyGate.maxImportWeightLogs}).',
           field: 'weight_logs',
         );
       }
@@ -1221,9 +1832,16 @@ final class BackupService implements BackupRepository {
             field: 'weight_logs',
           );
         }
+        _rejectForbiddenPrivacyKeys(item, 'weight_logs');
         final date = _requireImportDate(
           item['recorded_date'],
           'weight_logs[].recorded_date',
+        );
+        _validateImportYearBound(
+          date,
+          today: today,
+          field: 'weight_logs',
+          allowNextYear: false,
         );
         if (date > today) {
           throw DomainError(
@@ -1271,6 +1889,15 @@ final class BackupService implements BackupRepository {
           field: 'cycle_signals',
         );
       }
+      if (rawSignals.length > ImportBodyGate.maxImportCycleSignals) {
+        throw const DomainError(
+          code: DomainErrorCode.validationError,
+          message:
+              'cycle_signals exceeds maximum import count '
+              '(${ImportBodyGate.maxImportCycleSignals}).',
+          field: 'cycle_signals',
+        );
+      }
       final parsed = <CycleSignal>[];
       for (final item in rawSignals) {
         if (item is! Map<String, Object?>) {
@@ -1283,6 +1910,12 @@ final class BackupService implements BackupRepository {
         final date = _requireImportDate(
           item['recorded_date'],
           'cycle_signals[].recorded_date',
+        );
+        _validateImportYearBound(
+          date,
+          today: today,
+          field: 'cycle_signals',
+          allowNextYear: false,
         );
         if (date > today) {
           throw DomainError(
@@ -1313,10 +1946,13 @@ final class BackupService implements BackupRepository {
           );
         }
         final rawText = item['value_text'];
-        if (rawText != null && rawText is! String) {
+        if (rawText != null &&
+            (rawText is! String || rawText.length > _maxSignalValueTextLength)) {
           throw const DomainError(
             code: DomainErrorCode.invalidImport,
-            message: 'cycle_signals[].value_text must be a string or null.',
+            message:
+                'cycle_signals[].value_text must be a string '
+                '<= $_maxSignalValueTextLength chars or null.',
             field: 'cycle_signals',
           );
         }
@@ -1327,6 +1963,32 @@ final class BackupService implements BackupRepository {
           throw const DomainError(
             code: DomainErrorCode.invalidImport,
             message: 'cycle_signals[].sqi must be a finite number or null.',
+            field: 'cycle_signals',
+          );
+        }
+        if (signalType == CycleSignal.typeCervicalMucus &&
+            (valueNum != null || sqi != null)) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'cervical_mucus signals must not include value_num or sqi.',
+            field: 'cycle_signals',
+          );
+        }
+        if ((signalType == CycleSignal.typeTzOffsetMin ||
+                signalType == CycleSignal.typePpgRhr) &&
+            rawText != null) {
+          throw DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: '$signalType signals must not include value_text.',
+            field: 'cycle_signals',
+          );
+        }
+        if (signalType == CycleSignal.typePpgRhr &&
+            valueNum != null &&
+            (valueNum < 0.0 || valueNum > _maxRejectedPpgBpm)) {
+          throw const DomainError(
+            code: DomainErrorCode.invalidImport,
+            message: 'ppg_rhr value_num out of valid bounds.',
             field: 'cycle_signals',
           );
         }
@@ -1384,9 +2046,11 @@ final class BackupService implements BackupRepository {
           field: 'profile_prior',
         );
       }
-      final rawTyp = rawPrior['typical_cycle_days'];
+      _rejectForbiddenPrivacyKeys(rawPrior, 'profile_prior');
+      final hasTypicalCycleDays = rawPrior.containsKey('typical_cycle_days');
       double? typicalDays;
-      if (rawTyp != null) {
+      if (hasTypicalCycleDays && rawPrior['typical_cycle_days'] != null) {
+        final rawTyp = rawPrior['typical_cycle_days'];
         if (rawTyp is! num ||
             !rawTyp.isFinite ||
             rawTyp < VaultProfile.minTypicalCycleDays ||
@@ -1399,9 +2063,10 @@ final class BackupService implements BackupRepository {
         }
         typicalDays = rawTyp.toDouble();
       }
-      final rawReg = rawPrior['self_regularity'];
+      final hasSelfRegularity = rawPrior.containsKey('self_regularity');
       String? selfReg;
-      if (rawReg != null) {
+      if (hasSelfRegularity && rawPrior['self_regularity'] != null) {
+        final rawReg = rawPrior['self_regularity'];
         if (rawReg is! String ||
             !VaultProfile.allowedRegularities.contains(rawReg)) {
           throw const DomainError(
@@ -1412,11 +2077,15 @@ final class BackupService implements BackupRepository {
         }
         selfReg = rawReg;
       }
-      hasProfilePrior = true;
-      profilePrior = _ValidatedProfilePrior(
-        typicalCycleDays: typicalDays,
-        selfRegularity: selfReg,
-      );
+      hasProfilePrior = hasTypicalCycleDays || hasSelfRegularity;
+      profilePrior = hasProfilePrior
+          ? _ValidatedProfilePrior(
+              hasTypicalCycleDays: hasTypicalCycleDays,
+              typicalCycleDays: typicalDays,
+              hasSelfRegularity: hasSelfRegularity,
+              selfRegularity: selfReg,
+            )
+          : null;
     }
 
     return _ParsedV2Extras(
@@ -1471,12 +2140,38 @@ final class _ValidatedImportCycle {
 }
 
 final class _ValidatedProfilePrior {
+  final bool hasTypicalCycleDays;
   final double? typicalCycleDays;
+  final bool hasSelfRegularity;
   final String? selfRegularity;
 
   const _ValidatedProfilePrior({
+    this.hasTypicalCycleDays = false,
     this.typicalCycleDays,
+    this.hasSelfRegularity = false,
     this.selfRegularity,
+  });
+}
+
+final class _ParsedBackupBundle {
+  final List<(int, Map<String, Object?>)> indexedCycleMaps;
+  final List<_ValidatedImportCycle> cycles;
+  final List<_ValidatedImportPrediction> predictions;
+  final List<_ValidatedImportDailyRecord>? dailyRecords;
+  final List<WeightLog>? weightLogs;
+  final List<CycleSignal>? cycleSignals;
+  final bool hasProfilePrior;
+  final _ValidatedProfilePrior? profilePrior;
+
+  const _ParsedBackupBundle({
+    required this.indexedCycleMaps,
+    required this.cycles,
+    required this.predictions,
+    required this.dailyRecords,
+    required this.weightLogs,
+    required this.cycleSignals,
+    required this.hasProfilePrior,
+    required this.profilePrior,
   });
 }
 

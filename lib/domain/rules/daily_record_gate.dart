@@ -13,11 +13,11 @@ import 'package:periodiq/domain/vault/vault_models.dart';
 /// Pure-Dart validation gate and mood-tag codec for daily cycle records.
 ///
 /// Validation order matches `DailyPutGate.kt` / `routes/daily.py` strictly:
-/// 1. Field types, ranges (`1..10`), bidirectional pain invariant, and `moodTags`
-///    -> [DomainErrorCode.validationError].
-/// 2. `day <= today` -> [DomainErrorCode.validationError].
-/// 3. `today - 1 <= day <= today` -> [DomainErrorCode.dailyWindow].
-/// 4. `isPeriodDay(day)` -> [DomainErrorCode.notPeriodDay] (never invoked if
+/// 1. Field types, ranges (`1..10`), bidirectional pain invariant, and `moodTags`,
+///    else [DomainErrorCode.validationError].
+/// 2. `day <= today`, else [DomainErrorCode.validationError].
+/// 3. `today - 1 <= day <= today`, else [DomainErrorCode.dailyWindow].
+/// 4. `isPeriodDay(day)`, else [DomainErrorCode.notPeriodDay] (never invoked if
 ///    steps 1–3 fail).
 abstract final class DailyRecordGate {
   static const int dailyBackfillWindowDays = 2;

@@ -216,12 +216,47 @@ typedef _BCryptCloseAlgDart = int Function(
   int dwFlags,
 );
 
+typedef _GetSystemDirectoryWNative = Uint32 Function(
+  Pointer<Utf16> lpBuffer,
+  Uint32 uSize,
+);
+typedef _GetSystemDirectoryWDart = int Function(
+  Pointer<Utf16> lpBuffer,
+  int uSize,
+);
+
 /// Windows CNG `bcrypt.dll` `BCryptDeriveKeyPBKDF2` engine executed inside
 /// [Isolate.run] to keep UI threads completely unblocked.
 final class WindowsBcryptPbkdf2Engine implements Pbkdf2Engine {
   const WindowsBcryptPbkdf2Engine();
 
   static const int _bcryptAlgHandleHmacFlag = 0x00000008;
+
+  /// Resolves `%SystemRoot%\System32\bcrypt.dll` via Win32 `GetSystemDirectoryW`
+  /// so loading never falls back to the current working directory (`CRV-009`).
+  static String _resolveSystemBcryptPath() {
+    final DynamicLibrary k32 = DynamicLibrary.open('kernel32.dll');
+    final _GetSystemDirectoryWDart getSystemDir = k32
+        .lookupFunction<_GetSystemDirectoryWNative, _GetSystemDirectoryWDart>(
+      'GetSystemDirectoryW',
+    );
+    final int required = getSystemDir(nullptr, 0);
+    if (required == 0) {
+      throw StateError('GetSystemDirectoryW failed to determine System32 path.');
+    }
+    final Pointer<Uint16> buf = calloc<Uint16>(required);
+    try {
+      final int written = getSystemDir(buf.cast<Utf16>(), required);
+      if (written == 0 || written >= required) {
+        throw StateError('GetSystemDirectoryW returned invalid length $written.');
+      }
+      final String systemDir = buf.cast<Utf16>().toDartString(length: written);
+      final String trimmed = systemDir.replaceAll(RegExp(r'[/\\]+$'), '');
+      return '$trimmed\\bcrypt.dll';
+    } finally {
+      calloc.free(buf);
+    }
+  }
 
   @override
   Future<Uint8List> deriveKey({
@@ -237,14 +272,18 @@ final class WindowsBcryptPbkdf2Engine implements Pbkdf2Engine {
       );
     }
     final Uint8List saltCopy = Uint8List.fromList(salt);
-    return Isolate.run<Uint8List>(
-      () => _deriveInIsolate(
-        passphrase: passphrase,
-        salt: saltCopy,
-        iterations: iterations,
-        keyLength: keyLength,
-      ),
-    );
+    try {
+      return await Isolate.run<Uint8List>(
+        () => _deriveInIsolate(
+          passphrase: passphrase,
+          salt: saltCopy,
+          iterations: iterations,
+          keyLength: keyLength,
+        ),
+      );
+    } finally {
+      _zeroBytes(saltCopy);
+    }
   }
 
   static Uint8List _deriveInIsolate({
@@ -253,7 +292,7 @@ final class WindowsBcryptPbkdf2Engine implements Pbkdf2Engine {
     required int iterations,
     required int keyLength,
   }) {
-    final DynamicLibrary bcrypt = DynamicLibrary.open('bcrypt.dll');
+    final DynamicLibrary bcrypt = DynamicLibrary.open(_resolveSystemBcryptPath());
     final _BCryptOpenAlgDart openAlg = bcrypt
         .lookupFunction<_BCryptOpenAlgNative, _BCryptOpenAlgDart>(
       'BCryptOpenAlgorithmProvider',
@@ -268,16 +307,22 @@ final class WindowsBcryptPbkdf2Engine implements Pbkdf2Engine {
     );
 
     final Uint8List passphraseBytes = Uint8List.fromList(utf8.encode(passphrase));
-    final Pointer<Pointer<Void>> phAlg = calloc<Pointer<Void>>();
-    final Pointer<Utf16> algId = 'SHA256'.toNativeUtf16();
     final int nativePassLen =
         passphraseBytes.isEmpty ? 1 : passphraseBytes.length;
     final int nativeSaltLen = salt.isEmpty ? 1 : salt.length;
-    final Pointer<Uint8> pbPassword = calloc<Uint8>(nativePassLen);
-    final Pointer<Uint8> pbSalt = calloc<Uint8>(nativeSaltLen);
-    final Pointer<Uint8> pbDerivedKey = calloc<Uint8>(keyLength);
+    Pointer<Pointer<Void>>? phAlg;
+    Pointer<Utf16>? algId;
+    Pointer<Uint8>? pbPassword;
+    Pointer<Uint8>? pbSalt;
+    Pointer<Uint8>? pbDerivedKey;
 
     try {
+      phAlg = calloc<Pointer<Void>>();
+      algId = 'SHA256'.toNativeUtf16();
+      pbPassword = calloc<Uint8>(nativePassLen);
+      pbSalt = calloc<Uint8>(nativeSaltLen);
+      pbDerivedKey = calloc<Uint8>(keyLength);
+
       if (passphraseBytes.isNotEmpty) {
         pbPassword.asTypedList(passphraseBytes.length).setAll(
               0,
@@ -295,9 +340,10 @@ final class WindowsBcryptPbkdf2Engine implements Pbkdf2Engine {
         _bcryptAlgHandleHmacFlag,
       );
       if (openStatus != 0) {
+        final int unsignedStatus = openStatus & 0xffffffff;
         throw StateError(
           'BCryptOpenAlgorithmProvider failed with NTSTATUS 0x'
-          '${openStatus.toRadixString(16)}.',
+          '${unsignedStatus.toRadixString(16).padLeft(8, '0')}.',
         );
       }
 
@@ -314,26 +360,39 @@ final class WindowsBcryptPbkdf2Engine implements Pbkdf2Engine {
         0,
       );
       if (deriveStatus != 0) {
+        final int unsignedStatus = deriveStatus & 0xffffffff;
         throw StateError(
           'BCryptDeriveKeyPBKDF2 failed with NTSTATUS 0x'
-          '${deriveStatus.toRadixString(16)}.',
+          '${unsignedStatus.toRadixString(16).padLeft(8, '0')}.',
         );
       }
 
       return Uint8List.fromList(pbDerivedKey.asTypedList(keyLength));
     } finally {
       _zeroBytes(passphraseBytes);
-      pbPassword.asTypedList(nativePassLen).fillRange(0, nativePassLen, 0);
-      pbDerivedKey.asTypedList(keyLength).fillRange(0, keyLength, 0);
-      calloc.free(pbPassword);
-      calloc.free(pbSalt);
-      calloc.free(pbDerivedKey);
-      calloc.free(algId);
-      final Pointer<Void> hAlg = phAlg.value;
-      if (hAlg != nullptr) {
-        closeAlg(hAlg, 0);
+      _zeroBytes(salt);
+      if (pbPassword != null) {
+        pbPassword.asTypedList(nativePassLen).fillRange(0, nativePassLen, 0);
+        calloc.free(pbPassword);
       }
-      calloc.free(phAlg);
+      if (pbSalt != null) {
+        pbSalt.asTypedList(nativeSaltLen).fillRange(0, nativeSaltLen, 0);
+        calloc.free(pbSalt);
+      }
+      if (pbDerivedKey != null) {
+        pbDerivedKey.asTypedList(keyLength).fillRange(0, keyLength, 0);
+        calloc.free(pbDerivedKey);
+      }
+      if (algId != null) {
+        calloc.free(algId);
+      }
+      if (phAlg != null) {
+        final Pointer<Void> hAlg = phAlg.value;
+        if (hAlg != nullptr) {
+          closeAlg(hAlg, 0);
+        }
+        calloc.free(phAlg);
+      }
     }
   }
 }

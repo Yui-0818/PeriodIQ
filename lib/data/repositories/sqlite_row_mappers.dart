@@ -110,12 +110,17 @@ abstract final class SqliteRowMappers {
     final rawReg = row.containsKey('self_regularity')
         ? row['self_regularity'] as String?
         : null;
+    final typicalCycleDays = rawTypical is num ? rawTypical.toDouble() : null;
+    VaultProfile.validatePrior(
+      typicalCycleDays: typicalCycleDays,
+      selfRegularity: rawReg,
+    );
     return VaultProfile(
       nickname: (row['nickname'] as String?) ?? '',
       birthday:
           rawBirthday == null ? null : CalendarDate.tryParseStrictIso(rawBirthday),
       weightKg: rawWeight is num ? rawWeight.toDouble() : null,
-      typicalCycleDays: rawTypical is num ? rawTypical.toDouble() : null,
+      typicalCycleDays: typicalCycleDays,
       selfRegularity: rawReg,
       createdAtUtc: row['created_at'] as String?,
     );

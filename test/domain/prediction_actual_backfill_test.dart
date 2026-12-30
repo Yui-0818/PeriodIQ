@@ -217,5 +217,73 @@ void main() {
         isEmpty,
       );
     });
+
+    test('canonicalizes mixed T/space ISO timestamps, offsets, and fractional-second ties (BKR-009)', () {
+      // 2026-01-15T08:00:00Z < 2026-01-15 11:00:00, so anchor must be 2026-01-29 -> actual 2026-02-26 (err=0).
+      final mixedCycles = <BackfillCycleRow>[
+        BackfillCycleRow(
+          periodStart: CalendarDate(2026, 1, 1),
+          createdAtUtc: '2026-01-15 10:00:00',
+        ),
+        BackfillCycleRow(
+          periodStart: CalendarDate(2026, 1, 29),
+          createdAtUtc: '2026-01-15T08:00:00Z',
+        ),
+        BackfillCycleRow(
+          periodStart: CalendarDate(2026, 2, 26),
+          createdAtUtc: '2026-02-26T18:00:00+08:00',
+        ),
+      ];
+      final mixedPred = <BackfillPredictionRow>[
+        BackfillPredictionRow(
+          id: 99,
+          predictedDate: CalendarDate(2026, 2, 26),
+          createdAtUtc: '2026-01-15 11:00:00',
+        ),
+      ];
+      expect(
+        PredictionActualBackfill.plan(
+          cycles: mixedCycles,
+          predictions: mixedPred,
+        ),
+        <BackfillUpdate>[
+          BackfillUpdate(
+            predictionId: 99,
+            actualDate: CalendarDate(2026, 2, 26),
+            errorDays: 0,
+          ),
+        ],
+      );
+
+      // Fractional-second timestamps within the same UTC second trigger sameSecond >= 2 tie guard.
+      final fracTieCycles = <BackfillCycleRow>[
+        BackfillCycleRow(
+          periodStart: CalendarDate(2026, 1, 1),
+          createdAtUtc: '2026-01-15 10:00:00.100Z',
+        ),
+        BackfillCycleRow(
+          periodStart: CalendarDate(2026, 1, 29),
+          createdAtUtc: '2026-01-15T10:00:00.900Z',
+        ),
+        BackfillCycleRow(
+          periodStart: CalendarDate(2026, 2, 26),
+          createdAtUtc: '2026-02-26 10:00:00',
+        ),
+      ];
+      final fracTiePred = <BackfillPredictionRow>[
+        BackfillPredictionRow(
+          id: 100,
+          predictedDate: CalendarDate(2026, 2, 26),
+          createdAtUtc: '2026-01-15 10:00:00',
+        ),
+      ];
+      expect(
+        PredictionActualBackfill.plan(
+          cycles: fracTieCycles,
+          predictions: fracTiePred,
+        ),
+        isEmpty,
+      );
+    });
   });
 }

@@ -20,6 +20,7 @@ import 'package:periodiq/platform/storage/app_storage_paths.dart';
 /// payloads so cold start is never blocked.
 final class JsonUiPrefsRepository implements UiPrefsRepository {
   static const int currentSchemaVersion = 1;
+  static const int maxFileBytes = 64 * 1024;
   static const String defaultFileName = 'ui_prefs.json';
   static const Set<String> allowedLocaleCodes = <String>{
     'zh-CN',
@@ -44,8 +45,16 @@ final class JsonUiPrefsRepository implements UiPrefsRepository {
   Future<UiPrefs> load() async {
     try {
       final locations = await _storagePaths.resolve();
-      final file = File(_joinPath(locations.dataDirPath, _fileName));
+      final String path = _joinPath(locations.dataDirPath, _fileName);
+      if (FileSystemEntity.isLinkSync(path)) {
+        return const UiPrefs();
+      }
+      final file = File(path);
       if (!file.existsSync()) {
+        return const UiPrefs();
+      }
+      final stat = file.statSync();
+      if (stat.type != FileSystemEntityType.file || stat.size > maxFileBytes) {
         return const UiPrefs();
       }
       final raw = file.readAsStringSync();
@@ -62,14 +71,15 @@ final class JsonUiPrefsRepository implements UiPrefsRepository {
       }
 
       final String? themeId = _parseThemeId(decoded);
-      final localeCode = _parseLocaleCode(decoded['locale']);
-      if (themeId == null || !localeCode.valid) {
+      if (themeId == null) {
         return const UiPrefs();
       }
+      // Decouple invalid locale fallback from valid themeId (CRV-014).
+      final localeCode = _parseLocaleCode(decoded['locale']);
 
       return UiPrefs(
         themeId: themeId,
-        localeCode: localeCode.value,
+        localeCode: localeCode.valid ? localeCode.value : null,
       );
     } catch (_) {
       return const UiPrefs();

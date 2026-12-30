@@ -171,7 +171,10 @@ final class CycleBoundaryResult {
       'noopErrorCode: $noopErrorCode, noopKey: $noopKey)';
 }
 
-/// Pure-Dart cycle boundary-editing planner (`win/frontend/js/core/edit.js`).
+/// Strict non-sensitive boundary (never stores health data or secrets).
+/// On overlapping cycles, `covering` selects the earliest `periodStart`;
+/// `pullStart` and `split` may yield `< 7`-day gaps classified downstream by
+/// `CycleDerivedCalculator`.
 abstract final class CycleBoundaryPlanner {
   static const int pullStartWindowDays = 7;
 

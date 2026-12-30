@@ -163,14 +163,16 @@ final class SqliteCycleRepository implements CycleRepository {
     required int id,
     required CalendarDate periodStart,
     CalendarDate? periodEnd,
-    int disruptorFlags = 0,
+    int? disruptorFlags,
     String? note,
     CalendarDate? today,
   }) async {
     final db = _vault.requireOpenDatabase();
     _validateDateOrder(periodStart, periodEnd);
     _validateNotFuture(periodStart, periodEnd, today);
-    _validateDisruptorFlags(disruptorFlags);
+    if (disruptorFlags != null) {
+      _validateDisruptorFlags(disruptorFlags);
+    }
 
     return db.runInTransaction((Database raw) {
       final currentRows = raw.select(
@@ -185,6 +187,7 @@ final class SqliteCycleRepository implements CycleRepository {
         );
       }
       final existing = SqliteRowMappers.cycleFromRow(currentRows.first);
+      final effectiveFlags = disruptorFlags ?? existing.disruptorFlags;
       final others = _readAllCyclesAscSync(raw)
           .where((Cycle c) => c.id != id)
           .toList(growable: false);
@@ -196,7 +199,7 @@ final class SqliteCycleRepository implements CycleRepository {
         <Object?>[
           periodStart.toIso(),
           periodEnd?.toIso(),
-          disruptorFlags,
+          effectiveFlags,
           note,
           id,
         ],
@@ -205,7 +208,8 @@ final class SqliteCycleRepository implements CycleRepository {
       final nowUtc = PyMath.formatSqliteUtc(_clock());
       final derived = _recomputeDerivedAndModelParamsSync(raw, nowUtc);
       final startChanged = existing.periodStart != periodStart;
-      final flagsChanged = existing.disruptorFlags != disruptorFlags;
+      final endChanged = existing.periodEnd != periodEnd;
+      final flagsChanged = existing.disruptorFlags != effectiveFlags;
 
       if (startChanged) {
         _applyBackfillPlanSync(
@@ -217,7 +221,7 @@ final class SqliteCycleRepository implements CycleRepository {
         );
         raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
         _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
-      } else if (flagsChanged) {
+      } else if (flagsChanged || endChanged) {
         raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
         _generateAndInsertPredictionSync(raw, derived, nowUtc, todayOverride: today);
       }
@@ -260,7 +264,7 @@ final class SqliteCycleRepository implements CycleRepository {
   }
 
   @override
-  Future<void> deleteCycle(int id) async {
+  Future<void> deleteCycle(int id, {CalendarDate? today}) async {
     final db = _vault.requireOpenDatabase();
     db.runInTransaction((Database raw) {
       final exists = raw.select(
@@ -283,7 +287,12 @@ final class SqliteCycleRepository implements CycleRepository {
       // unverified rows and regenerate the current prediction.
       raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
       if (derived.isNotEmpty) {
-        _generateAndInsertPredictionSync(raw, derived, nowUtc);
+        _generateAndInsertPredictionSync(
+          raw,
+          derived,
+          nowUtc,
+          todayOverride: today,
+        );
       }
     });
   }
@@ -450,7 +459,15 @@ final class SqliteCycleRepository implements CycleRepository {
         case CycleBoundaryKind.close:
         case CycleBoundaryKind.trimTail:
         case CycleBoundaryKind.extend:
-          break;
+          raw.execute('DELETE FROM predictions WHERE actual_date IS NULL;');
+          if (derived.isNotEmpty) {
+            _generateAndInsertPredictionSync(
+              raw,
+              derived,
+              nowUtc,
+              todayOverride: today,
+            );
+          }
       }
 
       return CycleBoundaryResult(

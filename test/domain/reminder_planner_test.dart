@@ -189,6 +189,11 @@ void main() {
             reason: 'Sensitive term leaked in ($locale, $kind): ${copy.body}',
           );
 
+          final NeutralReminderCopy neutral =
+              NeutralReminderCopy.forLocale(locale, kind, neutralTitle: true);
+          expect(neutral.title.toLowerCase(), isNot(contains('period')));
+          expect(neutral.title.trim(), isNotEmpty);
+
           final Map<String, Object?> wire = NeutralReminderSlot(
             kind: kind,
             triggerEpochMillis: 1700000000000,
@@ -200,6 +205,30 @@ void main() {
           );
         }
       }
+    });
+
+    test('handles stale today across midnight without silently dropping dailyFill (BKR-017)',
+        () {
+      final List<NeutralReminderSlot> slots = ReminderPlanner.plan(
+        settings: const ReminderSettings(
+          enabled: true,
+          advanceEnabled: false,
+          onDayEnabled: false,
+          overdueEnabled: false,
+          dailyFillEnabled: true,
+          dailyFillHour: 21,
+        ),
+        nowLocal: DateTime(2026, 4, 11, 8, 0),
+        today: CalendarDate(2026, 4, 10), // Stale yesterday
+        cycles: const <Cycle>[],
+        currentPrediction: null,
+        hasTodayDailyEntry: true, // Yesterday's entry must not suppress today
+      );
+      expect(slots.length, equals(1));
+      expect(
+        slots.single.triggerEpochMillis,
+        equals(DateTime(2026, 4, 11, 21, 0).millisecondsSinceEpoch),
+      );
     });
   });
 }

@@ -98,7 +98,8 @@ final class SqliteCycleSignalRepository implements CycleSignalRepository {
         'value_text = excluded.value_text, '
         'sqi = excluded.sqi, '
         'accepted = excluded.accepted, '
-        'created_at = excluded.created_at;',
+        'created_at = excluded.created_at '
+        'WHERE excluded.accepted >= cycle_signals.accepted;',
         <Object?>[
           iso,
           checked.signalType,

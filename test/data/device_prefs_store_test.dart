@@ -89,7 +89,7 @@ void main() {
       );
       expect(await store.load(), equals(custom));
 
-      // Verify schema v1 backward compatibility & v2 opt-in + opaque TZ token.
+      // Verify schema v1 backward compatibility & v2 legacy read-only token migration.
       prefsFile().writeAsStringSync(jsonEncode(<String, Object?>{
         'schemaVersion': 1,
         'tiltParallaxEnabled': true,
@@ -101,27 +101,67 @@ void main() {
           JsonDevicePrefsRepository.opaqueCycleStartToken(
         CalendarDate(2026, 12, 1),
       );
-      final DevicePrefs v2 = custom.copyWith(
+      // Pre-existing v4.1.0 schema v2 file can be read once for migration and scrubbed.
+      prefsFile().writeAsStringSync(jsonEncode(<String, Object?>{
+        'schemaVersion': 2,
+        'tiltParallaxEnabled': false,
+        'windowCloseAction': 'tray',
+        'cervicalMucusEnabled': true,
+        'ppgEnabled': true,
+        'lastTzOffsetMin': 480,
+        'dismissedTzPromptCycleStart': opaqueToken,
+      }));
+      expect(await store.readLegacyDismissedTzToken(), equals(opaqueToken));
+      expect(await store.clearLegacyDismissedTzToken(), isTrue);
+      final String scrubbedText = prefsFile().readAsStringSync();
+      expect(scrubbedText, isNot(contains(opaqueToken)));
+      expect(scrubbedText, isNot(contains('dismissedTzPromptCycleStart')));
+      final Map<String, Object?> scrubbedJson =
+          jsonDecode(scrubbedText) as Map<String, Object?>;
+      expect(scrubbedJson['schemaVersion'], equals(3));
+      expect(await store.readLegacyDismissedTzToken(), isNull);
+      expect(await store.clearLegacyDismissedTzToken(), isFalse);
+
+      // New saves (`schemaVersion: 3`) strip BOTH plaintext dates and legacy tz: tokens (`CRV-001`).
+      final DevicePrefs v3Attempt = custom.copyWith(
         cervicalMucusEnabled: true,
         ppgEnabled: true,
         lastTzOffsetMin: 480,
         dismissedTzPromptCycleStart: opaqueToken,
       );
-      await store.save(v2);
+      await store.save(v3Attempt);
       final String rawText = prefsFile().readAsStringSync();
       expect(rawText, isNot(contains('2026-12-01')));
-      expect(rawText, contains(opaqueToken));
-      expect(await store.load(), equals(v2));
+      expect(rawText, isNot(contains(opaqueToken)));
+      expect(rawText, isNot(contains('dismissedTzPromptCycleStart')));
+      final DevicePrefs loadedV3 = await store.load();
+      expect(loadedV3.dismissedTzPromptCycleStart, isNull);
+      expect(loadedV3.lastTzOffsetMin, equals(480));
+      expect(loadedV3.cervicalMucusEnabled, isTrue);
+      expect(loadedV3.ppgEnabled, isTrue);
 
       // Plaintext date passed as dismissedTzPromptCycleStart is stripped before disk write.
       await store.save(
-        v2.copyWith(dismissedTzPromptCycleStart: '2026-12-01'),
+        v3Attempt.copyWith(dismissedTzPromptCycleStart: '2026-12-01'),
       );
       expect(prefsFile().readAsStringSync(), isNot(contains('2026-12-01')));
       expect((await store.load()).dismissedTzPromptCycleStart, isNull);
 
+      // Oversized file (> 64 KiB) falls back to defaults (`CRV-014`).
+      prefsFile().writeAsStringSync(
+        '{"schemaVersion":3,"pad":"${'x' * (JsonDevicePrefsRepository.maxPrefsFileBytes + 16)}"}',
+      );
+      expect(await store.load(), equals(const DevicePrefs()));
+
+      // reset() clears device_prefs.json and stray atomic temp files (`CRV-014`).
+      final File strayLegacyTmp = File('${prefsFile().path}.tmp')
+        ..writeAsBytesSync(<int>[1, 2, 3], flush: true);
+      final File strayRandTmp = File('${prefsFile().path}.0123456789abcdef.tmp')
+        ..writeAsBytesSync(<int>[4, 5, 6], flush: true);
       await store.reset();
       expect(prefsFile().existsSync(), isFalse);
+      expect(strayLegacyTmp.existsSync(), isFalse);
+      expect(strayRandTmp.existsSync(), isFalse);
       expect(await store.load(), equals(const DevicePrefs()));
     });
   });

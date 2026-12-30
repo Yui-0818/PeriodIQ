@@ -169,23 +169,31 @@ final class SqlitePredictionRepository implements PredictionRepository {
     return _readLatestPredictionSync(db.rawDb);
   }
 
+  static const int maxListPredictionsLimit = 500;
+
   @override
   Future<List<Prediction>> listPredictions({int limit = 50}) async {
+    if (limit <= 0) {
+      return const <Prediction>[];
+    }
+    final safeLimit =
+        limit > maxListPredictionsLimit ? maxListPredictionsLimit : limit;
     final db = _vault.requireOpenDatabase();
     final rows = db.rawDb.select(
       'SELECT * FROM predictions ORDER BY created_at DESC, id DESC LIMIT ?;',
-      <Object?>[limit],
+      <Object?>[safeLimit],
     );
     return rows.map(SqliteRowMappers.predictionFromRow).toList(growable: false);
   }
 
-  /// UI single prediction source (`predicted_date > today && actual_date IS NULL`).
+  /// UI single prediction source (`predicted_start_lower > today && actual_date IS NULL`,
+  /// matching `V4-I03` `start > TODAY` and `state.js` `w.s > todayN`).
   @override
   Future<Prediction?> getCurrentFutureWindow(CalendarDate today) async {
     final db = _vault.requireOpenDatabase();
     final rows = db.rawDb.select(
       'SELECT * FROM predictions '
-      'WHERE actual_date IS NULL AND predicted_date > ? '
+      'WHERE actual_date IS NULL AND predicted_start_lower > ? '
       'ORDER BY created_at DESC, id DESC LIMIT 1;',
       <Object?>[today.toIso()],
     );

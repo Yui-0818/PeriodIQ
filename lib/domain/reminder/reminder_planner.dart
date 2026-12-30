@@ -33,13 +33,22 @@ abstract final class ReminderPlanner {
       return const <NeutralReminderSlot>[];
     }
 
+    final CalendarDate nowLocalDate =
+        CalendarDate(nowLocal.year, nowLocal.month, nowLocal.day);
+    // Avoid silently dropping `dailyFill` when `today` lags behind `nowLocal`
+    // across a midnight rollover (`BKR-017`).
+    final CalendarDate effectiveToday =
+        nowLocalDate > today ? nowLocalDate : today;
+    final bool effectiveHasTodayEntry =
+        effectiveToday == today ? hasTodayDailyEntry : false;
+
     final List<NeutralReminderSlot> slots = <NeutralReminderSlot>[];
     final int cycleHour = settings.clampedCycleNotifyHour;
     final int dailyHour = settings.clampedDailyFillHour;
 
     if (currentPrediction != null &&
         !_isCycleArrivedOrActive(
-          today: today,
+          today: effectiveToday,
           cycles: cycles,
           prediction: currentPrediction,
         )) {
@@ -87,11 +96,11 @@ abstract final class ReminderPlanner {
 
     if (settings.dailyFillEnabled) {
       final DateTime todayCandidate =
-          DateTime(today.year, today.month, today.day, dailyHour, 0, 0);
+          _resolveLocalWallClock(effectiveToday, dailyHour);
       final CalendarDate dailyDate =
-          (hasTodayDailyEntry || !todayCandidate.isAfter(nowLocal))
-              ? today.plusDays(1)
-              : today;
+          (effectiveHasTodayEntry || !todayCandidate.isAfter(nowLocal))
+              ? effectiveToday.plusDays(1)
+              : effectiveToday;
       _addIfFuture(
         slots: slots,
         kind: ReminderKind.dailyFill,
@@ -106,6 +115,27 @@ abstract final class ReminderPlanner {
           a.triggerEpochMillis.compareTo(b.triggerEpochMillis),
     );
     return List<NeutralReminderSlot>.unmodifiable(slots);
+  }
+
+  /// Resolves a local wall-clock instant deterministically across DST gaps and
+  /// folds (`BKR-017`). If `DateTime(y, m, d, hour)` falls inside a DST
+  /// spring-forward gap and shifts away from [hour], steps forward to the
+  /// first valid instant at or after the gap (never backward into `hour - 1`).
+  static DateTime _resolveLocalWallClock(CalendarDate date, int hour) {
+    final DateTime candidate = DateTime(date.year, date.month, date.day, hour);
+    if (candidate.year == date.year &&
+        candidate.month == date.month &&
+        candidate.day == date.day &&
+        candidate.hour == hour) {
+      return candidate;
+    }
+    // Spring-forward gap: advance past the skipped hour deterministically.
+    final DateTime nextHour =
+        DateTime(date.year, date.month, date.day, hour + 1);
+    if (nextHour.isAfter(candidate)) {
+      return nextHour;
+    }
+    return candidate;
   }
 
   static bool _isCycleArrivedOrActive({
@@ -141,7 +171,7 @@ abstract final class ReminderPlanner {
     required int hour,
     required DateTime nowLocal,
   }) {
-    final DateTime trigger = DateTime(date.year, date.month, date.day, hour);
+    final DateTime trigger = _resolveLocalWallClock(date, hour);
     if (trigger.isAfter(nowLocal)) {
       slots.add(
         NeutralReminderSlot(

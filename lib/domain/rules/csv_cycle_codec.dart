@@ -12,10 +12,12 @@ import 'package:periodiq/domain/vault/vault_models.dart';
 final class CsvCycleImportResult {
   final List<Cycle> cycles;
   final List<DailyRecord> dailyRecords;
+  final bool isSevenColumn;
 
   const CsvCycleImportResult({
     required this.cycles,
     this.dailyRecords = const <DailyRecord>[],
+    this.isSevenColumn = false,
   });
 }
 
@@ -29,6 +31,9 @@ abstract final class CsvCycleCodec {
   static const String header7Col =
       'record_date,period_start,period_end,pain_present,pain_level,'
       'flow_level,mood_level';
+  static const int maxColumns = 64;
+  static const int maxFieldLength = 4096;
+  static const int maxOpenCycleExpansionDays = 3660;
 
   static const String _bom = '\uFEFF';
   static final RegExp _csvDateRegex =
@@ -43,9 +48,12 @@ abstract final class CsvCycleCodec {
     if (match == null) {
       return null;
     }
-    final year = int.parse(match.group(1)!);
-    final month = int.parse(match.group(2)!);
-    final day = int.parse(match.group(3)!);
+    final year = int.tryParse(match.group(1)!);
+    final month = int.tryParse(match.group(2)!);
+    final day = int.tryParse(match.group(3)!);
+    if (year == null || month == null || day == null) {
+      return null;
+    }
     if (year < CalendarDate.minYear ||
         year > CalendarDate.maxYear ||
         month < 1 ||
@@ -129,9 +137,32 @@ abstract final class CsvCycleCodec {
     };
 
     final lines = <String>[header7Col];
+    CalendarDate? prevOccupiedEnd;
     for (final cycle in sortedCycles) {
+      if (cycle.periodStart > today) {
+        continue;
+      }
       final end = cycle.periodEnd;
-      final last = end ?? today;
+      if (prevOccupiedEnd != null && cycle.periodStart <= prevOccupiedEnd) {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message:
+              'Cannot export overlapping cycles as 7-column CSV at '
+              '${cycle.periodStart.toIso()}.',
+          field: 'period_start',
+        );
+      }
+      final rawLast = end ?? today;
+      final last = rawLast > today ? today : rawLast;
+      if (cycle.periodStart.daysUntil(last) > maxOpenCycleExpansionDays) {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message:
+              'Cycle ${cycle.periodStart.toIso()} expansion exceeds '
+              '$maxOpenCycleExpansionDays days.',
+          field: 'period_start',
+        );
+      }
       for (var d = cycle.periodStart; d <= last; d = d.plusDays(1)) {
         final record = dailyByDate[d];
         final cells = <String>[
@@ -147,22 +178,38 @@ abstract final class CsvCycleCodec {
         ];
         lines.add(cells.map(escapeCell).join(','));
       }
+      prevOccupiedEnd = last;
     }
 
     final body = lines.join('\r\n');
     return includeBom ? '$_bom$body' : body;
   }
 
-  /// Applies RFC 4180 quoting when a cell contains `,`, `"`, `\r`, or `\n`.
+  /// Applies formula-injection neutralization and RFC 4180 quoting when a cell
+  /// contains `,`, `"`, `\r`, or `\n`.
   static String escapeCell(String value) {
-    if (!value.contains(',') &&
-        !value.contains('"') &&
-        !value.contains('\r') &&
-        !value.contains('\n')) {
-      return value;
+    final safe = _startsWithFormulaPrefix(value) ? "'$value" : value;
+    if (!safe.contains(',') &&
+        !safe.contains('"') &&
+        !safe.contains('\r') &&
+        !safe.contains('\n')) {
+      return safe;
     }
-    final escaped = value.replaceAll('"', '""');
+    final escaped = safe.replaceAll('"', '""');
     return '"$escaped"';
+  }
+
+  static bool _startsWithFormulaPrefix(String value) {
+    if (value.isEmpty) {
+      return false;
+    }
+    final first = value.codeUnitAt(0);
+    return first == 0x3D || // '='
+        first == 0x2B || // '+'
+        first == 0x2D || // '-'
+        first == 0x40 || // '@'
+        first == 0x09 || // '\t'
+        first == 0x0D; // '\r'
   }
 
   static CsvCycleImportResult _parseSevenColumn(
@@ -355,6 +402,7 @@ abstract final class CsvCycleCodec {
     return CsvCycleImportResult(
       cycles: List<Cycle>.unmodifiable(cycles),
       dailyRecords: List<DailyRecord>.unmodifiable(dailyRecords),
+      isSevenColumn: true,
     );
   }
 
@@ -441,8 +489,8 @@ abstract final class CsvCycleCodec {
         field: field,
       );
     }
-    final parsed = int.parse(raw);
-    if (parsed < 1 || parsed > 10) {
+    final parsed = int.tryParse(raw);
+    if (parsed == null || parsed < 1 || parsed > 10) {
       throw DomainError(
         code: DomainErrorCode.invalidImport,
         message: 'Line $lineNumber: $field must be in 1..10.',
@@ -459,27 +507,88 @@ abstract final class CsvCycleCodec {
     final currentCells = <String>[];
     final fieldBuffer = StringBuffer();
     var inQuotes = false;
+    var afterClosingQuote = false;
     var atFieldStart = true;
     var rowStartLine = 1;
     var line = 1;
+
+    void pushCell() {
+      if (currentCells.length >= maxColumns) {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message: 'Line $rowStartLine: CSV row exceeds $maxColumns columns.',
+          field: 'csv',
+        );
+      }
+      currentCells.add(fieldBuffer.toString().trim());
+      fieldBuffer.clear();
+      atFieldStart = true;
+      afterClosingQuote = false;
+    }
 
     for (var i = 0; i < text.length; i++) {
       final ch = text[i];
       if (inQuotes) {
         if (ch == '"') {
           if (i + 1 < text.length && text[i + 1] == '"') {
+            if (fieldBuffer.length >= maxFieldLength) {
+              throw DomainError(
+                code: DomainErrorCode.invalidImport,
+                message:
+                    'Line $rowStartLine: CSV field exceeds $maxFieldLength characters.',
+                field: 'csv',
+              );
+            }
             fieldBuffer.write('"');
             i++;
           } else {
             inQuotes = false;
+            afterClosingQuote = true;
           }
         } else {
           if (ch == '\n') {
             line++;
           }
+          if (fieldBuffer.length >= maxFieldLength) {
+            throw DomainError(
+              code: DomainErrorCode.invalidImport,
+              message:
+                  'Line $rowStartLine: CSV field exceeds $maxFieldLength characters.',
+              field: 'csv',
+            );
+          }
           fieldBuffer.write(ch);
         }
         continue;
+      }
+
+      if (afterClosingQuote) {
+        if (ch == ' ' || ch == '\t') {
+          continue;
+        }
+        if (ch == ',') {
+          pushCell();
+          continue;
+        }
+        if (ch == '\r' || ch == '\n') {
+          if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') {
+            i++;
+          }
+          pushCell();
+          rows.add(
+            (lineNumber: rowStartLine, cells: List<String>.of(currentCells)),
+          );
+          currentCells.clear();
+          line++;
+          rowStartLine = line;
+          continue;
+        }
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message:
+              'Line $rowStartLine: unexpected character "$ch" after closing quote.',
+          field: 'csv',
+        );
       }
 
       if (atFieldStart && ch == '"') {
@@ -489,17 +598,43 @@ abstract final class CsvCycleCodec {
       }
 
       if (atFieldStart && (ch == ' ' || ch == '\t')) {
-        // Defer leading whitespace only unless the cell turns out unquoted.
-        final lookahead = _peekNonSpace(text, i);
-        if (lookahead == '"') {
+        // Single O(n) forward skip across leading spaces/tabs (BKR-003).
+        var j = i;
+        while (j < text.length) {
+          final ws = text.codeUnitAt(j);
+          if (ws != 0x20 && ws != 0x09) {
+            break;
+          }
+          j++;
+        }
+        if (j < text.length && text.codeUnitAt(j) == 0x22) {
+          i = j - 1;
           continue;
         }
+        if (j < text.length) {
+          final next = text.codeUnitAt(j);
+          if (next == 0x2C || next == 0x0D || next == 0x0A) {
+            i = j - 1;
+            continue;
+          }
+        }
+        final wsLen = j - i;
+        if (fieldBuffer.length + wsLen > maxFieldLength) {
+          throw DomainError(
+            code: DomainErrorCode.invalidImport,
+            message:
+                'Line $rowStartLine: CSV field exceeds $maxFieldLength characters.',
+            field: 'csv',
+          );
+        }
+        fieldBuffer.write(text.substring(i, j));
+        atFieldStart = false;
+        i = j - 1;
+        continue;
       }
 
       if (ch == ',') {
-        currentCells.add(fieldBuffer.toString().trim());
-        fieldBuffer.clear();
-        atFieldStart = true;
+        pushCell();
         continue;
       }
 
@@ -507,16 +642,24 @@ abstract final class CsvCycleCodec {
         if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') {
           i++;
         }
-        currentCells.add(fieldBuffer.toString().trim());
-        fieldBuffer.clear();
-        rows.add((lineNumber: rowStartLine, cells: List<String>.of(currentCells)));
+        pushCell();
+        rows.add(
+          (lineNumber: rowStartLine, cells: List<String>.of(currentCells)),
+        );
         currentCells.clear();
         line++;
         rowStartLine = line;
-        atFieldStart = true;
         continue;
       }
 
+      if (fieldBuffer.length >= maxFieldLength) {
+        throw DomainError(
+          code: DomainErrorCode.invalidImport,
+          message:
+              'Line $rowStartLine: CSV field exceeds $maxFieldLength characters.',
+          field: 'csv',
+        );
+      }
       fieldBuffer.write(ch);
       atFieldStart = false;
     }
@@ -529,22 +672,12 @@ abstract final class CsvCycleCodec {
       );
     }
 
-    if (fieldBuffer.isNotEmpty || currentCells.isNotEmpty) {
-      currentCells.add(fieldBuffer.toString().trim());
+    if (fieldBuffer.isNotEmpty || currentCells.isNotEmpty || afterClosingQuote) {
+      pushCell();
       rows.add((lineNumber: rowStartLine, cells: List<String>.of(currentCells)));
     }
 
     return rows;
-  }
-
-  static String? _peekNonSpace(String text, int start) {
-    for (var i = start; i < text.length; i++) {
-      final ch = text[i];
-      if (ch != ' ' && ch != '\t') {
-        return ch;
-      }
-    }
-    return null;
   }
 }
 

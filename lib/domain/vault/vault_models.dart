@@ -33,15 +33,28 @@ abstract final class ThemeIds {
 
   static final RegExp validSlugPattern = RegExp(r'^[a-z0-9_-]{1,32}$');
 
+  static const Set<String> _reservedObjectKeys = <String>{
+    '__proto__',
+    'constructor',
+    'prototype',
+    'tostring',
+    'valueof',
+    'hasownproperty',
+    'isprototypeof',
+    'propertyisenumerable',
+    'tolocalestring',
+    'toprimitive',
+  };
+
   /// Normalizes legacy (`'dark'`, `'light'`, `'system'`) or open lowercase slug
-  /// theme IDs (`^[a-z0-9_-]{1,32}$`), returning `null` if [raw] is null,
-  /// empty, or invalid.
+  /// theme IDs (`^[a-z0-9_-]{1,32}$`), rejecting reserved JS prototype keys
+  /// (`CRV-012`), and returning `null` if [raw] is null, empty, or invalid.
   static String? tryNormalizeThemeId(String? raw) {
     if (raw == null) {
       return null;
     }
     final String trimmed = raw.trim();
-    if (trimmed.isEmpty) {
+    if (trimmed.isEmpty || _reservedObjectKeys.contains(trimmed.toLowerCase())) {
       return null;
     }
     return switch (trimmed) {
@@ -227,17 +240,16 @@ final class NoPassphraseRiskAck {
     return normalized == canonical.toLowerCase();
   }
 
-  /// Returns `true` when [acknowledgedPhrase] matches
-  /// [requiredConfirmationPhrase] or any canonical localized phrase via
-  /// [matchesLocalizedPhrase], or when [acknowledgedPhrase] is blank and
-  /// [understoodLocalDiskExposure] is `true`.
+  /// Returns `true` when BOTH [understoodLocalDiskExposure] is `true` AND
+  /// [acknowledgedPhrase] matches a canonical localized confirmation phrase
+  /// (`CRV-005`). Blank-phrase bypass and legacy English fallback token are
+  /// rejected.
   bool get isValid {
-    final trimmed = acknowledgedPhrase.trim();
-    if (trimmed.isEmpty) {
-      return understoodLocalDiskExposure;
+    if (!understoodLocalDiskExposure) {
+      return false;
     }
-    if (trimmed == requiredConfirmationPhrase) {
-      return true;
+    if (acknowledgedPhrase.trim().isEmpty) {
+      return false;
     }
     return localizedConfirmationPhrases.keys.any(
       (String localeCode) => matchesLocalizedPhrase(
@@ -247,14 +259,30 @@ final class NoPassphraseRiskAck {
     );
   }
 
-  /// Throws [DomainErrorCode.riskAckRequired] if [isValid] is `false`.
-  void ensureValid() {
-    if (!isValid) {
+  /// Strict single-locale dual-factor validation (`CRV-005`): requires BOTH
+  /// [understoodLocalDiskExposure] == `true` AND exact match against
+  /// [localeCode]'s canonical phrase (no cross-locale fallback).
+  bool isValidForLocale(String localeCode) {
+    if (!understoodLocalDiskExposure) {
+      return false;
+    }
+    return matchesLocalizedPhrase(
+      input: acknowledgedPhrase,
+      localeCode: localeCode,
+    );
+  }
+
+  /// Throws [DomainErrorCode.riskAckRequired] if dual-factor acknowledgement
+  /// is incomplete or mismatched (scoped to [localeCode] when provided).
+  void ensureValid({String? localeCode}) {
+    final bool valid =
+        localeCode != null ? isValidForLocale(localeCode) : isValid;
+    if (!valid) {
       throw const DomainError(
         code: DomainErrorCode.riskAckRequired,
         message:
-            'Explicit risk acknowledgement is required before enabling '
-            'no-passphrase view.',
+            'Explicit dual-factor risk acknowledgement is required before '
+            'enabling no-passphrase view.',
         field: 'risk_ack',
       );
     }
@@ -320,8 +348,8 @@ final class LegacyUserCandidate {
 
   @override
   String toString() =>
-      'LegacyUserCandidate(id: $id, username: $username, nickname: $nickname, '
-      'cycleCount: $cycleCount, journalCount: $journalCount)';
+      'LegacyUserCandidate(id: $id, username: <redacted>, nickname: <redacted>, '
+      'cycleCount: <redacted>, journalCount: <redacted>)';
 }
 
 /// Snapshot of the local vault's current lock, migration, and recovery status.
@@ -362,9 +390,10 @@ final class VaultStatusSnapshot {
   @override
   String toString() =>
       'VaultStatusSnapshot(state: ${state.name}, '
-      'noPassphraseEnabled: $noPassphraseEnabled, nickname: $nickname, '
-      'pendingCorruptionNotice: $pendingCorruptionNotice, '
-      'legacyCandidates: ${legacyCandidates.length})';
+      'noPassphraseEnabled: $noPassphraseEnabled, '
+      'nickname: ${nickname == null ? '<none>' : '<redacted>'}, '
+      'hasCorruptionNotice: ${pendingCorruptionNotice != null}, '
+      'legacyCandidateCount: ${legacyCandidates.length})';
 }
 
 /// Verification summary returned after migrating a v3 account to v4.
@@ -375,6 +404,7 @@ final class LegacyMigrationReport {
   final int dailyRecordsCount;
   final int journalsCount;
   final bool legacyWiped;
+  final int truncatedJournalCount;
 
   const LegacyMigrationReport({
     required this.migratedNickname,
@@ -383,6 +413,7 @@ final class LegacyMigrationReport {
     required this.dailyRecordsCount,
     required this.journalsCount,
     required this.legacyWiped,
+    this.truncatedJournalCount = 0,
   });
 
   @override
@@ -394,7 +425,8 @@ final class LegacyMigrationReport {
           predictionsCount == other.predictionsCount &&
           dailyRecordsCount == other.dailyRecordsCount &&
           journalsCount == other.journalsCount &&
-          legacyWiped == other.legacyWiped;
+          legacyWiped == other.legacyWiped &&
+          truncatedJournalCount == other.truncatedJournalCount;
 
   @override
   int get hashCode => Object.hash(
@@ -404,14 +436,16 @@ final class LegacyMigrationReport {
         dailyRecordsCount,
         journalsCount,
         legacyWiped,
+        truncatedJournalCount,
       );
 
   @override
   String toString() =>
-      'LegacyMigrationReport(migratedNickname: $migratedNickname, '
-      'cyclesCount: $cyclesCount, predictionsCount: $predictionsCount, '
-      'dailyRecordsCount: $dailyRecordsCount, journalsCount: $journalsCount, '
-      'legacyWiped: $legacyWiped)';
+      'LegacyMigrationReport(migratedNickname: <redacted>, '
+      'cyclesCount: <redacted>, predictionsCount: <redacted>, '
+      'dailyRecordsCount: <redacted>, journalsCount: <redacted>, '
+      'legacyWiped: $legacyWiped, '
+      'truncatedJournalCount: $truncatedJournalCount)';
 }
 
 bool _listEquals<T>(List<T> a, List<T> b) {

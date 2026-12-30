@@ -334,6 +334,9 @@ CREATE TABLE daily_journal (
       expect(File('$legacyDbPath-shm').existsSync(), isFalse);
 
       final meta = VaultMetaStore('${dataDir.path}/vault_meta.json').readSync()!;
+      expect(meta.schemaVersion, equals(VaultMeta.currentSchemaVersion));
+      expect(meta.migrationStage, equals(VaultMeta.stageActive));
+      expect(meta.migrationMarkerId, isNotNull);
       expect(meta.migrationPendingLegacyCleanup, isFalse);
       expect(meta.kdfIterations, equals(600000));
 
@@ -467,7 +470,20 @@ CREATE TABLE daily_journal (
       expect(u2.single['nickname'], equals('BobNick'));
       verifyLegacy.close();
 
-      // Now test explicit deleteLegacyDb: true on a fresh v4 directory.
+      // Multi-user wipe without confirmWipeOtherUsers MUST fail closed and preserve app.db (`DBM-001`).
+      for (final f in dataDir.listSync()) {
+        f.deleteSync(recursive: true);
+      }
+      final reportGuard = await migrator.migrateLegacyUser(
+        userId: 2,
+        passphrase: 'user2-pass',
+        cleanupPolicy: LegacyCleanupPolicy.wipeAfterVerified,
+        deleteLegacyDb: true,
+      );
+      expect(reportGuard.legacyWiped, isFalse);
+      expect(File(legacyDbPath).existsSync(), isTrue);
+
+      // Now test explicit deleteLegacyDb: true + confirmWipeOtherUsers: true.
       for (final f in dataDir.listSync()) {
         f.deleteSync(recursive: true);
       }
@@ -476,6 +492,7 @@ CREATE TABLE daily_journal (
         passphrase: 'user2-pass',
         cleanupPolicy: LegacyCleanupPolicy.wipeAfterVerified,
         deleteLegacyDb: true,
+        confirmWipeOtherUsers: true,
       );
       expect(reportWipe.migratedNickname, equals('BobNick'));
       expect(reportWipe.legacyWiped, isTrue);
@@ -531,15 +548,27 @@ CREATE TABLE daily_journal (
       );
       await vault.lock();
 
-      // Seed migrationPendingLegacyCleanup: true and leftover legacy files.
+      // Seed legacy v1 meta with migrationPendingLegacyCleanup: true and leftover legacy files.
       final metaStore = VaultMetaStore('${dataDir.path}/vault_meta.json');
       final meta = metaStore.readSync()!;
       metaStore.writeSync(
-        meta.copyWith(migrationPendingLegacyCleanup: true),
+        VaultMeta(
+          schemaVersion: VaultMeta.legacySchemaVersion,
+          kdfAlgo: meta.kdfAlgo,
+          kdfIterations: meta.kdfIterations,
+          saltBase64: meta.saltBase64,
+          wrappedDekBase64: meta.wrappedDekBase64,
+          dekNonceBase64: meta.dekNonceBase64,
+          dekMacBase64: meta.dekMacBase64,
+          noPassphraseEnabled: meta.noPassphraseEnabled,
+          migrationPendingLegacyCleanup: true,
+        ),
       );
       File(legacyDbPath).writeAsBytesSync(utf8.encode('LEFTOVER_LEGACY_DB'));
       File('$legacyDbPath-wal').writeAsBytesSync(utf8.encode('LEFTOVER_WAL'));
       File('$legacyDbPath-shm').writeAsBytesSync(utf8.encode('LEFTOVER_SHM'));
+      File('$legacyDbPath-journal')
+          .writeAsBytesSync(utf8.encode('LEFTOVER_JOURNAL'));
 
       final migrator = LegacyV3Migrator(
         storagePaths: storagePaths,
@@ -552,6 +581,7 @@ CREATE TABLE daily_journal (
       expect(File(legacyDbPath).existsSync(), isFalse);
       expect(File('$legacyDbPath-wal').existsSync(), isFalse);
       expect(File('$legacyDbPath-shm').existsSync(), isFalse);
+      expect(File('$legacyDbPath-journal').existsSync(), isFalse);
       expect(
         metaStore.readSync()!.migrationPendingLegacyCleanup,
         isFalse,

@@ -252,11 +252,30 @@ final class NeutralReminderCopy {
     required this.body,
   });
 
-  static NeutralReminderCopy forLocale(String localeCode, ReminderKind kind) {
+  /// Returns a fully neutral lock-screen title containing zero app-name clues
+  /// (aligned with M7 `AND-010` / `ReminderStrings.neutralTitle`).
+  static String neutralTitleForLocale(String localeCode) {
     final String normalized = localeCode.trim().toLowerCase();
     if (normalized.startsWith('zh')) {
+      return '日常提醒';
+    }
+    if (normalized.startsWith('es')) {
+      return 'Recordatorio diario';
+    }
+    return 'Daily reminder';
+  }
+
+  static NeutralReminderCopy forLocale(
+    String localeCode,
+    ReminderKind kind, {
+    bool neutralTitle = false,
+  }) {
+    final String normalized = localeCode.trim().toLowerCase();
+    final String resolvedTitle =
+        neutralTitle ? neutralTitleForLocale(localeCode) : 'PeriodIQ';
+    if (normalized.startsWith('zh')) {
       return NeutralReminderCopy(
-        title: 'PeriodIQ',
+        title: resolvedTitle,
         body: switch (kind) {
           ReminderKind.upcoming => '有新的日常计划即将到来',
           ReminderKind.onDay => '今天有一条待确认记录',
@@ -268,7 +287,7 @@ final class NeutralReminderCopy {
     }
     if (normalized.startsWith('es')) {
       return NeutralReminderCopy(
-        title: 'PeriodIQ',
+        title: resolvedTitle,
         body: switch (kind) {
           ReminderKind.upcoming => 'Se acerca un registro programado',
           ReminderKind.onDay => 'Tienes una revisión programada hoy',
@@ -279,7 +298,7 @@ final class NeutralReminderCopy {
       );
     }
     return NeutralReminderCopy(
-      title: 'PeriodIQ',
+      title: resolvedTitle,
       body: switch (kind) {
         ReminderKind.upcoming => 'An upcoming personal note is near',
         ReminderKind.onDay => 'You have a scheduled check-in today',

@@ -94,7 +94,40 @@ void main() {
       expect(lockCalls, 1);
     });
 
-    test('resetToUninitialized resets state, mode, and pausedAt in place', () {
+    test('fails closed on wall-clock rollback and supports monotonic clock (CRV-004)', () {
+      var now = DateTime.utc(2026, 12, 11, 10, 0, 0);
+      var lockCalls = 0;
+      final wallController = VaultLockController(
+        clock: () => now,
+        onLockCallback: () => lockCalls++,
+      );
+      wallController.onUnlocked();
+      wallController.onAppPaused();
+      now = now.subtract(const Duration(seconds: 10));
+      wallController.onAppResumed();
+      expect(wallController.state, VaultState.locked);
+      expect(lockCalls, 1);
+
+      var mono = const Duration(seconds: 100);
+      var monoLocks = 0;
+      final monoController = VaultLockController(
+        monotonicClock: () => mono,
+        onLockCallback: () => monoLocks++,
+      );
+      monoController.onUnlocked();
+      monoController.onAppPaused();
+      mono = const Duration(seconds: 399);
+      monoController.onAppResumed();
+      expect(monoController.state, VaultState.unlocked);
+      expect(monoLocks, 0);
+      monoController.onAppPaused();
+      mono = const Duration(seconds: 699);
+      monoController.onAppResumed();
+      expect(monoController.state, VaultState.locked);
+      expect(monoLocks, 1);
+    });
+
+    test('resetToUninitialized resets state, mode, pausedAt and notifies callback if unlocked', () {
       final now = DateTime.utc(2026, 12, 11, 10, 0, 0);
       var lockCalls = 0;
       final controller = VaultLockController(
@@ -114,12 +147,16 @@ void main() {
       expect(controller.state, VaultState.uninitialized);
       expect(controller.noPassphraseEnabled, isFalse);
       expect(controller.pausedAt, isNull);
-      expect(lockCalls, 0);
+      expect(lockCalls, 1);
+
+      // Resetting while already locked does not fire a redundant callback.
+      controller.resetToUninitialized();
+      expect(lockCalls, 1);
     });
   });
 
   group('NoPassphraseRiskAck', () {
-    test('rejects default/unconfirmed ack with riskAckRequired', () {
+    test('rejects default/unconfirmed and single-factor acks with riskAckRequired (CRV-005)', () {
       const emptyAck = NoPassphraseRiskAck();
       expect(emptyAck.isValid, isFalse);
       expect(
@@ -133,6 +170,22 @@ void main() {
         ),
       );
 
+      const boolOnlyAck = NoPassphraseRiskAck(
+        understoodLocalDiskExposure: true,
+      );
+      expect(boolOnlyAck.isValid, isFalse);
+
+      const phraseOnlyAck = NoPassphraseRiskAck(
+        acknowledgedPhrase: NoPassphraseRiskAck.enConfirmationPhrase,
+      );
+      expect(phraseOnlyAck.isValid, isFalse);
+
+      const legacyTokenAck = NoPassphraseRiskAck(
+        understoodLocalDiskExposure: true,
+        acknowledgedPhrase: NoPassphraseRiskAck.requiredConfirmationPhrase,
+      );
+      expect(legacyTokenAck.isValid, isFalse);
+
       const wrongPhraseAck = NoPassphraseRiskAck(
         understoodLocalDiskExposure: true,
         acknowledgedPhrase: 'wrong phrase',
@@ -140,25 +193,30 @@ void main() {
       expect(wrongPhraseAck.isValid, isFalse);
     });
 
-    test('accepts explicit understoodLocalDiskExposure or exact phrase', () {
-      const checkboxAck = NoPassphraseRiskAck(
+    test('accepts dual-factor ack and rejects cross-locale mismatch', () {
+      const dualEn = NoPassphraseRiskAck(
         understoodLocalDiskExposure: true,
+        acknowledgedPhrase: NoPassphraseRiskAck.enConfirmationPhrase,
       );
-      expect(checkboxAck.isValid, isTrue);
-      expect(checkboxAck.ensureValid, returnsNormally);
-
-      const phraseAck = NoPassphraseRiskAck(
-        acknowledgedPhrase: NoPassphraseRiskAck.requiredConfirmationPhrase,
+      expect(dualEn.isValid, isTrue);
+      expect(() => dualEn.ensureValid(localeCode: 'en'), returnsNormally);
+      expect(
+        () => dualEn.ensureValid(localeCode: 'zh-CN'),
+        throwsA(
+          isA<DomainError>().having(
+            (DomainError e) => e.code,
+            'code',
+            DomainErrorCode.riskAckRequired,
+          ),
+        ),
       );
-      expect(phraseAck.isValid, isTrue);
-      expect(phraseAck.ensureValid, returnsNormally);
 
-      const dualAck = NoPassphraseRiskAck(
+      const dualZh = NoPassphraseRiskAck(
         understoodLocalDiskExposure: true,
-        acknowledgedPhrase: NoPassphraseRiskAck.requiredConfirmationPhrase,
+        acknowledgedPhrase: NoPassphraseRiskAck.zhCnConfirmationPhrase,
       );
-      expect(dualAck.isValid, isTrue);
-      expect(dualAck.ensureValid, returnsNormally);
+      expect(dualZh.isValid, isTrue);
+      expect(() => dualZh.ensureValid(localeCode: 'zh-CN'), returnsNormally);
     });
 
     test('matchesLocalizedPhrase enforces zh-CN exact match and Latin normalization', () {
@@ -247,14 +305,16 @@ void main() {
       );
     });
 
-    test('isValid accepts localized phrases and preserves legacy phrase compatibility', () {
+    test('isValid requires understoodLocalDiskExposure and canonical localized phrase', () {
       for (final phrase in <String>[
-        NoPassphraseRiskAck.requiredConfirmationPhrase,
         NoPassphraseRiskAck.zhCnConfirmationPhrase,
         '  i   understand the PRIVACY risk of disabling passphrase lock ',
         '  ENTIENDO el riesgo de privacidad al desactivar el bloqueo  ',
       ]) {
-        final ack = NoPassphraseRiskAck(acknowledgedPhrase: phrase);
+        final ack = NoPassphraseRiskAck(
+          understoodLocalDiskExposure: true,
+          acknowledgedPhrase: phrase,
+        );
         expect(ack.isValid, isTrue, reason: 'phrase="$phrase"');
         expect(ack.ensureValid, returnsNormally);
       }
@@ -275,7 +335,7 @@ void main() {
   });
 
   group('PassphrasePolicy', () {
-    test('enforces length, non-blank, and non-identical-char rules', () {
+    test('enforces length, non-blank, trim, invisible chars, and weak-pattern rules (CRV-010)', () {
       expect(PassphrasePolicy.minChars, 6);
       expect(PassphrasePolicy.maxChars, 128);
 
@@ -285,6 +345,18 @@ void main() {
         '      ',
         '\t\n  \r',
         '12345',
+        '123456',
+        '654321',
+        'abcdef',
+        'qwerty',
+        'password',
+        '     a',
+        'a     ',
+        '  goodpass',
+        'goodpass  ',
+        'a\u200B\u200B\u200B\u200B\u200B',
+        'good\u200Bpass',
+        'good\u0000pass',
         'aaaaaa',
         '🌙🌙🌙🌙🌙🌙',
         '${'a' * 128}b', // 129 chars
@@ -305,7 +377,7 @@ void main() {
 
       // Valid cases
       for (final good in <String>[
-        '123456',
+        'alpha-passphrase',
         'ab1234',
         '🌙⭐1234', // 6 code points
         '${'a' * 127}b', // 128 code points
