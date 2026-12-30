@@ -1691,6 +1691,12 @@ LRESULT WebView2Window::MessageHandler(HWND hwnd,
         }
         return 0;
       }
+#ifdef PERIODIQ_TEST_ISOLATION
+      if (wparam == 0x5102) {
+        PollSmokeResult();
+        return 0;
+      }
+#endif
       break;
   }
 
@@ -1704,24 +1710,69 @@ void WebView2Window::MaybeRunSmokeChecks() {
     return;
   }
   smoke_done_ = true;
+  smoke_poll_ticks_ = 0;
+  smoke_poll_in_flight_ = false;
 
-  std::shared_ptr<bool> alive = alive_;
-  const wchar_t* probe_js =
-      L"(function(){"
+  // Kick off async DOM + end-to-end vault.setup/lock/unlock verification
+  // (proves sqlite3mc.dll side-by-side loading under SetDefaultDllDirectories,
+  // System32 bcrypt.dll PBKDF2, SQLCipher v4, VaultMeta v2, and SchemaV3).
+  const wchar_t* start_js =
+      L"(async function(){"
       L"var c=document.querySelector('meta[http-equiv=\"Content-Security-Policy\"]');"
-      L"return JSON.stringify({"
+      L"var out={"
       L"origin:location.origin,"
       L"tokenUndefined:(typeof window.__piqBridgeToken==='undefined'),"
       L"hasCspMeta:!!c,"
-      L"hasPiqCore:!!window.PIQCore"
-      L"});"
-      L"})()";
+      L"hasPiqCore:!!window.PIQCore,"
+      L"vaultSetupOk:false,"
+      L"vaultLockOk:false,"
+      L"vaultUnlockOk:false"
+      L"};"
+      L"try{"
+      L"if(window.PIQCore&&typeof window.PIQCore.invoke==='function'){"
+      L"await window.PIQCore.invoke('vault.bootstrap',{});"
+      L"var s=await window.PIQCore.invoke('vault.setup',{nickname:'Luna',passphrase:'Luna#Smoke2026!'});"
+      L"out.vaultSetupOk=!!(s&&s.ok&&s.result&&s.result.vaultState==='unlocked');"
+      L"if(!out.vaultSetupOk&&s&&s.error){out.setupError=s.error.code||String(s.error.message||'');}"
+      L"if(out.vaultSetupOk){"
+      L"var l=await window.PIQCore.invoke('vault.lock',{});"
+      L"out.vaultLockOk=!!(l&&l.ok&&l.result&&l.result.locked===true);"
+      L"var u=await window.PIQCore.invoke('vault.unlock',{passphrase:'Luna#Smoke2026!'});"
+      L"out.vaultUnlockOk=!!(u&&u.ok&&u.result&&u.result.vaultState==='unlocked');"
+      L"if(!out.vaultUnlockOk&&u&&u.error){out.unlockError=u.error.code||String(u.error.message||'');}"
+      L"}"
+      L"}"
+      L"}catch(e){out.exception=String(e&&e.message?e.message:e);}"
+      L"window.__piqSmokeResultJson=JSON.stringify(out);"
+      L"})();";
+
+  const HRESULT hr = webview_->ExecuteScript(start_js, nullptr);
+  if (FAILED(hr)) {
+    FailWebViewInit("smoke_probe_script", hr);
+    return;
+  }
+  ::SetTimer(GetHandle(), 0x5102, 200, nullptr);
+}
+
+void WebView2Window::PollSmokeResult() {
+  if (!webview_ || smoke_poll_in_flight_) {
+    return;
+  }
+  ++smoke_poll_ticks_;
+  if (smoke_poll_ticks_ > 120) {
+    ::KillTimer(GetHandle(), 0x5102);
+    FailWebViewInit("smoke_probe_timeout", E_FAIL);
+    return;
+  }
+  smoke_poll_in_flight_ = true;
+  std::shared_ptr<bool> alive = alive_;
   const HRESULT hr = webview_->ExecuteScript(
-      probe_js,
+      L"window.__piqSmokeResultJson || ''",
       Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
           [this, alive](HRESULT err, LPCWSTR raw_result) -> HRESULT {
             if (!*alive) return S_OK;
-            std::string inner_json = "{}";
+            smoke_poll_in_flight_ = false;
+            std::string inner_json;
             if (SUCCEEDED(err) && raw_result != nullptr) {
               const std::string quoted = piq_win::WideToUtf8Strict(raw_result);
               size_t pos = 0;
@@ -1730,6 +1781,10 @@ void WebView2Window::MaybeRunSmokeChecks() {
                 inner_json = unquoted;
               }
             }
+            if (inner_json.empty()) {
+              return S_OK;
+            }
+            ::KillTimer(GetHandle(), 0x5102);
             const std::string report =
                 "{\"ok\":true"
                 ",\"inPrivate\":" +
@@ -1750,7 +1805,9 @@ void WebView2Window::MaybeRunSmokeChecks() {
           })
           .Get());
   if (FAILED(hr)) {
-    FailWebViewInit("smoke_probe_script", hr);
+    smoke_poll_in_flight_ = false;
+    ::KillTimer(GetHandle(), 0x5102);
+    FailWebViewInit("smoke_poll_script", hr);
   }
 }
 #endif

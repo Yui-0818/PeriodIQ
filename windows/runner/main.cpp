@@ -93,8 +93,30 @@ struct ScopedComApartment {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t* command_line, _In_ int show_command) {
-  // Restrict implicit/dynamic DLL loading to System32 first (SEAM1-003).
-  ::SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+  // Remove CWD from the default DLL search order (SEAM1-003) without calling
+  // SetDefaultDllDirectories(), which makes Dart VM's FFI native-assets loader
+  // (LoadLibraryExW(..., LOAD_WITH_ALTERED_SEARCH_PATH)) fail with Win32
+  // ERROR_INVALID_PARAMETER (87). Linker /DEPENDENTLOADFLAG:0xA00 continues to
+  // restrict load-time dependencies to ApplicationDir | System32.
+  ::SetDllDirectoryW(L"");
+
+  // Pin sqlite3mc.dll strictly to the executable's own directory before the
+  // headless Dart isolate resolves native assets.
+  {
+    wchar_t exe_buf[MAX_PATH]{};
+    const DWORD exe_len = ::GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+    if (exe_len > 0 && exe_len < MAX_PATH) {
+      std::wstring exe_dir(exe_buf, exe_len);
+      const size_t sep = exe_dir.find_last_of(L"\\/");
+      if (sep != std::wstring::npos) {
+        const std::wstring sqlite_path =
+            exe_dir.substr(0, sep + 1) + L"sqlite3mc.dll";
+        (void)::LoadLibraryExW(
+            sqlite_path.c_str(), nullptr,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+      }
+    }
+  }
 
   (void)instance;
   (void)prev;

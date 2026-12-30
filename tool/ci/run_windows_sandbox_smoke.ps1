@@ -108,12 +108,16 @@ function Invoke-IsolatedExe {
 
   $proc = [System.Diagnostics.Process]::Start($psi)
   $activeProcs.Add($proc)
+  $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+  $stderrTask = $proc.StandardError.ReadToEndAsync()
   $finished = $proc.WaitForExit($TimeoutSeconds * 1000)
   if (-not $finished) {
     try { $proc.Kill() } catch {}
     $proc.WaitForExit(5000) | Out-Null
     throw "Isolated smoke process timed out after ${TimeoutSeconds}s: $ExePath"
   }
+  $null = $stdoutTask.GetAwaiter().GetResult()
+  $null = $stderrTask.GetAwaiter().GetResult()
   return $proc.ExitCode
 }
 
@@ -207,10 +211,17 @@ try {
         -not $report.cspHeaderEmitted -or -not $report.bridgeReady -or
         -not $report.dom.tokenUndefined -or -not $report.dom.hasCspMeta -or
         -not $report.dom.hasPiqCore -or
+        -not $report.dom.vaultSetupOk -or -not $report.dom.vaultLockOk -or
+        -not $report.dom.vaultUnlockOk -or
         $report.dom.origin -ne 'https://appassets.periodiq.local') {
       throw ("Layer-B smoke assertions failed: " + ($report | ConvertTo-Json -Compress))
     }
-    Write-Host 'Layer B4 (isolated WebView2 InPrivate + CSP + token deletion): PASS'
+    $smokeDbPath = Join-Path $sandboxDir 'PeriodIQ-v4\data\periodiq_v4.db'
+    $smokeMetaPath = Join-Path $sandboxDir 'PeriodIQ-v4\data\vault_meta.json'
+    if (-not (Test-Path $smokeDbPath -PathType Leaf) -or -not (Test-Path $smokeMetaPath -PathType Leaf)) {
+      throw "Layer-B vault files missing in sandbox (db=$smokeDbPath, meta=$smokeMetaPath)."
+    }
+    Write-Host 'Layer B4 (isolated WebView2 InPrivate + CSP + token deletion + vault.setup/lock/unlock SQLCipher round-trip): PASS'
   }
 
   Write-Host '=== Windows Sandbox Smoke: ALL PASSED ==='

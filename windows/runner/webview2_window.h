@@ -107,6 +107,9 @@ class WebView2Window : public Win32Window {
 
 #ifdef PERIODIQ_TEST_ISOLATION
   void MaybeRunSmokeChecks();
+  void PollSmokeResult();
+  int smoke_poll_ticks_ = 0;
+  bool smoke_poll_in_flight_ = false;
 #endif
 
   static LRESULT CALLBACK DescendantSubclassProc(HWND hwnd,
