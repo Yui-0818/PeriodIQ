@@ -2506,6 +2506,51 @@ function boot_ins(core, PG) {
     rectUntil = state.now + 0.6;
   }
 
+  function scrubLock() {
+    six = [];
+    RG = [];
+    state.CH = [];
+    state.RHR.pts = [];
+    state.rhrMiniKey = '';
+    scrubTraceDrawer();
+    closeRhrPop(true);
+    closeV2Notes(true);
+    if (sixBox) {
+      while (nodes.length) {
+        const dead = nodes.pop();
+        dead.remove();
+      }
+      sixBox.querySelectorAll('.nd').forEach(el => el.remove());
+      sixBox.dataset.stars = '0';
+    }
+    PG.querySelectorAll('#big,#capt,#h1t,#h1s,#h1k,#cet,#cht,#cap,#nxl,#nxt,#mkt,#ntk,#nl1,#nl2,#srct,#rhr-ht,#rhr-strip,#rhr-t1,#rhr-t2,#rhr-cap,#x-trace-body,#ins-v2-notes').forEach(el => {
+      el.textContent = '';
+    });
+    PG.querySelectorAll(
+      '#x-forecast [data-fc=mode], #x-forecast [data-fc=next-date], #x-forecast [data-fc=next-window], #x-forecast [data-fc=confidence], #x-forecast [data-fc=confidence-reason], #x-forecast [data-fc=scored], #x-forecast [data-fc=median-error], #x-forecast [data-fc=hit], #x-forecast [data-fc=status], #x-forecast [data-fc=dots]'
+    ).forEach(el => {
+      el.textContent = '';
+    });
+    ['#chart', '#rhr-chart'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.removeAttribute('aria-label');
+    });
+    [sky, hb, hf, cv, rhrCv, rhrMiniCv].forEach(c => {
+      if (c && c.getContext) {
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, c.width, c.height);
+        }
+      }
+    });
+    if (state.chart && typeof state.chart.resetRhr === 'function') state.chart.resetRhr(true);
+    resetView();
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('ins', scrubLock);
+  }
+
   return {
     size,
     cacheInk,

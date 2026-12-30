@@ -168,7 +168,7 @@ _StressHarness _createBridgeHarness() {
 }
 
 void main() {
-  group('PeriodIQ v4.1.0 Synthetic Stress & Fault Probe Suite', () {
+  group('PeriodIQ v4.1 Synthetic Stress & Fault Probe Suite', () {
     test(
       '60-cycle regime matrix, <1KB state bound, zero NaN/Infinity, and p99 inference latency',
       () {

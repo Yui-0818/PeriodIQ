@@ -107,7 +107,7 @@ _Harness _createHarness({
           .overrideWithValue(const NoopTiltSensorService()),
       ppgCaptureServiceProvider.overrideWithValue(ppgService),
       bundledCalibratorV2JsonProvider.overrideWithValue(calJson),
-      appInfoProvider.overrideWithValue(const FixedAppInfoProvider('4.1.0-test')),
+      appInfoProvider.overrideWithValue(const FixedAppInfoProvider('0.0.1-test')),
     ],
   );
   final BridgeDispatcher dispatcher = BridgeDispatcher(container);
@@ -135,7 +135,7 @@ void main() {
     'ppg.stop',
   ];
 
-  group('v4.1.0 BridgeDispatcher security & multi-signal RPCs', () {
+  group('v4.1 BridgeDispatcher security & multi-signal RPCs', () {
     test('all 10 new RPC methods return UNAUTHORIZED when uninitialized or locked', () async {
       final h = _createHarness();
       addTearDown(h.dispose);

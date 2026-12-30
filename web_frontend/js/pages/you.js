@@ -1995,27 +1995,41 @@ function boot_you(core, PG) {
             },
             onOk: np => {
               if (!np) return { ok: false, message: t('you.cpNeedNew') };
-              return core.api.auth.changePassphrase(cur, np).then(r => {
-                if (r && r.ok) {
-                  if (typeof boot_auth === 'function' && boot_auth.ctl && boot_auth.ctl.notice) {
-                    boot_auth.ctl.notice(t('auth.pwUpdated'));
-                  }
-                  return {
-                    ok: true,
-                    after: () => {
-                      setNoPassUI(false);
-                      say('#prs', t('you.cpDone'));
+              const prevCur = cur;
+              cur = '';
+              return core.api.auth
+                .changePassphrase(prevCur, np)
+                .then(r => {
+                  if (r && r.ok) {
+                    const nextNoPass =
+                      r.data && typeof r.data.noPassphraseEnabled === 'boolean'
+                        ? r.data.noPassphraseEnabled
+                        : !!core.api.auth.state().noPassphraseEnabled;
+                    if (typeof boot_auth === 'function' && boot_auth.ctl && boot_auth.ctl.notice) {
+                      boot_auth.ctl.notice(t('auth.pwUpdated'));
                     }
-                  };
-                }
-                if (r && r.code === 'WRONG_PASSPHRASE') {
-                  return { ok: false, message: t('you.cpWrong'), then: () => changePassphrase(el, t('you.cpRetry')) };
-                }
-                return { ok: false, message: (r && r.message) || core.errors.text('INTERNAL_ERROR') };
-              });
+                    return {
+                      ok: true,
+                      after: () => {
+                        setNoPassUI(nextNoPass);
+                        say('#prs', t('you.cpDone'));
+                      }
+                    };
+                  }
+                  if (r && r.code === 'WRONG_PASSPHRASE') {
+                    return { ok: false, message: t('you.cpWrong'), then: () => changePassphrase(el, t('you.cpRetry')) };
+                  }
+                  return { ok: false, message: (r && r.message) || core.errors.text('INTERNAL_ERROR') };
+                })
+                .finally(() => {
+                  cur = '';
+                });
             }
           })
         };
+      },
+      onNo: () => {
+        cur = '';
       }
     });
   }
@@ -3079,6 +3093,38 @@ function boot_you(core, PG) {
     state.scene.drawAv(state.now, 0);
     skyT = state.now;
     skyOnce = false;
+  }
+
+  function scrubLock() {
+    DB.records = [];
+    customSeed = null;
+    state.avSeed = 0;
+    avDef = true;
+    ['#nm', '#sbt', '#prs', '#nstat', '#nsay', '#exs', '#ims', '#snap-cnt', '#ncnt'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.textContent = '';
+    });
+    ['#nin', '#bday', '#wkg'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.value = '';
+    });
+    ['#sky', '#avc', '#dgc', '#secc', '#air', '#dl1', '#dl2'].forEach(sel => {
+      const c = PG.querySelector(sel);
+      if (c && c.getContext) {
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, c.width, c.height);
+        }
+      }
+    });
+    if (state.transfer && typeof state.transfer.scrubTransferCaches === 'function') {
+      state.transfer.scrubTransferCaches();
+    }
+    resetView();
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('you', scrubLock);
   }
 
   return {

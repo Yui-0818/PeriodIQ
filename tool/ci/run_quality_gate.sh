@@ -62,12 +62,12 @@ run_static() {
 run_security() {
   echo "==> Gate 2 — data, bridge, domain, security contracts"
   "${FLUTTER_CMD[@]}" test test/data/ test/bridge/ test/domain/ test/security/
-  if compgen -G "test/web_runtime/*.test.mjs" >/dev/null; then
-    echo "==> Gate 2C — Node web runtime contracts"
-    node --test test/web_runtime/*.test.mjs
-  else
-    echo "[INFO] Gate 2C web_runtime *.test.mjs pending (activates in M5)."
+  if [[ ! -f "test/web_runtime/critical_chain_web_contracts.test.mjs" ]]; then
+    echo "Missing Gate 2C web contract suite: test/web_runtime/critical_chain_web_contracts.test.mjs" >&2
+    exit 1
   fi
+  echo "==> Gate 2C — Node web runtime contracts"
+  node --test test/web_runtime/*.test.mjs
 }
 
 run_algo() {

@@ -11,6 +11,7 @@ body.piq-shell{--shell-h:44px;--shell-spring:cubic-bezier(.34,1.56,.64,1);--rail
 @media (max-width:879px){body.piq-shell{--rail-w:74px;--rail-ax:37px;--rail-cw:62px;--rail-m:6px;--x-row:54px}}
 body.piq-shell #app{padding-top:var(--shell-h)}
 body.piq-shell #pg-auth .auth-wrap{padding-top:var(--shell-h)}
+body.piq-shell #corrupt-banner{top:calc(var(--shell-h,44px) + max(14px,var(--sai-top,14px)))}
 body.piq-shell #app .page{min-height:calc(100dvh - var(--shell-h));padding-left:var(--rail-w)}
 body.piq-shell #app .page.leaving,body.piq-shell #app .page.entering{top:var(--shell-h);min-height:0}
 body.piq-shell #app .pgi{max-width:var(--x-stage-w);margin-inline:auto}

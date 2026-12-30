@@ -129,7 +129,7 @@ function boot_auth(c) {
   let wipeProgEl = null;
   let wipeTriggered = false;
   let selectedMigId = null;
-  let migDeferCleanup = false;
+  let migDeferCleanup = true;
   let candidatesRequested = false;
   let setupDraft = null;
   let s1Days = null;
@@ -722,7 +722,7 @@ function boot_auth(c) {
       corruptBanner.hidden = false;
       if (corruptBanner.parentElement !== app && app) {
         corruptBanner.style.position = 'fixed';
-        corruptBanner.style.top = 'max(14px, var(--sai-top, 14px))';
+        corruptBanner.style.top = 'calc(var(--shell-h, 0px) + max(14px, var(--sai-top, 14px)))';
         corruptBanner.style.left = '50%';
         corruptBanner.style.transform = 'translateX(-50%)';
         corruptBanner.style.width = 'min(440px, calc(100vw - 28px))';
@@ -818,6 +818,7 @@ function boot_auth(c) {
     pg.classList.toggle('x-busy', b);
     if (goLabel) flick(goLabel, b ? t(btnKey || 'auth.stEnter') : modeActionText(), true);
     target();
+    if (typeof K.syncBackIntercept === 'function') K.syncBackIntercept();
   }
 
   function modeActionText() {
@@ -1071,6 +1072,8 @@ function boot_auth(c) {
       }
       setBusy(false);
       if (!r || !r.ok) {
+        p.value = '';
+        if (passChain) passChain.syncStars();
         return bad(p, (r && r.message) || t('auth.errGeneric'));
       }
       p.value = '';
@@ -1277,6 +1280,8 @@ function boot_auth(c) {
       }
       setBusy(false);
       if (!r || !r.ok) {
+        mp.value = '';
+        if (passChain) passChain.syncStars();
         return bad(mp, (r && r.message) || t('auth.errGeneric'));
       }
       mp.value = '';
@@ -1295,6 +1300,11 @@ function boot_auth(c) {
     }
     if (selectedMigId == null || !list.some(c => c.id === selectedMigId)) {
       selectedMigId = list[0].id;
+    }
+    const keepCk = $('#x-mkeep');
+    if (keepCk && list.length > 1) {
+      keepCk.checked = false;
+      migDeferCleanup = true;
     }
     box.innerHTML = list
       .map(cand => {
@@ -1379,6 +1389,14 @@ function boot_auth(c) {
       s1Days = null;
       s1Reg = null;
     }
+    starChains.forEach(ch => {
+      if (ch.stars) ch.stars.length = 0;
+      if (ch.ghosts) ch.ghosts.length = 0;
+      if (ch.ctx && ch.canvas) {
+        ch.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ch.ctx.clearRect(0, 0, ch.canvas.width, ch.canvas.height);
+      }
+    });
     starChains.length = 0;
     passChain = null;
     confirmChain = null;
@@ -1407,6 +1425,7 @@ function boot_auth(c) {
     setMsg('');
     clearBad();
     target();
+    if (typeof K.syncBackIntercept === 'function') K.syncBackIntercept();
 
     if (shown) {
       measure();
@@ -1497,10 +1516,17 @@ function boot_auth(c) {
     s1Reg = null;
     starChains.forEach(ch => {
       if (ch.input) ch.input.value = '';
+      if (ch.stars) ch.stars.length = 0;
+      if (ch.ghosts) ch.ghosts.length = 0;
+      if (ch.ctx && ch.canvas) {
+        ch.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ch.ctx.clearRect(0, 0, ch.canvas.width, ch.canvas.height);
+      }
     });
     if (nickInput) nickInput.value = '';
     setMsg('');
     clearBad();
+    if (typeof K.syncBackIntercept === 'function') K.syncBackIntercept();
     if (reduce || perf() - shownAt < 0.32) {
       pg.classList.remove('x-on', 'x-out');
       cancelAnimationFrame(raf);
@@ -1657,6 +1683,26 @@ function boot_auth(c) {
     return false;
   }
 
+  const hasBackLayer = () =>
+    shown && !busy && (mode === 'setupPrior' || mode === 'emergencyWipe');
+
+  function scrubAuthSecrets() {
+    setupDraft = null;
+    s1Days = null;
+    s1Reg = null;
+    starChains.forEach(ch => {
+      if (ch.input) ch.input.value = '';
+      if (ch.stars) ch.stars.length = 0;
+      if (ch.ghosts) ch.ghosts.length = 0;
+      if (ch.ctx && ch.canvas) {
+        ch.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ch.ctx.clearRect(0, 0, ch.canvas.width, ch.canvas.height);
+      }
+    });
+    if (nickInput) nickInput.value = '';
+    syncCorruptionBanner(null);
+  }
+
   const ctl = {
     sync,
     show: () => apply(true),
@@ -1664,9 +1710,14 @@ function boot_auth(c) {
     setMode: m => renderMode(m, false),
     mode: () => mode,
     notice,
-    handleBack
+    handleBack,
+    hasBackLayer
   };
   boot_auth.ctl = ctl;
+
+  if (typeof K.registerLockScrub === 'function') {
+    K.registerLockScrub('auth', scrubAuthSecrets);
+  }
 
   K.on('auth', sync);
   K.on('lang', () => {

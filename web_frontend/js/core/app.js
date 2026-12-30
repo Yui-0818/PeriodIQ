@@ -9,7 +9,16 @@ let cur = 0,
   trans = null;
 const ev = {};
 const on = (n, f) => (ev[n] || (ev[n] = [])).push(f),
-  emit = (n, a) => (ev[n] || []).forEach(f => f(a));
+  emit = (n, a) => {
+    const list = ev[n];
+    if (!list || !list.length) return;
+    const snap = list.slice();
+    for (let i = 0; i < snap.length; i++) {
+      try {
+        snap[i](a);
+      } catch (_) {}
+    }
+  };
 const dock = document.getElementById('dock'),
   tabs = dock ? [...dock.querySelectorAll('.tb')] : [],
   pill = dock ? dock.querySelector('.pill') : null;
@@ -46,8 +55,13 @@ const resetData = function resetData() {
 // ================= synchronous 1-frame vault:locked scrub =================
 const scrubOnLock = function scrubOnLock(reason) {
   const lockReason = typeof reason === 'string' && reason ? reason : 'manual';
-  // 1) Bump HYDRATE_SEQ so any in-flight hydrate cannot write back after lock.
+  // 1) Bump LOCK_EPOCH and HYDRATE_SEQ so any in-flight RPC/hydrate cannot resurrect state after lock.
   try {
+    if (typeof core !== 'undefined' && core._data && core._data.bumpLockEpoch) {
+      core._data.bumpLockEpoch();
+    } else if (typeof bumpLockEpoch === 'function') {
+      bumpLockEpoch();
+    }
     if (typeof core !== 'undefined' && core._data && core._data.bumpHydrateSeq) {
       core._data.bumpHydrateSeq();
     } else if (_data && _data.bumpHydrateSeq) {
@@ -64,15 +78,34 @@ const scrubOnLock = function scrubOnLock(reason) {
     }
   } catch (_) {}
 
-  // 3) Reset A._settings and auth state synchronously.
+  // 3) Reset A._settings, hydrate note, and auth state synchronously.
   try {
     if (typeof core !== 'undefined' && core.api) {
+      core.api._hydrateNote = '';
       if (typeof core.api._resetSettings === 'function') core.api._resetSettings();
       if (typeof core.api._syncLockedState === 'function') core.api._syncLockedState(lockReason);
     }
   } catch (_) {}
 
-  // 4) Close all open sheets, dialogs, PPG capture overlay, and import overlays synchronously.
+  // 4) True lock-screen hibernation (V4-D12): pause rAFs, stop fx/prewarm, close tiltPort, cancel readRaf.
+  try {
+    if (typeof cancelPrewarm === 'function') cancelPrewarm();
+    if (typeof fxStop === 'function') fxStop();
+    if (typeof closeTiltPort === 'function') closeTiltPort();
+    if (typeof PIQPerf !== 'undefined' && typeof PIQPerf.cancelPendingReads === 'function') {
+      PIQPerf.cancelPendingReads();
+    }
+    if (trans) {
+      try {
+        trans.finish();
+      } catch (_) {}
+    }
+    pages.forEach(p => {
+      if (p && p.booted) setRun(p, false);
+    });
+  } catch (_) {}
+
+  // 5) Close all open sheets, dialogs, PPG capture overlay, and import overlays synchronously.
   try {
     if (typeof core !== 'undefined' && core.ppg && typeof core.ppg.scrub === 'function') {
       core.ppg.scrub();
@@ -222,16 +255,22 @@ const scrubOnLock = function scrubOnLock(reason) {
         if (el) el.classList.remove('on');
       });
     }
+    if (typeof core !== 'undefined' && core._data && typeof core._data.runLockScrubs === 'function') {
+      core._data.runLockScrubs(lockReason);
+    } else if (typeof runLockScrubs === 'function') {
+      runLockScrubs(lockReason);
+    }
     pages.forEach(p => {
       if (p && p.booted && p.api && typeof p.api.resetView === 'function') {
         try {
           p.api.resetView();
         } catch (_) {}
       }
+      if (p && p.booted) setRun(p, false);
     });
   } catch (_) {}
 
-  // 5) Clear all input/textarea values & sensitive DOM nodes synchronously.
+  // 6) Clear all input/textarea values & sensitive DOM nodes synchronously (preserve #jtoday skeleton, WCA-001).
   try {
     document
       .querySelectorAll('#app input, #app textarea, #pg-auth input, #pg-auth textarea')
@@ -239,7 +278,7 @@ const scrubOnLock = function scrubOnLock(reason) {
         if (el.type === 'checkbox' || el.type === 'radio') el.checked = false;
         else el.value = '';
       });
-    ['dmsg', 'dano', 'derr', 'imano', 'fline', 'ims', 'exs', 'jtoday', 'jlist', 'jmeta'].forEach(
+    ['dmsg', 'dano', 'derr', 'imano', 'fline', 'ims', 'exs', 'jlist', 'jmeta'].forEach(
       id => {
         const el = document.getElementById(id);
         if (el) el.textContent = '';
@@ -247,7 +286,7 @@ const scrubOnLock = function scrubOnLock(reason) {
     );
   } catch (_) {}
 
-  // 6) Make #app inert + aria-hidden='true' and show #pg-auth immediately.
+  // 7) Make #app inert + aria-hidden='true' and show #pg-auth immediately.
   try {
     root.classList.add('x-gated');
     const appEl = document.getElementById('app');
@@ -264,7 +303,12 @@ const scrubOnLock = function scrubOnLock(reason) {
     }
   } catch (_) {}
 
-  // 7) Notify subscribers and commit empty model.
+  // 8) Reset Android predictive-back intercept to false on idle lock screen (RTD-006).
+  try {
+    if (typeof syncBackIntercept === 'function') syncBackIntercept();
+  } catch (_) {}
+
+  // 9) Notify subscribers and commit empty model.
   try {
     emit('profile');
   } catch (_) {}
@@ -337,13 +381,25 @@ document.addEventListener('focusout', () =>
   }, 60)
 );
 
+const isLockedOrHidden = () => {
+  if (document.hidden || root.classList.contains('x-gated')) return true;
+  const g = document.getElementById('pg-auth');
+  if (g && g.classList.contains('x-on')) return true;
+  if (
+    typeof core !== 'undefined' &&
+    core.api &&
+    core.api.auth &&
+    typeof core.api.auth.state === 'function'
+  ) {
+    return !core.api.auth.state().authed;
+  }
+  return false;
+};
 const canPrewarm = () => {
-  if (document.hidden || trans || document.documentElement.classList.contains('piq-boot')) {
+  if (isLockedOrHidden() || trans || document.documentElement.classList.contains('piq-boot')) {
     return false;
   }
-  if (performance.now() - lastNavAt < 1050) return false;
-  const g = document.getElementById('pg-auth');
-  return !(g && g.classList.contains('x-on'));
+  return performance.now() - lastNavAt >= 1050;
 };
 const cancelPrewarm = () => {
   clearTimeout(pwTm);
@@ -355,9 +411,10 @@ const cancelPrewarm = () => {
 };
 const schedulePrewarm = (delay = 650) => {
   cancelPrewarm();
-  if (!pages.some(p => !p.booted)) return;
+  if (isLockedOrHidden() || !pages.some(p => !p.booted)) return;
   pwTm = setTimeout(() => {
     pwTm = 0;
+    if (isLockedOrHidden()) return;
     const idle = window.requestIdleCallback
       ? cb => {
           pwIdle = requestIdleCallback(cb, { timeout: 600 });
@@ -367,8 +424,11 @@ const schedulePrewarm = (delay = 650) => {
         };
     const step = () => {
       pwIdle = 0;
+      if (isLockedOrHidden()) return;
       if (!canPrewarm()) {
-        if (pages.some(p => !p.booted)) schedulePrewarm(700);
+        if (!document.documentElement.classList.contains('piq-boot') && pages.some(p => !p.booted)) {
+          schedulePrewarm(700);
+        }
         return;
       }
       const p = pages.find(q => !q.booted);
@@ -410,15 +470,22 @@ const schedulePrewarm = (delay = 650) => {
 on('auth', a => {
   if (a && a.authed) {
     const p = pages[cur];
-    if (p && p.booted && p.api) {
-      try {
-        if (typeof p.api.size === 'function') p.api.size();
-        if (typeof p.api.refresh === 'function') {
-          p.dirty = false;
-          p.api.refresh();
-        }
-      } catch (_) {}
+    if (p && p.booted) {
+      setRun(p, true);
+      if (p.api) {
+        try {
+          if (typeof p.api.size === 'function') p.api.size();
+          if (typeof p.api.refresh === 'function') {
+            p.dirty = false;
+            p.api.refresh();
+          }
+        } catch (_) {}
+      }
     }
+    const ok =
+      typeof core !== 'undefined' && core._data && typeof core._data.captureAuthGuard === 'function'
+        ? core._data.captureAuthGuard()
+        : () => !isLockedOrHidden();
     if (
       typeof core !== 'undefined' &&
       core.api &&
@@ -428,20 +495,44 @@ on('auth', a => {
       core.api.signals
         .reportTimezone(-new Date().getTimezoneOffset())
         .then(res => {
+          if (!ok()) return;
           if (res && res.ok && res.data && res.data.promptPending) {
-            core.api.hydrate().then(() => commit('api'), () => {});
+            core.api.hydrate().then(
+              () => {
+                if (ok()) commit('api');
+              },
+              () => {}
+            );
           }
         })
         .catch(() => {});
     }
     schedulePrewarm(400);
+  } else {
+    cancelPrewarm();
+    closeTiltPort();
+    pages.forEach(p => {
+      if (p && p.booted) setRun(p, false);
+    });
   }
+  syncBackIntercept();
 });
-on('model', () => schedulePrewarm(400));
+on('model', () => {
+  if (!isLockedOrHidden()) schedulePrewarm(400);
+});
 window.__piqTilt = function (x, y) {
-  if (!reduce && !document.hidden && !trans) emit('tilt', { x, y });
+  if (!reduce && !document.hidden && !trans && !isLockedOrHidden()) emit('tilt', { x, y });
 };
 let tiltPort = null;
+function closeTiltPort() {
+  if (tiltPort) {
+    try {
+      tiltPort.onmessage = null;
+      tiltPort.close();
+    } catch (_) {}
+    tiltPort = null;
+  }
+}
 const isTrustedTiltOrigin = o => {
   if (!o || o === 'null' || o === window.location.origin) return true;
   try {
@@ -454,11 +545,12 @@ const isTrustedTiltOrigin = o => {
 window.addEventListener('message', e => {
   if (!e || e.data !== 'piq:tilt-port' || !e.ports || !e.ports[0]) return;
   if (!isTrustedTiltOrigin(e.origin)) return;
-  if (tiltPort) {
+  closeTiltPort();
+  if (isLockedOrHidden()) {
     try {
-      tiltPort.onmessage = null;
-      tiltPort.close();
+      e.ports[0].close();
     } catch (_) {}
+    return;
   }
   tiltPort = e.ports[0];
   tiltPort.onmessage = msg => {
@@ -569,6 +661,7 @@ const runFrame = (p, f) =>
 document.addEventListener('visibilitychange', () => {
   const p = pages[cur];
   if (document.hidden) {
+    cancelPrewarm();
     if (trans) trans.finish();
     if (p && p.booted) setRun(p, false);
     if (typeof PIQPerf !== 'undefined') {
@@ -577,7 +670,7 @@ document.addEventListener('visibilitychange', () => {
     }
     if (typeof PIQCore !== 'undefined') PIQCore.invoke('vault.onAppPaused');
   } else {
-    if (p && p.booted) setRun(p, true);
+    if (p && p.booted && !isLockedOrHidden()) setRun(p, true);
     if (typeof PIQCore !== 'undefined') {
       PIQCore.invoke('vault.onAppResumed').then(res => {
         if (
@@ -597,22 +690,33 @@ document.addEventListener('visibilitychange', () => {
     if (m && typeof m.syncToday === 'function' && m.syncToday()) {
       commit('api');
     }
-    if (
-      typeof core !== 'undefined' &&
-      core.api &&
-      core.api.auth &&
-      core.api.auth.state().authed &&
-      core.api.signals &&
-      typeof core.api.signals.reportTimezone === 'function'
-    ) {
-      core.api.signals
-        .reportTimezone(-new Date().getTimezoneOffset())
-        .then(res => {
-          if (res && res.ok && res.data && res.data.promptPending) {
-            core.api.hydrate().then(() => commit('api'), () => {});
-          }
-        })
-        .catch(() => {});
+    if (!isLockedOrHidden()) {
+      schedulePrewarm(400);
+      const ok =
+        typeof core !== 'undefined' && core._data && typeof core._data.captureAuthGuard === 'function'
+          ? core._data.captureAuthGuard()
+          : () => !isLockedOrHidden();
+      if (
+        typeof core !== 'undefined' &&
+        core.api &&
+        core.api.signals &&
+        typeof core.api.signals.reportTimezone === 'function'
+      ) {
+        core.api.signals
+          .reportTimezone(-new Date().getTimezoneOffset())
+          .then(res => {
+            if (!ok()) return;
+            if (res && res.ok && res.data && res.data.promptPending) {
+              core.api.hydrate().then(
+                () => {
+                  if (ok()) commit('api');
+                },
+                () => {}
+              );
+            }
+          })
+          .catch(() => {});
+      }
     }
   }
 });
@@ -762,7 +866,8 @@ const nav = function nav(to, opt = {}) {
         out._needsReset = false;
       }
     }, 220);
-    if (pages.some(p => !p.booted)) schedulePrewarm(900);
+    if (typeof syncBackIntercept === 'function') syncBackIntercept();
+    if (!isLockedOrHidden() && pages.some(p => !p.booted)) schedulePrewarm(900);
   };
   trans = { finish };
   tm = setTimeout(finish, D + 100);
@@ -886,6 +991,7 @@ function resolveThemeToken(themeOrDark) {
   return 'astral_night';
 }
 
+let activeVt = null;
 const setTheme = function setTheme(themeOrDark, x, y) {
   const t = resolveThemeToken(themeOrDark);
   const isDark =
@@ -901,6 +1007,7 @@ const setTheme = function setTheme(themeOrDark, x, y) {
     root.dataset.theme = t;
     readInk();
     pages.forEach(p => p.booted && p.api.cacheInk && p.api.cacheInk());
+    emit('theme', { theme: t, isDark });
   };
   fxAdd({ type: 'ring', x: cx, y: cy, dur: mob ? 1050 : 1500 });
   fxAdd({ type: 'warp', x: cx, y: cy, dur: mob ? 860 : 1100 });
@@ -909,22 +1016,101 @@ const setTheme = function setTheme(themeOrDark, x, y) {
     ap();
     return;
   }
+  if (activeVt && typeof activeVt.skipTransition === 'function') {
+    try {
+      activeVt.skipTransition();
+    } catch (_) {}
+    activeVt = null;
+  }
   const R =
       Math.hypot(Math.max(cx, innerWidth - cx), Math.max(cy, innerHeight - cy)) + 60,
     vt = document.startViewTransition(ap);
-  vt.ready.then(() =>
-    root.animate(
-      { clipPath: [`circle(0px at ${cx}px ${cy}px)`, `circle(${R}px at ${cx}px ${cy}px)`] },
-      {
-        duration: mob ? 920 : 1250,
-        easing: 'cubic-bezier(.2,.8,.15,1)',
-        pseudoElement: '::view-transition-new(root)'
-      }
-    )
-  );
+  activeVt = vt;
+  if (vt && vt.ready && typeof vt.ready.then === 'function') {
+    vt.ready
+      .then(() => {
+        if (activeVt !== vt) return;
+        root.animate(
+          { clipPath: [`circle(0px at ${cx}px ${cy}px)`, `circle(${R}px at ${cx}px ${cy}px)`] },
+          {
+            duration: mob ? 920 : 1250,
+            easing: 'cubic-bezier(.2,.8,.15,1)',
+            pseudoElement: '::view-transition-new(root)'
+          }
+        );
+      })
+      .catch(() => {});
+  }
+  if (vt && vt.finished && typeof vt.finished.then === 'function') {
+    vt.finished
+      .catch(() => {})
+      .then(() => {
+        if (activeVt === vt) activeVt = null;
+      });
+  }
 };
 
-// ================= hardware back: close the topmost layer, never quit under an open sheet =================
+// ================= hardware back: edge-triggered predictive-back sync + close topmost layer =================
+let lastBackIntercept = null;
+function hasBackInterceptLayer() {
+  if (
+    typeof core !== 'undefined' &&
+    core.ppg &&
+    typeof core.ppg.isOpen === 'function' &&
+    core.ppg.isOpen()
+  ) {
+    return true;
+  }
+  const gate = document.getElementById('pg-auth');
+  if (gate && gate.classList.contains('x-on')) {
+    if (
+      typeof boot_auth === 'function' &&
+      boot_auth.ctl &&
+      typeof boot_auth.ctl.hasBackLayer === 'function'
+    ) {
+      return !!boot_auth.ctl.hasBackLayer();
+    }
+    return false;
+  }
+  if (document.querySelector('#pg-you.cur #dlg.on')) return true;
+  if (document.querySelector('#pg-cal.cur #cf:not([hidden])')) return true;
+  if (document.querySelector('#pg-journal.cur')) return true;
+  if (document.querySelector('#pg-cal.cur #dpw.open')) return true;
+  if (document.querySelector('#pg-you.cur .sat.open')) return true;
+  const ebtn = document.getElementById('ebtn');
+  const ed = document.getElementById('ed');
+  const youStage = document.querySelector('#pg-you #stage');
+  return !!(
+    ebtn &&
+    (ebtn.getAttribute('aria-expanded') === 'true' ||
+      (ed && ed.classList.contains('open')) ||
+      (youStage && youStage.classList.contains('ed-on')))
+  );
+}
+function syncBackIntercept(force) {
+  let next = false;
+  try {
+    next = !!hasBackInterceptLayer();
+  } catch (_) {
+    next = false;
+  }
+  if (!force && next === lastBackIntercept) return next;
+  lastBackIntercept = next;
+  try {
+    if (
+      typeof core !== 'undefined' &&
+      core.api &&
+      core.api.window &&
+      typeof core.api.window.setBackInterceptEnabled === 'function'
+    ) {
+      core.api.window.setBackInterceptEnabled(next);
+    } else if (typeof PIQCore !== 'undefined' && typeof PIQCore.invoke === 'function') {
+      PIQCore.invoke('window.setBackInterceptEnabled', { enabled: next });
+    }
+  } catch (_) {}
+  return next;
+}
+
 (function () {
   const click = el => {
     if (!el) return false;
@@ -982,11 +1168,46 @@ const setTheme = function setTheme(themeOrDark, x, y) {
   }
   window.__piqHandleBack = function () {
     try {
-      return topLayer();
+      const handled = topLayer();
+      syncBackIntercept();
+      return handled;
     } catch (_) {
       return false;
     }
   };
+  if (typeof MutationObserver === 'function') {
+    const backMo = new MutationObserver(() => syncBackIntercept());
+    const watch = el => {
+      if (el) {
+        backMo.observe(el, {
+          attributes: true,
+          attributeFilter: ['class', 'hidden', 'aria-expanded', 'data-open']
+        });
+      }
+    };
+    const attach = () => {
+      [
+        'pg-auth',
+        'pg-journal',
+        'pg-cal',
+        'pg-you',
+        'dlg',
+        'cf',
+        'dpw',
+        'ed',
+        'ebtn',
+        'ppg-sheet'
+      ].forEach(id => watch(document.getElementById(id)));
+      watch(document.querySelector('#pg-you #stage'));
+      document.querySelectorAll('#pg-you .sat').forEach(watch);
+      syncBackIntercept(true);
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', attach, { once: true });
+    } else {
+      attach();
+    }
+  }
 })();
 
 document.addEventListener('piq-system-theme', e => {

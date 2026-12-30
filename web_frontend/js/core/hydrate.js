@@ -153,7 +153,14 @@ const mergePredictionsFromSnapshot = function mergePredictionsFromSnapshot(snap,
       }
     }
     if (hit >= 0) {
+      const prevStart = core._data.un(pw[hit].start);
+      const prevEnd = core._data.un(pw[hit].end);
+      const prevLen =
+        prevStart != null && prevEnd != null && prevEnd >= prevStart ? prevEnd - prevStart + 1 : 5;
       pw[hit].start = core._data.iso(predicted);
+      if (prevEnd == null || prevEnd < predicted) {
+        pw[hit].end = core._data.iso(predicted + Math.max(1, prevLen) - 1);
+      }
     } else {
       const len =
         ov && typeof ov.predictedPeriodDays === 'number' && isFinite(ov.predictedPeriodDays) && ov.predictedPeriodDays > 0
@@ -202,6 +209,19 @@ const noteHydrate = function noteHydrate(msg) {
 const realHydrate = async function realHydrate() {
   try {
     const seq = ++HYDRATE_SEQ;
+    const isSameEpoch =
+      core._data && typeof core._data.captureEpoch === 'function'
+        ? core._data.captureEpoch()
+        : () => true;
+    const isAuthed = () =>
+      !!(
+        typeof core !== 'undefined' &&
+        core &&
+        core.api &&
+        core.api.auth &&
+        typeof core.api.auth.state === 'function' &&
+        core.api.auth.state().authed
+      );
     A._hydrateNote = '';
 
     const locale = core.i18n && typeof core.i18n.locale === 'function' ? core.i18n.locale() : null;
@@ -243,11 +263,8 @@ const realHydrate = async function realHydrate() {
     if (!an || !an.ok) return an && !an.ok ? an : E.badResponse(an ? an.status : 0);
     if (!an.data || typeof an.data !== 'object' || Array.isArray(an.data)) return E.badResponse(an.status);
 
-    if (an.data.asOfToday && core.m && typeof core.m.syncToday === 'function') {
-      core.m.syncToday(an.data.asOfToday);
-    }
-
-    const today = core.m.TODAY;
+    const asOfDay = an.data.asOfToday ? core._data.un(an.data.asOfToday) : null;
+    const today = asOfDay != null ? asOfDay : core.m.TODAY;
     const predictions = mergePredictionsFromSnapshot(an.data, today);
     let signals = [];
     if (sg && sg.ok && sg.data && Array.isArray(sg.data.signals)) {
@@ -284,7 +301,13 @@ const realHydrate = async function realHydrate() {
           : null
     };
 
-    if (seq !== HYDRATE_SEQ) return E.success(200, { stale: true });
+    if (seq !== HYDRATE_SEQ || !isSameEpoch() || !isAuthed()) {
+      return E.success(200, { stale: true });
+    }
+
+    if (an.data.asOfToday && core.m && typeof core.m.syncToday === 'function') {
+      core.m.syncToday(an.data.asOfToday);
+    }
 
     if (pr && pr.ok && pr.data && typeof pr.data === 'object') {
       if (typeof applyVaultProfile === 'function') {

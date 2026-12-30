@@ -86,7 +86,14 @@ A.journal = {
         return E.fromBridge({ code: 'VALIDATION_ERROR', message: 'Invalid date.' });
       }
       const text = note == null ? '' : String(note);
+      const ok =
+        core._data && typeof core._data.captureAuthGuard === 'function'
+          ? core._data.captureAuthGuard()
+          : () => true;
       return rpc('journal.save', { recordDate: date, note: text }).then(function (r) {
+        if (!ok()) {
+          return E.fromBridge({ code: 'UNAUTHORIZED', message: 'Request superseded by lock.' });
+        }
         if (!r || !r.ok) return r;
         const payload = r.data || {};
         const jRow = payload.journal

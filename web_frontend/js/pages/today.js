@@ -1361,6 +1361,35 @@ function boot_today(core, PG) {
     rectDirty = true;
   }
 
+  function scrubLock() {
+    fxq.length = 0;
+    mode = 0;
+    state.m = 0;
+    v = 0;
+    focus = null;
+    ['#ttl', '#sub', '#hsub', '#nw', '#c1t', '#c1s', '#c1e', '#c2t', '#c2s', '#c3t', '#c3s', '#hist', '#fw', '#tk', '#k2-ov-span', '#k2-ov-peak', '#k2-ov-sigma', '#k2-ov-conf'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.textContent = '';
+    });
+    ['#home', '#tk', '#fw', '#hist', '#today-log-btn', '#ppg-trigger'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.removeAttribute('aria-label');
+    });
+    [sky, B, F].forEach(c => {
+      if (c && c.getContext) {
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, c.width, c.height);
+        }
+      }
+    });
+    resetView();
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('today', scrubLock);
+  }
+
   return {
     size,
     cacheInk,

@@ -283,8 +283,8 @@ CREATE TABLE daily_journal (
     }
   }
 
-  group('Gate 2A — v4.1.0 Seamless Upgrade & Envelope Security', () {
-    test('upgrades authentic v4.1.0 vault (Meta v1, DB v2, legacy tz: token) transparently without lockout or quarantine',
+  group('Gate 2A — Legacy v4.1 Seamless Upgrade & Envelope Security', () {
+    test('upgrades authentic legacy v4.1 vault (Meta v1, DB v2, legacy tz: token) transparently without lockout or quarantine',
         () async {
       // Weak legacy passphrase proves CRV-010 never blocks unlock().
       const legacyPassphrase = '123456';

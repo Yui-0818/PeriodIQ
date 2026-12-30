@@ -100,6 +100,29 @@
     return final;
   };
 
+  // Non-persisting resolved system locale sync for cold boots (RTD-001 / SEAM5-003).
+  I.syncResolvedLocale = function (code) {
+    if (SUPPORTED.indexOf(code) < 0) return I.locale();
+    _locale = code;
+    try {
+      window.__piqLang = code;
+    } catch (_) {}
+    try {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.lang = code;
+      }
+    } catch (_) {}
+    if (typeof I.applyDom === 'function') {
+      try {
+        I.applyDom(document);
+      } catch (_) {}
+    }
+    try {
+      core.emit('lang', { locale: code });
+    } catch (_) {}
+    return code;
+  };
+
   I.t = function (key, vars) {
     if (typeof key !== 'string') return key;
     const s = hit(key);

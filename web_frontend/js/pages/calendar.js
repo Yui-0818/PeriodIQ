@@ -1239,6 +1239,49 @@ function boot_cal(core, PG) {
     rectDirty = true;
   }
 
+  function scrubLock() {
+    clearTimeout(orbSaveTm);
+    orbSaveTm = 0;
+    orbDays = null;
+    orbReg = null;
+    if (state.L3 && state.L3.length) {
+      state.L3.forEach(L => {
+        if (L && L.el) {
+          L.el.querySelectorAll('.c[aria-label]').forEach(b => b.removeAttribute('aria-label'));
+          L.el.querySelectorAll('canvas').forEach(cv => {
+            if (cv && cv.getContext) {
+              const g = cv.getContext('2d');
+              if (g) {
+                g.setTransform(1, 0, 0, 1, 0, 0);
+                g.clearRect(0, 0, cv.width, cv.height);
+              }
+            }
+          });
+        }
+      });
+    }
+    PG.querySelectorAll('#mt,#unm,#dd,#dt,#ds,#s1,#s2,#s3,#lqt,#bxs,#bxm,#sv,#fv,#fc,#pn,#pc,#mv,#mc,#mucus-val,#mucus-sub,#druler,#mtags').forEach(el => {
+      el.textContent = '';
+    });
+    const ntEl = PG.querySelector('#nt');
+    if (ntEl) ntEl.value = '';
+    [sky, PG.querySelector('#gt'), PG.querySelector('#rf'), PG.querySelector('#rp'), PG.querySelector('#rm'), PG.querySelector('#nc')].forEach(c => {
+      if (c && c.getContext) {
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, c.width, c.height);
+        }
+      }
+    });
+    if (state.detail && state.detail.cancelQlTimer) state.detail.cancelQlTimer();
+    if (state.detail && state.detail.resetDetailScrub) state.detail.resetDetailScrub();
+    resetView();
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('cal', scrubLock);
+  }
+
   return {
     size,
     cacheInk,

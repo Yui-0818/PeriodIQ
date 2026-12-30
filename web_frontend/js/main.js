@@ -82,6 +82,13 @@ function finishStartup() {
   } catch (_) {}
 }
 
+// Consume any deep link queued while locked immediately after unlock (WCA-009).
+try {
+  core.on('auth', function (a) {
+    if (a && a.authed) piqConsumeNav();
+  });
+} catch (_) {}
+
 function resolveBootTheme(themeId) {
   if (themeId === 'astral_day' || themeId === 'light') return 'astral_day';
   if (themeId === 'system') {
@@ -120,13 +127,17 @@ function applyUiPrefs(ui) {
         ? ui.localeCode
         : '';
   if (locale) {
-    window.__piqLang = locale;
-    document.documentElement.lang = locale;
-    if (core.i18n && typeof core.i18n.applyDom === 'function') {
-      try {
-        core.i18n.applyDom(document);
-        core.emit('lang', { locale: locale });
-      } catch (_) {}
+    if (core.i18n && typeof core.i18n.syncResolvedLocale === 'function') {
+      core.i18n.syncResolvedLocale(locale);
+    } else {
+      window.__piqLang = locale;
+      document.documentElement.lang = locale;
+      if (core.i18n && typeof core.i18n.applyDom === 'function') {
+        try {
+          core.i18n.applyDom(document);
+          core.emit('lang', { locale: locale });
+        } catch (_) {}
+      }
     }
   }
 }
@@ -161,22 +172,48 @@ async function start() {
       }
     } catch (_) {}
 
-    // 2) Apply pre-unlock UI prefs (falling back to window.__piqBootPrefs if already injected).
+    // 2) Apply pre-unlock UI prefs with system locales (RTD-001 / SEAM5-003).
+    const sysLocales = collectSystemLocales();
+    let hasExplicitLocale = false;
     try {
-      const uiRes = await core.api.prefs.getUi(BOOT_RPC_OPTS);
+      const uiRes = await core.api.prefs.getUi({ systemLocales: sysLocales }, BOOT_RPC_OPTS);
       if (uiRes && uiRes.ok && uiRes.data) {
+        hasExplicitLocale =
+          typeof uiRes.data.localeCode === 'string' && uiRes.data.localeCode.length > 0;
         applyUiPrefs(uiRes.data);
       } else if (window.__piqBootPrefs && typeof window.__piqBootPrefs === 'object') {
+        hasExplicitLocale =
+          typeof window.__piqBootPrefs.locale === 'string' &&
+          window.__piqBootPrefs.locale.length > 0;
         applyUiPrefs(window.__piqBootPrefs);
       }
     } catch (_) {
       if (window.__piqBootPrefs && typeof window.__piqBootPrefs === 'object') {
+        hasExplicitLocale =
+          typeof window.__piqBootPrefs.locale === 'string' &&
+          window.__piqBootPrefs.locale.length > 0;
         applyUiPrefs(window.__piqBootPrefs);
       }
     }
 
-    // 3) Bootstrap single-user local vault.
-    const bootRes = await core.api.auth.bootstrap(collectSystemLocales(), BOOT_RPC_OPTS);
+    // 3) Bootstrap single-user local vault; sync resolvedLocale if no explicit user override exists.
+    const bootRes = await core.api.auth.bootstrap(sysLocales, BOOT_RPC_OPTS);
+    if (
+      !hasExplicitLocale &&
+      bootRes &&
+      bootRes.ok &&
+      bootRes.data &&
+      typeof bootRes.data.resolvedLocale === 'string' &&
+      bootRes.data.resolvedLocale &&
+      document.documentElement.lang !== bootRes.data.resolvedLocale
+    ) {
+      if (core.i18n && typeof core.i18n.syncResolvedLocale === 'function') {
+        core.i18n.syncResolvedLocale(bootRes.data.resolvedLocale);
+      } else {
+        window.__piqLang = bootRes.data.resolvedLocale;
+        document.documentElement.lang = bootRes.data.resolvedLocale;
+      }
+    }
     const authed = !!(bootRes && bootRes.ok && bootRes.data && bootRes.data.authed);
     if (authed) {
       try {

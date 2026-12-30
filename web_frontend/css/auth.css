@@ -75,7 +75,7 @@ html.x-gated :is(#dock,#app){visibility:hidden;pointer-events:none}
 #pg-auth.x-on .eb,#pg-auth.x-on #auth-title,#pg-auth.x-on #auth-sub{animation:x-blur .9s var(--e) .4s backwards}
 
 /* ---------- fields: label on a hairline, the focus bar draws in from the left */
-#pg-auth .x-row{order:1;position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;margin-top:8px;padding-top:12px;text-align:left}
+#pg-auth .x-row{order:1;position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;margin-top:8px;padding-top:12px;padding-bottom:8px;text-align:left}
 #pg-auth.x-on .x-row{animation:x-draw .95s var(--e) calc(var(--i,0)*90ms + .5s) backwards}
 #pg-auth .x-fl{grid-column:1/-1;font-size:10.5px;font-weight:600;line-height:1;letter-spacing:.04em;opacity:.58;transition:opacity .5s var(--e)}
 #pg-auth .x-opt{margin-left:6px;opacity:.7;font-weight:500}
@@ -89,7 +89,7 @@ html.x-gated :is(#dock,#app){visibility:hidden;pointer-events:none}
 #pg-auth .x-row.x-bad::before{background:repeating-linear-gradient(90deg,rgb(var(--ink)) 0 6px,transparent 6px 10px)}
 #pg-auth .x-row.x-bad .x-fl{opacity:1}
 /* [P2-2] field-level message: same dashed-hairline language, sits under its own input */
-#pg-auth .x-err{grid-column:1/-1;margin-top:4px;font-size:11.5px;font-weight:600;line-height:1.35;letter-spacing:.01em;opacity:.75;text-align:left}
+#pg-auth .x-err{grid-column:1/-1;margin-top:4px;padding-bottom:2px;font-size:11.5px;font-weight:600;line-height:1.35;letter-spacing:.01em;opacity:.75;text-align:left}
 #pg-auth .x-err[hidden]{display:none}
 #pg-auth .x-rv{grid-column:2;min-width:56px;height:46px;margin:0;padding:0 0 0 12px;border:0;background:none;font-size:11.5px;font-weight:650;letter-spacing:.04em;text-align:right;opacity:.62;cursor:pointer}
 #pg-auth .x-rv:hover,#pg-auth .x-rv[aria-pressed=true]{opacity:1}

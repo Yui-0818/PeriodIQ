@@ -1955,6 +1955,46 @@ function boot_hist(core, PG) {
     }
   }
 
+  function scrubLock() {
+    cancelHistFlip(true);
+    cancelCycAnim();
+    cycTok++;
+    clearTimeout(cycScrollT);
+    cycScrollT = 0;
+    R = [];
+    PN = [];
+    FM = [];
+    segs = [];
+    ens = [];
+    enGps = [];
+    hds = [];
+    glass = [];
+    glassMap.clear();
+    DUR.length = LAB.length = RIX.length = FLS.length = PAINS.length = COV.length = 0;
+    openI = -1;
+    oa.fill(0);
+    cOpen = 0;
+    coa = 0;
+    ['#list', '#hsubt', '#cd', '#cp'].forEach(sel => {
+      const el = PG.querySelector(sel);
+      if (el) el.textContent = '';
+    });
+    if (cs) cs.removeAttribute('aria-label');
+    [sky, ci, cs, csCache].forEach(c => {
+      if (c && c.getContext) {
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, c.width, c.height);
+        }
+      }
+    });
+    resetView();
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('hist', scrubLock);
+  }
+
   return {
     size,
     cacheInk,

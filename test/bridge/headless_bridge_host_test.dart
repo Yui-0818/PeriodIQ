@@ -360,7 +360,7 @@ void main() {
     test('handles dispatchJson round-trip for app.info and fail-closed UNAUTHORIZED',
         () async {
       final _HostTestHarness h = await _createHostHarness(
-        versionName: '4.1.0-rc1',
+        versionName: '0.0.1-rc1',
       );
       addTearDown(h.dispose);
 
@@ -369,7 +369,7 @@ void main() {
       expect(appInfoRes['ok'], isTrue);
       final Map<String, Object?> result =
           appInfoRes['result']! as Map<String, Object?>;
-      expect(result['versionName'], '4.1.0-rc1');
+      expect(result['versionName'], '0.0.1-rc1');
       expect(result['supportsCustomChrome'], isFalse);
 
       final Map<String, Object?> lockedRes =

@@ -6,10 +6,46 @@
 const PIQCore = (function () {
   'use strict';
 
+  const DEFAULT_TIMEOUT_MS = 30000;
   let reqSeq = 0;
   const pending = new Map();
   const pendingTimers = new Map();
   const listeners = new Map();
+
+  // One-shot capture & immediate deletion of host-injected bridge token (SEAM3-001).
+  let bridgeToken = '';
+  try {
+    if (typeof window !== 'undefined' && window) {
+      if (typeof window.__piqBridgeToken === 'string' && window.__piqBridgeToken) {
+        bridgeToken = window.__piqBridgeToken;
+      }
+      try {
+        delete window.__piqBridgeToken;
+      } catch (_) {
+        try {
+          window.__piqBridgeToken = undefined;
+        } catch (__) {}
+      }
+    }
+  } catch (_) {}
+
+  function makeLoadPrefix() {
+    try {
+      if (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(4);
+        crypto.getRandomValues(bytes);
+        let hex = '';
+        for (let i = 0; i < bytes.length; i++) {
+          hex += bytes[i].toString(16).padStart(2, '0');
+        }
+        return hex;
+      }
+    } catch (_) {}
+    return Math.floor(Math.random() * 0x100000000)
+      .toString(16)
+      .padStart(8, '0');
+  }
+  const loadPrefix = makeLoadPrefix();
 
   function getTransport() {
     try {
@@ -78,17 +114,15 @@ const PIQCore = (function () {
         );
       }
 
-      const id = 'req_' + (++reqSeq);
+      const id = 'req_' + loadPrefix + '_' + (++reqSeq);
       const envelope = {
         id: id,
         method: method.trim(),
         params: safeParams
       };
-      try {
-        if (typeof window.__piqBridgeToken === 'string' && window.__piqBridgeToken) {
-          envelope.bridgeToken = window.__piqBridgeToken;
-        }
-      } catch (_) {}
+      if (bridgeToken) {
+        envelope.bridgeToken = bridgeToken;
+      }
 
       let jsonStr;
       try {
@@ -109,7 +143,7 @@ const PIQCore = (function () {
         opts.timeoutMs > 0 &&
         isFinite(opts.timeoutMs)
           ? opts.timeoutMs
-          : 0;
+          : DEFAULT_TIMEOUT_MS;
 
       return new Promise(function (resolve) {
         pending.set(id, resolve);
@@ -186,7 +220,7 @@ const PIQCore = (function () {
     const resolve = pending.get(msg.id);
     if (!resolve) return;
     pending.delete(msg.id);
-    if (msg.ok) {
+    if (msg.ok === true) {
       resolve({ ok: true, result: msg.result });
       return;
     }

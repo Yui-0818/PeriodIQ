@@ -66,13 +66,13 @@ try {
         Invoke-Checked 'Gate 2 — data, bridge, domain, security contracts' {
             fvm flutter test test/data/ test/bridge/ test/domain/ test/security/
         }
-        $webContractTests = @(Get-ChildItem -Path (Join-Path $RepoRoot 'test\web_runtime') -Filter '*.test.mjs' -ErrorAction SilentlyContinue)
-        if ($webContractTests.Count -gt 0) {
-            Invoke-Checked 'Gate 2C — Node web runtime contracts' {
-                node --test ($webContractTests | ForEach-Object { $_.FullName })
-            }
-        } else {
-            Write-Host '[INFO] Gate 2C web_runtime *.test.mjs pending (activates in M5).' -ForegroundColor DarkGray
+        $webContractTest = Join-Path $RepoRoot 'test\web_runtime\critical_chain_web_contracts.test.mjs'
+        if (-not (Test-Path $webContractTest)) {
+            throw "Missing Gate 2C web contract suite: $webContractTest"
+        }
+        $webContractTests = @(Get-ChildItem -Path (Join-Path $RepoRoot 'test\web_runtime') -Filter '*.test.mjs')
+        Invoke-Checked 'Gate 2C — Node web runtime contracts' {
+            node --test ($webContractTests | ForEach-Object { $_.FullName })
         }
     }
 

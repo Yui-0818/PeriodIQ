@@ -28,6 +28,7 @@ const core = {
   dummy: () => document.createElement('div'),
   badge,
   fx: fxAdd,
+  fxStop,
   glassLight,
   glassLightPrime,
   glassLightReset,
@@ -36,5 +37,13 @@ const core = {
   _data,
   _providers: providers,
   _scrubOnLock: scrubOnLock,
+  getLockEpoch,
+  bumpLockEpoch,
+  captureEpoch,
+  captureAuthGuard,
+  registerLockScrub,
+  runLockScrubs,
+  canvasFont,
+  syncBackIntercept,
   bridge: typeof PIQCore !== 'undefined' ? PIQCore : null
 };

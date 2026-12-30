@@ -707,6 +707,39 @@ function boot_journal(core, PG) {
     });
   } catch (_) {}
 
+  function scrubLock() {
+    clearTimeout(timer);
+    timer = 0;
+    busy = false;
+    again = false;
+    stop();
+    waves.length = 0;
+    charge = 0;
+    paneRect = null;
+    st = 'empty';
+    base = '';
+    prev = '';
+    sig = null;
+    full = false;
+    nt.value = '';
+    td.dataset.st = 'empty';
+    stEl.textContent = '';
+    rt.hidden = true;
+    ct.textContent = '';
+    dnEl.textContent = '';
+    dlSubEl.textContent = '';
+    meta.textContent = '';
+    lst.textContent = '';
+    emp.hidden = true;
+    if (ctx && cv) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cv.width, cv.height);
+    }
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('journal', scrubLock);
+  }
+
   return {
     size,
     setSY(y) {

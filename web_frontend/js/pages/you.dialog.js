@@ -43,6 +43,7 @@ const YouDialog = (core, PG, state) => {
   const TT = (v, key, tvars) => (key ? core.i18n.t(key, tvars) : v == null ? '' : v);
 
   function clearRiskBox() {
+    if (riskIn) riskIn.value = '';
     if (riskBox && riskBox.parentElement) riskBox.remove();
     riskBox = null;
     riskIn = null;
@@ -215,6 +216,13 @@ const YouDialog = (core, PG, state) => {
     state.dS = null;
     state.holding = false;
     state.hp = 0;
+    secin.value = '';
+    SKs.length = 0;
+    ghosts.length = 0;
+    if (secx && secc) {
+      secx.setTransform(1, 0, 0, 1, 0, 0);
+      secx.clearRect(0, 0, secc.width, secc.height);
+    }
     clearRiskBox();
     dlg.classList.remove('on');
     dlg.inert = true;
@@ -227,7 +235,12 @@ const YouDialog = (core, PG, state) => {
 
   function runAfter(o, r) {
     if (!r || typeof r.after !== 'function') return;
+    const isValid =
+      core._data && typeof core._data.captureAuthGuard === 'function'
+        ? core._data.captureAuthGuard()
+        : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
     setTimeout(function () {
+      if (!isValid()) return;
       try {
         r.after(o);
       } catch (_) {}
@@ -237,6 +250,9 @@ const YouDialog = (core, PG, state) => {
   function failDlg(o, r) {
     o.busy = false;
     if (state.dS !== o) return;
+    secin.value = '';
+    SKs.length = 0;
+    ghosts.length = 0;
     const msg = r && r.message ? r.message : core.errors.text('INTERNAL_ERROR');
     secErr = state.now;
     derr.textContent = msg;
@@ -512,6 +528,28 @@ const YouDialog = (core, PG, state) => {
     dgc.width = Math.round(dgW * state.dpr);
     dgc.height = Math.round(dgH * state.dpr);
     state.settings.selDays(state.ST.reminder_days, false);
+  }
+
+  function scrubLock() {
+    closeDlg();
+    secin.value = '';
+    SKs.length = 0;
+    ghosts.length = 0;
+    clearRiskBox();
+    derr.textContent = '';
+    dano.textContent = '';
+    dpx.textContent = '';
+    if (secx && secc) {
+      secx.setTransform(1, 0, 0, 1, 0, 0);
+      secx.clearRect(0, 0, secc.width, secc.height);
+    }
+    if (dgx && dgc) {
+      dgx.setTransform(1, 0, 0, 1, 0, 0);
+      dgx.clearRect(0, 0, dgc.width, dgc.height);
+    }
+  }
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('you.dialog', scrubLock);
   }
 
   state.hb = hb;

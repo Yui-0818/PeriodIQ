@@ -56,6 +56,7 @@ const CYC = [],
   DAILY = {},
   JOURNAL = {},
   SIGNALS = { tz_offset_min: {}, cervical_mucus: {}, ppg_rhr: {} },
+  // Reserved for future UI consumption; currently unhydrated and synchronously cleared on lock (BRG-012).
   WEIGHT_LOGS = [],
   PRED = [],
   P = new Set(),
@@ -124,9 +125,77 @@ Object.defineProperty(m, 'TODAY', {
 // ================= data-layer internal bridge (not page API) =================
 const api = {},
   providers = {},
-  recomputeHooks = [];
+  recomputeHooks = [],
+  lockScrubHooks = new Map();
 let resetHook = null,
-  hydrateSeqHook = null;
+  hydrateSeqHook = null,
+  lockEpoch = 0;
+
+const getLockEpoch = () => lockEpoch;
+const bumpLockEpoch = () => ++lockEpoch;
+const captureEpoch = () => {
+  const epoch = lockEpoch;
+  return () => epoch === lockEpoch;
+};
+const captureAuthGuard = () => {
+  const epoch = lockEpoch;
+  return () =>
+    epoch === lockEpoch &&
+    !!(
+      typeof core !== 'undefined' &&
+      core &&
+      core.api &&
+      core.api.auth &&
+      typeof core.api.auth.state === 'function' &&
+      core.api.auth.state().authed
+    );
+};
+const registerLockScrub = (id, fn) => {
+  if (typeof id === 'string' && id && typeof fn === 'function') {
+    lockScrubHooks.set(id, fn);
+  }
+};
+const runLockScrubs = reason => {
+  lockScrubHooks.forEach(fn => {
+    try {
+      fn(reason);
+    } catch (_) {}
+  });
+};
+
+const CJK_FALLBACK_STACK =
+  "'Microsoft YaHei UI','PingFang SC','Noto Sans CJK SC',system-ui,sans-serif";
+// Shared Canvas font helper (M5/M6): clamps synthetic bold for desktop zh-CN while keeping CJK fallbacks.
+const canvasFont = function canvasFont(weight, sizePx, family, opts) {
+  const o = opts || {};
+  const isShell =
+    typeof document !== 'undefined' &&
+    document.body &&
+    document.body.classList &&
+    document.body.classList.contains('piq-shell');
+  const lang =
+    typeof document !== 'undefined' && document.documentElement && document.documentElement.lang
+      ? document.documentElement.lang
+      : '';
+  const isZh = lang.toLowerCase().indexOf('zh') === 0;
+  let w = Number(weight) || 400;
+  if (isShell && isZh && o.cjk !== false) {
+    w = w >= 700 ? 700 : 400;
+  }
+  const sz =
+    typeof sizePx === 'number' && isFinite(sizePx) ? sizePx + 'px' : String(sizePx || '12px');
+  if (o.cjk === false) {
+    return w + ' ' + sz + ' ' + (family || 'Inter,sans-serif');
+  }
+  const fam = family
+    ? family.indexOf('Microsoft YaHei UI') >= 0
+      ? family
+      : family.indexOf('system-ui') >= 0
+        ? family.replace('system-ui', CJK_FALLBACK_STACK.replace(',system-ui,sans-serif', ',system-ui'))
+        : family + ',' + CJK_FALLBACK_STACK
+    : 'Inter,' + CJK_FALLBACK_STACK;
+  return w + ' ' + sz + ' ' + fam;
+};
 
 const nowStamp = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 const nextCycleId = () => uid++,
@@ -517,12 +586,26 @@ const hist = () => {
   return out;
 };
 
-// numbers for Insights (V4-I03: valid cycle intervals strictly 7 <= iv <= 90; <7 or >90 counted in abn and excluded from complete/avg/shortest/longest)
+// numbers for Insights: valid cycle intervals strictly 7 <= iv <= 90 (V4-I03);
+// abn counts intervals outside the clinical reference band (<21 || >35) matching insights.js T0/T1.
 const stats = () => {
   const st = m.M.starts,
     rawIv = st.slice(1).map((s, i) => s - st[i]),
     iv = rawIv.filter(x => x >= 7 && x <= 90),
-    n = iv.length,
+    validIntervals = [];
+  for (let i = 1; i < CYC.length; i++) {
+    const len = CYC[i].s - CYC[i - 1].s;
+    if (len >= 7 && len <= 90) {
+      const prev = CYC[i - 1];
+      validIntervals.push({
+        len,
+        per: prev.e == null ? null : prev.e - prev.s + 1,
+        start: prev.s,
+        end: CYC[i].s
+      });
+    }
+  }
+  const n = iv.length,
     closedRuns = m.M.closedRuns || [],
     avg = n ? Math.round(iv.reduce((a, b) => a + b, 0) / n) : null,
     avgPer = closedRuns.length
@@ -532,6 +615,7 @@ const stats = () => {
     total: st.length,
     complete: n,
     iv,
+    validIntervals,
     avg,
     avgPer,
     shortest: n ? Math.min(...iv) : null,
@@ -617,5 +701,12 @@ const _data = {
   },
   bumpHydrateSeq() {
     return hydrateSeqHook ? hydrateSeqHook() : 0;
-  }
+  },
+  getLockEpoch,
+  bumpLockEpoch,
+  captureEpoch,
+  captureAuthGuard,
+  registerLockScrub,
+  runLockScrubs,
+  canvasFont
 };

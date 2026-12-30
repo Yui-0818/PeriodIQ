@@ -417,7 +417,6 @@ void main() {
 
       // Explicit allowlist of routes not yet wired in web_frontend/js/.
       const pendingOrBackendOnlyRoutes = <String>{
-        'window.setBackInterceptEnabled', // Temporary: wired in M5
         'app.licenses', // Temporary: wired in M6
         'backup.restoreSnapshot', // Permanent backend-only passphrase-verified recovery RPC per BKR-011 / Council D5.2
       };

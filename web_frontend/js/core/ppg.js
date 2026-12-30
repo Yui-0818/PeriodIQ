@@ -76,6 +76,8 @@
     rafId = 0,
     openRaf = 0,
     dismissTimer = 0,
+    stallTimer = 0,
+    captureGen = 0,
     lastTs = 0,
     dialAngle = 0,
     dialVel = 0,
@@ -92,6 +94,7 @@
     wavePeakArmed = true,
     lastResultBpm = null,
     lastErrorCode = '',
+    lastErrorMessage = '',
     lumaMinSmooth = null,
     lumaMaxSmooth = null,
     cachedInk = '255,255,255',
@@ -185,6 +188,8 @@
     lumaHist.fill(0);
     waveSamples.length = 0;
     shockwaves.length = 0;
+    ptsX.fill(0);
+    ptsY.fill(0);
     hasLiveFrame = false;
     fingerDetected = false;
     aeLocked = false;
@@ -533,7 +538,7 @@
       if (stateEl && lastErrorCode) {
         if (lastErrorCode === 'PERMISSION_DENIED') stateEl.textContent = t('ppg.permDenied');
         else if (lastErrorCode === 'THERMAL_CUTOFF') stateEl.textContent = t('ppg.thermalCutoff');
-        else stateEl.textContent = t('ppg.resultRejected');
+        else stateEl.textContent = lastErrorMessage || t('ppg.resultRejected');
       }
     }
   }
@@ -977,10 +982,45 @@
     }
   }
 
+  function cancelStallTimer() {
+    if (stallTimer) {
+      clearTimeout(stallTimer);
+      stallTimer = 0;
+    }
+  }
+
+  function armStallTimer(gen) {
+    cancelStallTimer();
+    stallTimer = setTimeout(() => {
+      stallTimer = 0;
+      if (gen !== captureGen || !isOpenFlag || isClosing) return;
+      if (phase !== 'capturing' && phase !== 'requesting') return;
+      captureGen++;
+      try {
+        core.api && core.api.ppg && core.api.ppg.stop();
+      } catch (_) {}
+      phase = 'error';
+      captureStage = 'done';
+      sqiState = 'poor';
+      progress = 0;
+      shutterT = 1;
+      irisReveal = 1;
+      dialImpulse = 0;
+      lastResultBpm = null;
+      lastErrorCode = 'THERMAL_CUTOFF';
+      lastErrorMessage = '';
+      wipeOpticalBuffers();
+      paintUi();
+      ensureLoop();
+    }, 40000);
+  }
+
   async function startCapture() {
     if (!bindEls()) return;
     if (isClosing || phase === 'requesting' || phase === 'capturing') return;
+    const myGen = ++captureGen;
     cancelDismiss();
+    cancelStallTimer();
     closeInfoPop(false);
     readThemeTokens();
     sizeCanvases();
@@ -996,6 +1036,7 @@
     durationSec = DEFAULT_SEC;
     lastResultBpm = null;
     lastErrorCode = '';
+    lastErrorMessage = '';
     // Optical shutter iris awakening (0.95s ease-out-quart) + calm double concentric pulse + dreamy ~1.5s orbital surge
     if (isReduced()) {
       shutterT = 1;
@@ -1023,7 +1064,7 @@
     } catch (_) {
       r = null;
     }
-    if (!isOpenFlag || isClosing || phase !== 'requesting') {
+    if (myGen !== captureGen || !isOpenFlag || isClosing || phase !== 'requesting') {
       if (r && r.ok && r.data && r.data.started === true) {
         try {
           core.api && core.api.ppg && core.api.ppg.stop();
@@ -1039,25 +1080,24 @@
       irisReveal = 1;
       lastErrorCode =
         r && r.data && r.data.permissionGranted === false ? 'PERMISSION_DENIED' : 'START_FAILED';
+      lastErrorMessage =
+        r && r.data && r.data.permissionGranted === false
+          ? ''
+          : (r && r.message) || '';
       wipeOpticalBuffers();
-      if (valEl) valEl.textContent = '—';
-      if (subEl) subEl.textContent = '';
-      if (stateEl) {
-        stateEl.textContent =
-          r && r.data && r.data.permissionGranted === false
-            ? t('ppg.permDenied')
-            : (r && r.message) || t('ppg.resultRejected');
-      }
       paintUi();
       return;
     }
     phase = 'capturing';
     captureStage = 'aligning';
+    armStallTimer(myGen);
     paintUi();
     ensureLoop();
   }
 
   async function stopCapture() {
+    const myGen = ++captureGen;
+    cancelStallTimer();
     const wasActive = phase === 'capturing' || phase === 'requesting';
     phase = 'idle';
     captureStage = 'idle';
@@ -1069,12 +1109,14 @@
     dialImpulse = 0;
     lastResultBpm = null;
     lastErrorCode = '';
+    lastErrorMessage = '';
     wipeOpticalBuffers();
     if (wasActive) {
       try {
         if (core.api && core.api.ppg) await core.api.ppg.stop();
       } catch (_) {}
     }
+    if (myGen !== captureGen || !isOpenFlag || isClosing) return;
     paintUi();
     ensureLoop();
   }
@@ -1150,6 +1192,7 @@
         btnStart.focus({ preventScroll: true });
       } catch (_) {}
     }
+    if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
   }
 
   // Serene eclipse dismissal (~760ms): immediately stops Camera2 & wipes RAM
@@ -1162,6 +1205,8 @@
     }
     if (isClosing) return;
 
+    captureGen++;
+    cancelStallTimer();
     const wasCapturing = phase === 'capturing' || phase === 'requesting';
     if (wasCapturing) {
       try {
@@ -1186,6 +1231,7 @@
     document.body.classList.remove('ppg-open');
     sheet.dataset.closing = 'true';
     sheet.dataset.open = 'false';
+    if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
     cancelDismiss();
     dismissTimer = setTimeout(() => {
       dismissTimer = 0;
@@ -1195,7 +1241,9 @@
 
   // Strictly synchronous close & optical buffer wipe (used by scrubOnLock & post-dismiss).
   function close() {
+    captureGen++;
     cancelDismiss();
+    cancelStallTimer();
     closeInfoPop(true);
     const wasCapturing = phase === 'capturing' || phase === 'requesting';
     isOpenFlag = false;
@@ -1241,12 +1289,14 @@
       sheet.dataset.locked = 'false';
     }
     document.body.classList.remove('ppg-open');
+    if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
   }
 
   function scrub() {
     close();
     lastResultBpm = null;
     lastErrorCode = '';
+    lastErrorMessage = '';
     if (valEl) valEl.textContent = '';
     if (subEl) subEl.textContent = '';
     if (liveEl) {
@@ -1304,7 +1354,7 @@
   function onSample(p) {
     if (!isOpenFlag || isClosing || (phase !== 'capturing' && phase !== 'requesting') || !p) return;
     if (phase === 'requesting') phase = 'capturing';
-    if (typeof p.durationMs === 'number' && p.durationMs > 0) {
+    if (typeof p.durationMs === 'number' && isFinite(p.durationMs) && p.durationMs > 0) {
       durationSec = p.durationMs / 1000;
     }
     if (typeof p.liveSqi === 'number' && isFinite(p.liveSqi)) {
@@ -1347,7 +1397,7 @@
       progress = 0;
       liveBpm = null;
     } else {
-      if (typeof p.elapsedMs === 'number' && p.elapsedMs >= 0) {
+      if (typeof p.elapsedMs === 'number' && isFinite(p.elapsedMs) && p.elapsedMs >= 0) {
         elapsedSec = p.elapsedMs / 1000;
       }
       if (typeof p.progress === 'number' && isFinite(p.progress)) {
@@ -1370,12 +1420,17 @@
   }
 
   function onResult(p) {
-    if (!isOpenFlag || isClosing || !p) return;
-    const accepted = !!p.accepted;
-    phase = accepted ? 'accepted' : 'rejected';
+    if (!isOpenFlag || isClosing || (phase !== 'capturing' && phase !== 'requesting') || !p) {
+      return;
+    }
+    captureGen++;
+    cancelStallTimer();
+    const hasValidBpm =
+      !!p.accepted && typeof p.bpm === 'number' && isFinite(p.bpm) && p.bpm > 0;
+    phase = hasValidBpm ? 'accepted' : 'rejected';
     captureStage = 'done';
-    sqiState = accepted ? 'good' : 'poor';
-    progress = accepted ? 1 : 0;
+    sqiState = hasValidBpm ? 'good' : 'poor';
+    progress = hasValidBpm ? 1 : 0;
     fingerDetected = false;
     aeLocked = false;
     liveBpm = null;
@@ -1388,12 +1443,15 @@
       finderCtx.setTransform(1, 0, 0, 1, 0, 0);
       finderCtx.clearRect(0, 0, finderCanvas.width, finderCanvas.height);
     }
+    ptsX.fill(0);
+    ptsY.fill(0);
     hasLiveFrame = false;
 
-    if (accepted && typeof p.bpm === 'number' && isFinite(p.bpm)) {
+    if (hasValidBpm) {
       const bpmRounded = Math.round(p.bpm);
       lastResultBpm = bpmRounded;
       lastErrorCode = '';
+      lastErrorMessage = '';
       acceptBurst = isReduced() ? 0 : 1;
       if (!isReduced()) {
         if (shockwaves.length >= 6) shockwaves.shift();
@@ -1405,11 +1463,21 @@
       if (stateEl) stateEl.textContent = t('ppg.resultAccepted', { bpm: bpmRounded });
       if (core.buzz) core.buzz(12);
       if (core.api && core.api.hydrate) {
-        core.api.hydrate().then(() => core.commit('api'), () => {});
+        const ok =
+          core._data && typeof core._data.captureAuthGuard === 'function'
+            ? core._data.captureAuthGuard()
+            : () => true;
+        core.api.hydrate().then(
+          () => {
+            if (ok()) core.commit('api');
+          },
+          () => {}
+        );
       }
     } else {
       lastResultBpm = null;
       lastErrorCode = '';
+      lastErrorMessage = '';
       acceptBurst = 0;
       if (valEl) valEl.textContent = '—';
       if (subEl) subEl.textContent = '';
@@ -1420,7 +1488,11 @@
   }
 
   function onError(p) {
-    if (!isOpenFlag || isClosing || !p) return;
+    if (!isOpenFlag || isClosing || (phase !== 'capturing' && phase !== 'requesting') || !p) {
+      return;
+    }
+    captureGen++;
+    cancelStallTimer();
     phase = 'error';
     captureStage = 'done';
     sqiState = 'poor';
@@ -1430,6 +1502,7 @@
     dialImpulse = 0;
     lastResultBpm = null;
     lastErrorCode = (p && p.code) || 'ERROR';
+    lastErrorMessage = '';
     wipeOpticalBuffers();
     if (valEl) valEl.textContent = '—';
     if (subEl) subEl.textContent = '';
@@ -1450,6 +1523,8 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && isOpenFlag) {
+      captureGen++;
+      cancelStallTimer();
       stopLoop();
       if (phase === 'capturing' || phase === 'requesting') {
         try {
@@ -1501,4 +1576,7 @@
     scrub,
     isOpen: () => isOpenFlag
   };
+  if (typeof core.registerLockScrub === 'function') {
+    core.registerLockScrub('ppg', scrub);
+  }
 })();
