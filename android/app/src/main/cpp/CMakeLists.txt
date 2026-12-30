@@ -21,9 +21,12 @@ target_compile_options(piq_pbkdf2 PRIVATE
   -Wall
   -Wextra
   -Werror
+  -fstack-protector-strong
+  -D_FORTIFY_SOURCE=2
 )
 
-# Android 15 16KB page-size ELF segment alignment requirement.
+# Android 15 16KB page-size ELF segment alignment and full RELRO hardening.
 target_link_options(piq_pbkdf2 PRIVATE
   "-Wl,-z,max-page-size=16384"
+  "-Wl,-z,relro,-z,now"
 )

@@ -5,12 +5,19 @@
  * See LICENSE and COMMERCIAL.md in the repository root.
  */
 
+import groovy.json.JsonSlurper
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.StringReader
 import java.nio.file.Files
 import java.util.Properties
 import java.util.zip.ZipInputStream
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.w3c.dom.Document
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
 
 plugins {
     id("com.android.application")
@@ -25,7 +32,7 @@ plugins {
 // 4. Android root `keystore.properties` (gitignored)
 // Release builds fail closed if signing credentials are missing (never falls back to debug key).
 val releaseTaskPattern = Regex("(?i)(assemble|bundle|install|package|sign|validate|lintVital)\\w*[Rr]elease")
-val umbrellaTasks = setOf("assemble", "build", "check")
+val umbrellaTasks = setOf("assemble", "build", "check", "bundle")
 val releaseRequested = gradle.startParameter.taskNames.any { requested ->
     val simpleName = requested.substringAfterLast(':').removeSurrounding("'\"")
     releaseTaskPattern.containsMatchIn(requested) || simpleName.lowercase() in umbrellaTasks
@@ -118,6 +125,10 @@ android {
                 storePassword = keystoreFields["storePassword"]
                 keyAlias = keystoreFields["keyAlias"]
                 keyPassword = keystoreFields["keyPassword"]
+                // TRD-007: v2 (API 26+) + v3 (key rotation readiness); v1 disabled.
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -130,13 +141,32 @@ android {
     defaultConfig {
         applicationId = "io.github.yui0818.periodiq"
         minSdk = 26
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
     buildFeatures {
         resValues = true
+    }
+
+    packaging {
+        // Explicit 16KB page alignment / zero-copy native library packaging (V4-D13, TRD-014).
+        jniLibs {
+            useLegacyPackaging = false
+        }
+        resources {
+            excludes += setOf(
+                "/DebugProbesKt.bin",
+                "DebugProbesKt.bin",
+                "META-INF/version-control-info.textproto",
+            )
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     buildTypes {
@@ -177,7 +207,59 @@ dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
 }
 
-// --- Privacy Gate v2 (Rules 1-8 + Rule 9 Release Manifest & APK Binary Audit) ---
+// --- Privacy Gate v3 (Single-source policy: ../tool/ci/privacy_gate_policy.json) ---
+
+@Suppress("UNCHECKED_CAST")
+data class AndroidPrivacyPolicy(
+    val applicationId: String,
+    val permissionAllowlist: Set<String>,
+    val requiredAppAttributes: Map<String, String>,
+    val requiredNonExportedComponents: List<String>,
+    val requiredExcludedBackupDomains: Set<String>,
+    val forbiddenArchiveEntries: Set<String>,
+    val forbiddenExactNamesLower: Set<String>,
+    val forbiddenExtensionsLower: Set<String>,
+    val maxArchiveUncompressedBytes: Long,
+    val bundledNoticeAssetPath: String,
+    val noticeMandatoryTokens: List<String>,
+)
+
+@Suppress("UNCHECKED_CAST")
+fun loadAndroidPrivacyPolicy(policyFile: File): AndroidPrivacyPolicy {
+    if (!policyFile.isFile) {
+        throw GradleException("Privacy Gate v3 policy file missing: ${policyFile.path}")
+    }
+    val root = JsonSlurper().parse(policyFile) as Map<String, Any?>
+    val androidMap = root["android"] as Map<String, Any?>
+    val forbiddenMap = root["forbiddenFiles"] as Map<String, Any?>
+    val noticesMap = root["notices"] as Map<String, Any?>
+    val appId = androidMap["applicationId"] as String
+    val perms = (androidMap["permissionAllowlist"] as List<String>)
+        .map { it.replace("\${applicationId}", appId) }
+        .toSet()
+    val reqAttrs = (androidMap["requiredApplicationAttributes"] as Map<String, String>)
+    val reqComponents = (androidMap["requiredNonExportedComponents"] as List<String>)
+    val reqDomains = (androidMap["requiredExcludedBackupDomains"] as List<String>).toSet()
+    val forbiddenEntries = (androidMap["forbiddenArchiveEntries"] as List<String>).toSet()
+    val exactNames = (forbiddenMap["exactNamesLowercase"] as List<String>).map { it.lowercase() }.toSet()
+    val exts = (forbiddenMap["extensionsLowercase"] as List<String>).map { it.lowercase() }.toSet()
+    val maxBytes = (forbiddenMap["archiveMaxUncompressedBytes"] as Number).toLong()
+    val bundledNotice = noticesMap["bundledAssetPath"] as String
+    val mandatoryTokens = (noticesMap["mandatoryTokens"] as List<String>)
+    return AndroidPrivacyPolicy(
+        applicationId = appId,
+        permissionAllowlist = perms,
+        requiredAppAttributes = reqAttrs,
+        requiredNonExportedComponents = reqComponents,
+        requiredExcludedBackupDomains = reqDomains,
+        forbiddenArchiveEntries = forbiddenEntries,
+        forbiddenExactNamesLower = exactNames,
+        forbiddenExtensionsLower = exts,
+        maxArchiveUncompressedBytes = maxBytes,
+        bundledNoticeAssetPath = bundledNotice,
+        noticeMandatoryTokens = mandatoryTokens,
+    )
+}
 
 val dataSuffixRegex = Regex("""\.(db|db-wal|db-shm|db-journal|sqlite|sqlite3|bak)$""", RegexOption.IGNORE_CASE)
 val backupKeysets = listOf(
@@ -191,6 +273,7 @@ val backupKeysetNames = listOf(
 
 data class PrivacyScanTarget(
     val root: File,
+    val enforceRuntimeForbiddenNames: Boolean = true,
     val fileFilter: ((File) -> Boolean)? = null,
 )
 
@@ -205,9 +288,25 @@ fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean {
     return false
 }
 
-fun classifyBytes(name: String, blob: ByteArray): String? {
-    if (dataSuffixRegex.containsMatchIn(name)) {
+fun classifyBytes(
+    name: String,
+    blob: ByteArray,
+    policy: AndroidPrivacyPolicy,
+    enforceRuntimeForbiddenNames: Boolean,
+): String? {
+    val leafLower = name.substringAfterLast('/').substringAfterLast('\\').lowercase()
+    if (dataSuffixRegex.containsMatchIn(leafLower)) {
         return "data file suffix"
+    }
+    if (enforceRuntimeForbiddenNames) {
+        if (leafLower in policy.forbiddenExactNamesLower) {
+            return "forbidden packaged filename ($leafLower)"
+        }
+        for (ext in policy.forbiddenExtensionsLower) {
+            if (leafLower.endsWith(ext)) {
+                return "forbidden packaged extension ($ext)"
+            }
+        }
     }
     for (i in backupKeysets.indices) {
         if (backupKeysets[i].all { key -> containsBytes(blob, key) }) {
@@ -217,23 +316,51 @@ fun classifyBytes(name: String, blob: ByteArray): String? {
     return null
 }
 
-fun scanZipContainer(containerPath: String, blob: ByteArray): List<String> {
+fun scanZipContainer(
+    containerPath: String,
+    blob: ByteArray,
+    policy: AndroidPrivacyPolicy,
+    enforceRuntimeForbiddenNames: Boolean,
+    isReleaseArtifact: Boolean,
+): List<String> {
     if (blob.size < 2 || blob[0] != 'P'.code.toByte() || blob[1] != 'K'.code.toByte()) {
         return emptyList()
     }
     val hits = mutableListOf<String>()
+    var totalUncompressed = 0L
+    val forbiddenLower = policy.forbiddenArchiveEntries.map { it.lowercase() }.toSet()
     try {
         ZipInputStream(ByteArrayInputStream(blob)).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
                 if (!entry.isDirectory) {
+                    val entryNorm = entry.name.replace('\\', '/')
+                    val entryLeafLower = entryNorm.substringAfterLast('/').lowercase()
+                    if (isReleaseArtifact &&
+                        (entryNorm.lowercase() in forbiddenLower || entryLeafLower in forbiddenLower)
+                    ) {
+                        hits.add("$containerPath!$entryNorm (forbidden release archive entry)")
+                    }
                     val data = zis.readBytes()
-                    val reason = classifyBytes(entry.name, data)
+                    totalUncompressed += data.size.toLong()
+                    if (totalUncompressed > policy.maxArchiveUncompressedBytes) {
+                        hits.add("$containerPath (archive exceeds max uncompressed size cap)")
+                        return hits
+                    }
+                    val reason = classifyBytes(entryNorm, data, policy, enforceRuntimeForbiddenNames)
                     if (reason != null) {
-                        hits.add("$containerPath!${entry.name} ($reason)")
+                        hits.add("$containerPath!$entryNorm ($reason)")
                     }
                     if (data.size >= 2 && data[0] == 'P'.code.toByte() && data[1] == 'K'.code.toByte()) {
-                        hits.addAll(scanZipContainer("$containerPath!${entry.name}", data))
+                        hits.addAll(
+                            scanZipContainer(
+                                "$containerPath!$entryNorm",
+                                data,
+                                policy,
+                                enforceRuntimeForbiddenNames,
+                                isReleaseArtifact = false,
+                            ),
+                        )
                     }
                 }
                 zis.closeEntry()
@@ -245,7 +372,12 @@ fun scanZipContainer(containerPath: String, blob: ByteArray): List<String> {
     return hits
 }
 
-fun runPrivacyGate(scanTargets: List<PrivacyScanTarget>, label: String) {
+fun runPrivacyGate(
+    scanTargets: List<PrivacyScanTarget>,
+    policy: AndroidPrivacyPolicy,
+    label: String,
+    isReleaseArtifact: Boolean = false,
+) {
     var totalScanned = 0
     val hits = mutableListOf<String>()
 
@@ -269,8 +401,13 @@ fun runPrivacyGate(scanTargets: List<PrivacyScanTarget>, label: String) {
                 return@forEach
             }
             dirScanned++
-            if (dataSuffixRegex.containsMatchIn(entry.name)) {
+            val lower = entry.name.lowercase()
+            if (dataSuffixRegex.containsMatchIn(lower)) {
                 hits.add("${entry.path} (data file suffix)")
+                return@forEach
+            }
+            if (target.enforceRuntimeForbiddenNames && lower in policy.forbiddenExactNamesLower) {
+                hits.add("${entry.path} (forbidden packaged filename: ${entry.name})")
                 return@forEach
             }
             val bytes = try {
@@ -280,9 +417,19 @@ fun runPrivacyGate(scanTargets: List<PrivacyScanTarget>, label: String) {
                 return@forEach
             }
             if (bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
-                hits.addAll(scanZipContainer(entry.path, bytes))
+                hits.addAll(
+                    scanZipContainer(
+                        entry.path,
+                        bytes,
+                        policy,
+                        target.enforceRuntimeForbiddenNames,
+                        isReleaseArtifact = isReleaseArtifact &&
+                            (entry.name.endsWith(".apk", ignoreCase = true) ||
+                                entry.name.endsWith(".aab", ignoreCase = true)),
+                    ),
+                )
             } else {
-                val reason = classifyBytes(entry.name, bytes)
+                val reason = classifyBytes(entry.name, bytes, policy, target.enforceRuntimeForbiddenNames)
                 if (reason != null) {
                     hits.add("${entry.path} ($reason)")
                 }
@@ -299,15 +446,179 @@ fun runPrivacyGate(scanTargets: List<PrivacyScanTarget>, label: String) {
     }
     if (hits.isNotEmpty()) {
         throw GradleException(
-            "[$label] FAIL: detected ${hits.size} prohibited user-data artifact(s) in build outputs:\n" +
+            "[$label] FAIL: detected ${hits.size} prohibited artifact(s) in build outputs:\n" +
                 hits.joinToString("\n") { "  - $it" },
         )
     }
     logger.lifecycle("[$label] PASS scanned=$totalScanned hits=0")
 }
 
-fun execAapt2(aapt2File: File, vararg args: String): String {
-    val cmd = listOf(aapt2File.absolutePath) + args.toList()
+fun parseSecureXml(xmlText: String, label: String): Document {
+    val factory = DocumentBuilderFactory.newInstance().apply {
+        isNamespaceAware = true
+        isXIncludeAware = false
+        setExpandEntityReferences(false)
+        setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+    }
+    return try {
+        factory.newDocumentBuilder().parse(InputSource(StringReader(xmlText)))
+    } catch (ex: Exception) {
+        throw GradleException("[$label] FAIL: unable to parse XML: ${ex.message}")
+    }
+}
+
+fun verifyManifestDom(xmlText: String, sourceLabel: String, policy: AndroidPrivacyPolicy, gateLabel: String) {
+    val androidNs = "http://schemas.android.com/apk/res/android"
+    val doc = parseSecureXml(xmlText, gateLabel)
+
+    fun readAttr(el: Element, qualifiedName: String): String {
+        val local = qualifiedName.substringAfter(':')
+        return el.getAttributeNS(androidNs, local).ifEmpty { el.getAttribute(qualifiedName) }
+    }
+
+    val permTags = listOf("uses-permission", "uses-permission-sdk-23")
+    for (tag in permTags) {
+        val nodes = doc.getElementsByTagName(tag)
+        for (i in 0 until nodes.length) {
+            val el = nodes.item(i) as Element
+            val perm = readAttr(el, "android:name")
+            if (perm !in policy.permissionAllowlist) {
+                throw GradleException(
+                    "[$gateLabel] FAIL: $sourceLabel declares disallowed permission '$perm'.",
+                )
+            }
+        }
+    }
+
+    val apps = doc.getElementsByTagName("application")
+    if (apps.length != 1) {
+        throw GradleException("[$gateLabel] FAIL: $sourceLabel must contain exactly 1 <application> element.")
+    }
+    val appEl = apps.item(0) as Element
+    val debuggableVal = readAttr(appEl, "android:debuggable")
+    if (debuggableVal.equals("true", ignoreCase = true)) {
+        throw GradleException("[$gateLabel] FAIL: $sourceLabel has android:debuggable=\"true\".")
+    }
+    for ((attr, expected) in policy.requiredAppAttributes) {
+        val actual = readAttr(appEl, attr)
+        if (actual != expected) {
+            throw GradleException(
+                "[$gateLabel] FAIL: $sourceLabel <application> must set $attr=\"$expected\" (actual: '$actual').",
+            )
+        }
+    }
+
+    val componentTags = listOf("provider", "receiver", "service", "activity")
+    for (requiredComp in policy.requiredNonExportedComponents) {
+        val fqName = if (requiredComp.startsWith(".")) "${policy.applicationId}$requiredComp" else requiredComp
+        var found = false
+        for (tag in componentTags) {
+            val nodes = doc.getElementsByTagName(tag)
+            for (i in 0 until nodes.length) {
+                val el = nodes.item(i) as Element
+                val name = readAttr(el, "android:name")
+                if (name == requiredComp || name == fqName) {
+                    found = true
+                    val exported = readAttr(el, "android:exported")
+                    if (!exported.equals("false", ignoreCase = true)) {
+                        throw GradleException(
+                            "[$gateLabel] FAIL: $sourceLabel component '$name' must set android:exported=\"false\" (actual: '$exported').",
+                        )
+                    }
+                }
+            }
+        }
+        if (!found) {
+            throw GradleException("[$gateLabel] FAIL: $sourceLabel missing component '$requiredComp'.")
+        }
+    }
+}
+
+fun verifyBackupXmlFile(
+    xmlFile: File,
+    requiredSections: List<String>,
+    requiredDomains: Set<String>,
+    gateLabel: String,
+) {
+    if (!xmlFile.isFile) {
+        throw GradleException("[$gateLabel] FAIL: missing backup exclusion XML: ${xmlFile.path}")
+    }
+    val doc = parseSecureXml(xmlFile.readText(Charsets.UTF_8), gateLabel)
+    if (doc.getElementsByTagName("include").length > 0) {
+        throw GradleException("[$gateLabel] FAIL: ${xmlFile.name} must not contain any <include> tag.")
+    }
+    for (section in requiredSections) {
+        val secNodes = doc.getElementsByTagName(section)
+        if (secNodes.length != 1) {
+            throw GradleException("[$gateLabel] FAIL: ${xmlFile.name} must contain exactly 1 <$section> block.")
+        }
+        val secEl = secNodes.item(0) as Element
+        val excludeNodes = secEl.getElementsByTagName("exclude")
+        val excludedDomains = mutableSetOf<String>()
+        for (i in 0 until excludeNodes.length) {
+            val exEl = excludeNodes.item(i) as Element
+            val dom = exEl.getAttribute("domain")
+            val path = exEl.getAttribute("path")
+            if (dom.isNotEmpty() && (path.isEmpty() || path == ".")) {
+                excludedDomains.add(dom)
+            }
+        }
+        val missing = requiredDomains - excludedDomains
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "[$gateLabel] FAIL: ${xmlFile.name} <$section> missing <exclude path=\".\"/> for domains: $missing",
+            )
+        }
+    }
+}
+
+fun verifyNoticesInsideArchive(
+    archiveFile: File,
+    policy: AndroidPrivacyPolicy,
+    gateLabel: String,
+) {
+    val expectedSuffix = policy.bundledNoticeAssetPath.replace('\\', '/').lowercase()
+    var noticeText: String? = null
+    val forbiddenLower = policy.forbiddenArchiveEntries.map { it.lowercase() }.toSet()
+    archiveFile.inputStream().use { fis ->
+        ZipInputStream(fis).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                if (!entry.isDirectory) {
+                    val norm = entry.name.replace('\\', '/')
+                    val normLower = norm.lowercase()
+                    val leafLower = normLower.substringAfterLast('/')
+                    if (normLower in forbiddenLower || leafLower in forbiddenLower) {
+                        throw GradleException(
+                            "[$gateLabel] FAIL: '${archiveFile.name}' contains forbidden entry '$norm'.",
+                        )
+                    }
+                    if (normLower.endsWith(expectedSuffix)) {
+                        noticeText = zis.readBytes().toString(Charsets.UTF_8)
+                    }
+                }
+                zis.closeEntry()
+            }
+        }
+    }
+    if (noticeText == null) {
+        throw GradleException(
+            "[$gateLabel] FAIL: '${archiveFile.name}' is missing bundled '${policy.bundledNoticeAssetPath}'.",
+        )
+    }
+    for (token in policy.noticeMandatoryTokens) {
+        if (!noticeText!!.contains(token)) {
+            throw GradleException(
+                "[$gateLabel] FAIL: '${archiveFile.name}' ${policy.bundledNoticeAssetPath} missing token '$token'.",
+            )
+        }
+    }
+}
+
+fun execTool(cmd: List<String>, gateLabel: String): String {
     val proc = ProcessBuilder(cmd)
         .redirectErrorStream(true)
         .start()
@@ -315,22 +626,63 @@ fun execAapt2(aapt2File: File, vararg args: String): String {
     val exitCode = proc.waitFor()
     if (exitCode != 0) {
         throw GradleException(
-            "[privacyGatePackagedRelease] FAIL: aapt2 exited with $exitCode for '${cmd.joinToString(" ")}':\n$output",
+            "[$gateLabel] FAIL: command exited with $exitCode (${cmd.joinToString(" ")}):\n$output",
         )
     }
     return output
 }
 
-fun runReleaseManifestAndApkAudit(
+fun findBundletoolCommand(explicitJar: String?): List<String>? {
+    if (!explicitJar.isNullOrBlank()) {
+        val jar = File(explicitJar)
+        if (!jar.isFile) {
+            return null
+        }
+        return listOf("java", "-jar", jar.absolutePath)
+    }
+    val pathEnv = System.getenv("PATH").orEmpty()
+    val sep = File.pathSeparatorChar
+    val isWindows = System.getProperty("os.name").lowercase().contains("win")
+    val candidates = if (isWindows) listOf("bundletool.bat", "bundletool.exe", "bundletool") else listOf("bundletool")
+    for (dir in pathEnv.split(sep)) {
+        if (dir.isBlank()) continue
+        for (name in candidates) {
+            val f = File(dir, name)
+            if (f.isFile) {
+                return listOf(f.absolutePath)
+            }
+        }
+    }
+    return null
+}
+
+fun runReleaseManifestAndArtifactAudit(
     mergedManifestDir: File,
+    mainResXmlDir: File,
     releaseApkDirs: List<PrivacyScanTarget>,
     releaseBundleDir: File,
     sdkDir: File,
     buildToolsVersion: String,
+    explicitBundletoolJar: String?,
+    policy: AndroidPrivacyPolicy,
 ) {
     val label = "privacyGatePackagedRelease/Rule9"
 
-    // Rule 9a: Merged Release Manifest XML Audit
+    // Rule 9a: Verify D2D & full-backup exclusion XMLs
+    verifyBackupXmlFile(
+        xmlFile = File(mainResXmlDir, "data_extraction_rules.xml"),
+        requiredSections = listOf("cloud-backup", "device-transfer"),
+        requiredDomains = policy.requiredExcludedBackupDomains,
+        gateLabel = label,
+    )
+    verifyBackupXmlFile(
+        xmlFile = File(mainResXmlDir, "full_backup_content.xml"),
+        requiredSections = listOf("full-backup-content"),
+        requiredDomains = policy.requiredExcludedBackupDomains.filterNot { it.startsWith("device_") }.toSet(),
+        gateLabel = label,
+    )
+
+    // Rule 9b: Merged Release Manifest XML DOM Audit
     if (!mergedManifestDir.isDirectory) {
         throw GradleException(
             "[$label] FAIL: merged release manifest directory not found at ${mergedManifestDir.path}",
@@ -345,26 +697,11 @@ fun runReleaseManifestAndApkAudit(
         )
     }
     for (manifest in mergedManifests) {
-        val xml = manifest.readText(Charsets.UTF_8)
-        if (xml.contains("android.permission.INTERNET")) {
-            throw GradleException(
-                "[$label] FAIL: merged release manifest '${manifest.path}' declares android.permission.INTERNET.",
-            )
-        }
-        if (!xml.contains("android:allowBackup=\"false\"") || xml.contains("android:allowBackup=\"true\"")) {
-            throw GradleException(
-                "[$label] FAIL: merged release manifest '${manifest.path}' must enforce android:allowBackup=\"false\".",
-            )
-        }
-        if (xml.contains("android:debuggable=\"true\"")) {
-            throw GradleException(
-                "[$label] FAIL: merged release manifest '${manifest.path}' has android:debuggable=\"true\".",
-            )
-        }
-        logger.lifecycle("[$label] PASS merged manifest audit: ${manifest.path}")
+        verifyManifestDom(manifest.readText(Charsets.UTF_8), manifest.path, policy, label)
+        logger.lifecycle("[$label] PASS merged manifest DOM audit: ${manifest.path}")
     }
 
-    // Rule 9b: Built Release APK / AAB & aapt2 Binary Audit
+    // Rule 9c: Collect built Release APK / AAB
     val releaseApks = releaseApkDirs.flatMap { target ->
         if (!target.root.isDirectory) {
             emptyList()
@@ -393,16 +730,21 @@ fun runReleaseManifestAndApkAudit(
         )
     }
 
+    val isWindows = System.getProperty("os.name").lowercase().contains("win")
     if (releaseApks.isNotEmpty()) {
-        val isWindows = System.getProperty("os.name").lowercase().contains("win")
         val aapt2Name = if (isWindows) "aapt2.exe" else "aapt2"
         val aapt2File = File(sdkDir, "build-tools/$buildToolsVersion/$aapt2Name")
         if (!aapt2File.isFile) {
             throw GradleException("[$label] FAIL: aapt2 binary not found at ${aapt2File.path}")
         }
 
+        val permLineRegex = Regex("""uses-permission(?:-sdk-23)?:\s*name='([^']+)'""")
         val allowBackupFalseRegex = Regex(
             """allowBackup(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?"?(0x0|false)"?(?:\s|$)""",
+            RegexOption.IGNORE_CASE,
+        )
+        val cleartextFalseRegex = Regex(
+            """usesCleartextTraffic(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?"?(0x0|false)"?(?:\s|$)""",
             RegexOption.IGNORE_CASE,
         )
         val debuggableTrueRegex = Regex(
@@ -411,60 +753,95 @@ fun runReleaseManifestAndApkAudit(
         )
 
         for (apk in releaseApks) {
-            val permsOut = execAapt2(aapt2File, "dump", "permissions", apk.absolutePath)
-            if (permsOut.contains("android.permission.INTERNET")) {
-                throw GradleException(
-                    "[$label] FAIL: release APK '${apk.path}' exposes android.permission.INTERNET in aapt2 dump permissions.",
-                )
+            val permsOut = execTool(listOf(aapt2File.absolutePath, "dump", "permissions", apk.absolutePath), label)
+            val declaredPerms = permLineRegex.findAll(permsOut).map { it.groupValues[1] }.toList()
+            for (perm in declaredPerms) {
+                if (perm !in policy.permissionAllowlist) {
+                    throw GradleException(
+                        "[$label] FAIL: release APK '${apk.path}' declares disallowed permission '$perm'.",
+                    )
+                }
             }
 
-            val xmlTreeOut = execAapt2(aapt2File, "dump", "xmltree", apk.absolutePath, "--file", "AndroidManifest.xml")
-            if (xmlTreeOut.contains("android.permission.INTERNET")) {
-                throw GradleException(
-                    "[$label] FAIL: release APK '${apk.path}' exposes android.permission.INTERNET in AndroidManifest.xml.",
-                )
-            }
-
-            val allowBackupLines = xmlTreeOut.lineSequence()
-                .filter { it.contains("allowBackup", ignoreCase = true) }
-                .toList()
+            val xmlTreeOut = execTool(
+                listOf(aapt2File.absolutePath, "dump", "xmltree", apk.absolutePath, "--file", "AndroidManifest.xml"),
+                label,
+            )
+            val allowBackupLines = xmlTreeOut.lineSequence().filter { it.contains("allowBackup", ignoreCase = true) }.toList()
             if (allowBackupLines.isEmpty() || allowBackupLines.any { !allowBackupFalseRegex.containsMatchIn(it) }) {
                 throw GradleException(
-                    "[$label] FAIL: release APK '${apk.path}' must have allowBackup=false in AndroidManifest.xml (found: $allowBackupLines).",
+                    "[$label] FAIL: release APK '${apk.path}' must have allowBackup=false (found: $allowBackupLines).",
                 )
             }
-
-            val debuggableLines = xmlTreeOut.lineSequence()
-                .filter { it.contains("debuggable", ignoreCase = true) }
-                .toList()
+            val cleartextLines = xmlTreeOut.lineSequence().filter { it.contains("usesCleartextTraffic", ignoreCase = true) }.toList()
+            if (cleartextLines.isEmpty() || cleartextLines.any { !cleartextFalseRegex.containsMatchIn(it) }) {
+                throw GradleException(
+                    "[$label] FAIL: release APK '${apk.path}' must have usesCleartextTraffic=false (found: $cleartextLines).",
+                )
+            }
+            val debuggableLines = xmlTreeOut.lineSequence().filter { it.contains("debuggable", ignoreCase = true) }.toList()
             if (debuggableLines.any { debuggableTrueRegex.containsMatchIn(it) }) {
                 throw GradleException(
-                    "[$label] FAIL: release APK '${apk.path}' has debuggable=true in AndroidManifest.xml (found: $debuggableLines).",
+                    "[$label] FAIL: release APK '${apk.path}' has debuggable=true (found: $debuggableLines).",
                 )
             }
+            if (!xmlTreeOut.contains("dataExtractionRules")) {
+                throw GradleException("[$label] FAIL: release APK '${apk.path}' missing dataExtractionRules attribute.")
+            }
+            if (!xmlTreeOut.contains("fullBackupContent")) {
+                throw GradleException("[$label] FAIL: release APK '${apk.path}' missing fullBackupContent attribute.")
+            }
 
-            logger.lifecycle("[$label] PASS aapt2 binary audit: ${apk.path}")
+            verifyNoticesInsideArchive(apk, policy, label)
+            logger.lifecycle("[$label] PASS aapt2 + archive hygiene + notices audit: ${apk.path}")
+        }
+    }
+
+    // Rule 9d: AAB audit (fail-closed when bundletool is missing!)
+    if (releaseAabs.isNotEmpty()) {
+        val btCmd = findBundletoolCommand(explicitBundletoolJar)
+            ?: throw GradleException(
+                "[$label] FAIL: release AAB(s) produced (${releaseAabs.joinToString { it.name }}) " +
+                    "but bundletool is unavailable (fail-closed). Set -Ppiq.bundletool.jar, " +
+                    "PIQ_BUNDLETOOL_JAR, or add bundletool to PATH.",
+            )
+        for (aab in releaseAabs) {
+            val manifestXml = execTool(
+                btCmd + listOf("dump", "manifest", "--bundle=${aab.absolutePath}"),
+                label,
+            )
+            verifyManifestDom(manifestXml, aab.path, policy, label)
+            verifyNoticesInsideArchive(aab, policy, label)
+            logger.lifecycle("[$label] PASS bundletool + archive hygiene + notices audit: ${aab.path}")
         }
     }
 }
 
+val privacyPolicyFile = rootProject.file("../tool/ci/privacy_gate_policy.json")
+val bundletoolJarProp = providers.gradleProperty("piq.bundletool.jar").orNull?.trim()?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("PIQ_BUNDLETOOL_JAR")?.trim()?.takeIf { it.isNotEmpty() }
+
 val privacyGateDebug = tasks.register("privacyGateDebug") {
     group = "verification"
-    description = "Pre-build Privacy Gate v2 (Rules 1-8) for Debug sources and assets."
+    description = "Pre-build Privacy Gate v3 (Rules R1-R8) for Debug sources and assets."
     val mainAssetsDir = project.file("src/main/assets")
     val mainResDir = project.file("src/main/res")
     val intermediateAssetsDir = layout.buildDirectory.dir("intermediates/assets/debug")
     val repoAssetsDir = rootProject.file("../assets")
     val webFrontendDir = rootProject.file("../web_frontend")
     doLast {
+        val policy = loadAndroidPrivacyPolicy(privacyPolicyFile)
         runPrivacyGate(
             listOf(
                 PrivacyScanTarget(mainAssetsDir),
                 PrivacyScanTarget(mainResDir),
                 PrivacyScanTarget(intermediateAssetsDir.get().asFile),
-                PrivacyScanTarget(repoAssetsDir),
+                // Source-only assets/fonts/OFL.txt stays in repo for provenance (V4-D07);
+                // runtime exclusion is enforced on intermediateAssetsDir + packaged APK/AAB.
+                PrivacyScanTarget(repoAssetsDir, enforceRuntimeForbiddenNames = false),
                 PrivacyScanTarget(webFrontendDir),
             ),
+            policy,
             "privacyGateDebug",
         )
     }
@@ -472,21 +849,23 @@ val privacyGateDebug = tasks.register("privacyGateDebug") {
 
 val privacyGateRelease = tasks.register("privacyGateRelease") {
     group = "verification"
-    description = "Pre-build Privacy Gate v2 (Rules 1-8) for Release sources and assets."
+    description = "Pre-build Privacy Gate v3 (Rules R1-R8) for Release sources and assets."
     val mainAssetsDir = project.file("src/main/assets")
     val mainResDir = project.file("src/main/res")
     val intermediateAssetsDir = layout.buildDirectory.dir("intermediates/assets/release")
     val repoAssetsDir = rootProject.file("../assets")
     val webFrontendDir = rootProject.file("../web_frontend")
     doLast {
+        val policy = loadAndroidPrivacyPolicy(privacyPolicyFile)
         runPrivacyGate(
             listOf(
                 PrivacyScanTarget(mainAssetsDir),
                 PrivacyScanTarget(mainResDir),
                 PrivacyScanTarget(intermediateAssetsDir.get().asFile),
-                PrivacyScanTarget(repoAssetsDir),
+                PrivacyScanTarget(repoAssetsDir, enforceRuntimeForbiddenNames = false),
                 PrivacyScanTarget(webFrontendDir),
             ),
+            policy,
             "privacyGateRelease",
         )
     }
@@ -494,12 +873,13 @@ val privacyGateRelease = tasks.register("privacyGateRelease") {
 
 val privacyGatePackagedDebug = tasks.register("privacyGatePackagedDebug") {
     group = "verification"
-    description = "Post-package Privacy Gate v2 (Rules 1-8 only) for Debug assets and APKs."
+    description = "Post-package Privacy Gate v3 (Rules R1-R8) for Debug assets and APKs."
     mustRunAfter(tasks.matching { it.name == "assembleDebug" })
     val intermediateAssetsDir = layout.buildDirectory.dir("intermediates/assets/debug")
     val apkDebugDir = layout.buildDirectory.dir("outputs/apk/debug")
     val flutterApkDir = layout.buildDirectory.dir("outputs/flutter-apk")
     doLast {
+        val policy = loadAndroidPrivacyPolicy(privacyPolicyFile)
         runPrivacyGate(
             listOf(
                 PrivacyScanTarget(intermediateAssetsDir.get().asFile),
@@ -508,6 +888,7 @@ val privacyGatePackagedDebug = tasks.register("privacyGatePackagedDebug") {
                     file.name.contains("debug", ignoreCase = true) && file.name.endsWith(".apk", ignoreCase = true)
                 },
             ),
+            policy,
             "privacyGatePackagedDebug",
         )
     }
@@ -515,16 +896,18 @@ val privacyGatePackagedDebug = tasks.register("privacyGatePackagedDebug") {
 
 val privacyGatePackagedRelease = tasks.register("privacyGatePackagedRelease") {
     group = "verification"
-    description = "Post-package Privacy Gate v2 (Rules 1-8 + Rule 9 Manifest/APK audit) for Release."
+    description = "Post-package Privacy Gate v3 (Rules R1-R9 + R11 notices + APK/AAB audit) for Release."
     mustRunAfter(tasks.matching { it.name in setOf("assembleRelease", "bundleRelease") })
     val intermediateAssetsDir = layout.buildDirectory.dir("intermediates/assets/release")
     val apkReleaseDir = layout.buildDirectory.dir("outputs/apk/release")
     val flutterApkDir = layout.buildDirectory.dir("outputs/flutter-apk")
     val bundleReleaseDir = layout.buildDirectory.dir("outputs/bundle/release")
     val mergedManifestDir = layout.buildDirectory.dir("intermediates/merged_manifests/release")
+    val mainResXmlDir = project.file("src/main/res/xml")
     val sdkDirProvider = providers.provider { android.sdkDirectory }
     val buildToolsVerProvider = providers.provider { android.buildToolsVersion }
     doLast {
+        val policy = loadAndroidPrivacyPolicy(privacyPolicyFile)
         val flutterReleaseFilter: (File) -> Boolean = { file ->
             file.name.contains("release", ignoreCase = true) && file.name.endsWith(".apk", ignoreCase = true)
         }
@@ -532,20 +915,25 @@ val privacyGatePackagedRelease = tasks.register("privacyGatePackagedRelease") {
             listOf(
                 PrivacyScanTarget(intermediateAssetsDir.get().asFile),
                 PrivacyScanTarget(apkReleaseDir.get().asFile),
-                PrivacyScanTarget(flutterApkDir.get().asFile, flutterReleaseFilter),
+                PrivacyScanTarget(flutterApkDir.get().asFile, fileFilter = flutterReleaseFilter),
                 PrivacyScanTarget(bundleReleaseDir.get().asFile),
             ),
+            policy,
             "privacyGatePackagedRelease",
+            isReleaseArtifact = true,
         )
-        runReleaseManifestAndApkAudit(
+        runReleaseManifestAndArtifactAudit(
             mergedManifestDir = mergedManifestDir.get().asFile,
+            mainResXmlDir = mainResXmlDir,
             releaseApkDirs = listOf(
                 PrivacyScanTarget(apkReleaseDir.get().asFile),
-                PrivacyScanTarget(flutterApkDir.get().asFile, flutterReleaseFilter),
+                PrivacyScanTarget(flutterApkDir.get().asFile, fileFilter = flutterReleaseFilter),
             ),
             releaseBundleDir = bundleReleaseDir.get().asFile,
             sdkDir = sdkDirProvider.get(),
             buildToolsVersion = buildToolsVerProvider.get(),
+            explicitBundletoolJar = bundletoolJarProp,
+            policy = policy,
         )
     }
 }

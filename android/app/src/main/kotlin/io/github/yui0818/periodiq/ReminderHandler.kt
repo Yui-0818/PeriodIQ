@@ -132,24 +132,28 @@ class ReminderHandler(
     }
 
     private fun handleSyncSlots(call: MethodCall, result: MethodChannel.Result) {
-        val locale = (call.argument<String>("locale") ?: "en").ifBlank { "en" }
+        val locale = ReminderStrings.normalizeLocale(call.argument<String>("locale"))
         val rawSlots = call.argument<List<*>>("slots").orEmpty()
+        if (rawSlots.size > ReminderSlotCryptoStore.MAX_SLOTS) {
+            result.error("invalid_args", "Too many reminder slots.", null)
+            return
+        }
         val parsedSlots = ArrayList<StoredReminderSlot>(rawSlots.size)
         for (entry in rawSlots) {
             val map = entry as? Map<*, *> ?: continue
             val id = (map["id"] as? String)?.trim().orEmpty()
             val wireCode = (map["k"] as? String)?.trim().orEmpty()
-            val requestCode = (map["rc"] as? Number)?.toInt() ?: -1
+            val rawRc = (map["rc"] as? Number)?.toLong() ?: -1L
             val trigger = (map["t"] as? Number)?.toLong() ?: -1L
-            if (id.isNotEmpty() && wireCode.isNotEmpty() && requestCode > 0 && trigger > 0L) {
-                parsedSlots.add(
-                    StoredReminderSlot(
-                        id = id,
-                        wireCode = wireCode,
-                        requestCode = requestCode,
-                        triggerEpochMillis = trigger,
-                    ),
-                )
+            if (rawRc !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) continue
+            val slot = StoredReminderSlot(
+                id = id,
+                wireCode = wireCode,
+                requestCode = rawRc.toInt(),
+                triggerEpochMillis = trigger,
+            )
+            if (ReminderSlotCryptoStore.isValidSlot(slot)) {
+                parsedSlots.add(slot)
             }
         }
         val payload = EncryptedReminderPayload(locale = locale, slots = parsedSlots)
@@ -164,7 +168,7 @@ class ReminderHandler(
     }
 
     private fun handleUpdateLocale(call: MethodCall, result: MethodChannel.Result) {
-        val locale = (call.argument<String>("locale") ?: "en").ifBlank { "en" }
+        val locale = ReminderStrings.normalizeLocale(call.argument<String>("locale"))
         ReminderScheduler.executor.execute {
             try {
                 ReminderScheduler.updateLocaleAndRearm(appContext, locale)

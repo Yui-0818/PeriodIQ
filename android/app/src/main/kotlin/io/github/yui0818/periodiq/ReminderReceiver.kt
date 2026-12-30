@@ -17,8 +17,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * broadcasts (`BOOT_COMPLETED`, `TIMEZONE_CHANGED`, `TIME_SET`,
  * `MY_PACKAGE_REPLACED`).
  *
- * Uses `goAsync()` with an idempotent `finishOnce()` guard and swallows any
- * KeyStore/IO error safely (Patch #4) so background broadcasts never crash.
+ * Uses `goAsync()` with an idempotent `finishOnce()` guard, enforces native
+ * wire-code / request-code allowlists, and swallows any KeyStore/IO error
+ * safely so background broadcasts never crash.
  */
 class ReminderReceiver : BroadcastReceiver() {
 
@@ -38,19 +39,23 @@ class ReminderReceiver : BroadcastReceiver() {
             }
         }
 
-        val wireCode = intent.getStringExtra(ReminderScheduler.EXTRA_WIRE_CODE) ?: "a"
-        val requestCode = intent.getIntExtra(ReminderScheduler.EXTRA_REQUEST_CODE, 4201)
+        val wireCode = intent.getStringExtra(ReminderScheduler.EXTRA_WIRE_CODE) ?: ""
+        val requestCode = intent.getIntExtra(ReminderScheduler.EXTRA_REQUEST_CODE, -1)
 
         try {
             ReminderScheduler.executor.execute {
                 try {
                     when (action) {
                         ReminderScheduler.ACTION_REMIND -> {
-                            ReminderScheduler.fireNeutralNotification(
-                                appContext,
-                                wireCode,
-                                requestCode,
-                            )
+                            if (wireCode in ReminderSlotCryptoStore.ALLOWED_WIRE_CODES &&
+                                requestCode in ReminderSlotCryptoStore.ALLOWED_REQUEST_CODES
+                            ) {
+                                ReminderScheduler.fireNeutralNotification(
+                                    appContext,
+                                    wireCode,
+                                    requestCode,
+                                )
+                            }
                         }
                         Intent.ACTION_BOOT_COMPLETED,
                         Intent.ACTION_TIMEZONE_CHANGED,
@@ -61,7 +66,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
                     }
                 } catch (_: Throwable) {
-                    // Patch #4: fail safely in background receiver without crashing.
+                    // Fail safely in background receiver without crashing.
                 } finally {
                     finishOnce()
                 }

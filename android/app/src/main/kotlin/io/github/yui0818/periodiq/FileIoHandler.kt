@@ -15,6 +15,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -22,12 +25,18 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Zero-permission Android Storage Access Framework (SAF) file picker/saver and
  * one-shot read-only share bridge on `io.github.yui0818.periodiq/file_io`.
+ *
+ * Migrated to AndroidX Activity Result API (`AND-007`), clamps native import
+ * reads strictly to `8 MiB`, reports `Long` byte counts without overflow,
+ * distinguishes `n == 0` from EOF `-1`, and clears share cache on launch errors.
  */
 class FileIoHandler(
     private val activity: Activity,
@@ -37,8 +46,6 @@ class FileIoHandler(
     companion object {
         const val CHANNEL_NAME = "io.github.yui0818.periodiq/file_io"
         const val DEFAULT_MAX_IMPORT_BYTES = 8 * 1024 * 1024
-        private const val REQUEST_PICK_BACKUP = 4101
-        private const val REQUEST_SAVE_EXPORT = 4102
         private const val READ_BUFFER_BYTES = 16 * 1024
         private val UNSAFE_FILE_CHARS = Regex("[^A-Za-z0-9._-]")
     }
@@ -61,9 +68,25 @@ class FileIoHandler(
 
     private val appContext: Context = activity.applicationContext
     private val channel: MethodChannel = MethodChannel(messenger, CHANNEL_NAME)
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "piq-file-io").apply { isDaemon = true }
+    }
     private val mainHandler: Handler = Handler(Looper.getMainLooper())
     private val lock = Any()
+
+    private val pickLauncher: ActivityResultLauncher<Intent>? =
+        (activity as? ComponentActivity)?.registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { res ->
+            handleActivityResult(res.resultCode, res.data, expectPick = true)
+        }
+
+    private val saveLauncher: ActivityResultLauncher<Intent>? =
+        (activity as? ComponentActivity)?.registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { res ->
+            handleActivityResult(res.resultCode, res.data, expectPick = false)
+        }
 
     @Volatile
     private var disposed: Boolean = false
@@ -72,11 +95,11 @@ class FileIoHandler(
     init {
         channel.setMethodCallHandler(this)
         // Purge any residual one-shot share files left over from prior sessions.
-        executor.execute { clearShareCacheSync() }
+        runBackground { clearShareCacheSync() }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (disposed) {
+        if (disposed || executor.isShutdown) {
             result.success(mapOf("status" to "failed", "errorMessage" to "File IO handler disposed."))
             return
         }
@@ -85,36 +108,16 @@ class FileIoHandler(
             "saveExportFile" -> handleSaveExportFile(call, result)
             "shareExportFile" -> handleShareExportFile(call, result)
             "clearShareCache" -> {
-                executor.execute {
+                val scheduled = runBackground {
                     clearShareCacheSync()
                     postResult { result.success(null) }
+                }
+                if (!scheduled) {
+                    result.success(null)
                 }
             }
             else -> result.notImplemented()
         }
-    }
-
-    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != REQUEST_PICK_BACKUP && requestCode != REQUEST_SAVE_EXPORT) {
-            return false
-        }
-        val active = synchronized(lock) {
-            val current = pending
-            pending = null
-            current
-        } ?: return true
-
-        val uri = data?.data
-        if (resultCode != Activity.RESULT_OK || uri == null) {
-            active.result.success(mapOf("status" to "cancelled"))
-            return true
-        }
-
-        when (active) {
-            is PendingRequest.Pick -> readPickedUriAsync(uri, active)
-            is PendingRequest.Save -> writeExportUriAsync(uri, active)
-        }
-        return true
     }
 
     fun shutdown() {
@@ -129,10 +132,43 @@ class FileIoHandler(
         executor.shutdownNow()
     }
 
+    private fun handleActivityResult(resultCode: Int, data: Intent?, expectPick: Boolean) {
+        val active = synchronized(lock) {
+            val current = pending
+            val matches = if (expectPick) current is PendingRequest.Pick else current is PendingRequest.Save
+            if (!matches) {
+                return
+            }
+            pending = null
+            current
+        } ?: return
+
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            active.result.success(mapOf("status" to "cancelled"))
+            return
+        }
+
+        when (active) {
+            is PendingRequest.Pick -> readPickedUriAsync(uri, active)
+            is PendingRequest.Save -> writeExportUriAsync(uri, active)
+        }
+    }
+
     private fun handlePickBackupFile(call: MethodCall, result: MethodChannel.Result) {
+        val launcher = pickLauncher
+        if (launcher == null) {
+            result.success(
+                mapOf(
+                    "status" to "failed",
+                    "errorMessage" to "Activity Result API unavailable.",
+                ),
+            )
+            return
+        }
         val format = (call.argument<String>("format") ?: "json").lowercase()
-        val maxBytes = (call.argument<Number>("maxBytes")?.toInt() ?: DEFAULT_MAX_IMPORT_BYTES)
-            .coerceIn(1, 64 * 1024 * 1024)
+        val rawMax = call.argument<Number>("maxBytes")?.toLong() ?: DEFAULT_MAX_IMPORT_BYTES.toLong()
+        val maxBytes = rawMax.coerceIn(1L, DEFAULT_MAX_IMPORT_BYTES.toLong()).toInt()
 
         val acquired = synchronized(lock) {
             if (pending != null) {
@@ -171,8 +207,7 @@ class FileIoHandler(
             putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
         }
         try {
-            @Suppress("DEPRECATION")
-            activity.startActivityForResult(intent, REQUEST_PICK_BACKUP)
+            launcher.launch(intent)
         } catch (ex: Exception) {
             synchronized(lock) { pending = null }
             result.success(
@@ -185,6 +220,16 @@ class FileIoHandler(
     }
 
     private fun handleSaveExportFile(call: MethodCall, result: MethodChannel.Result) {
+        val launcher = saveLauncher
+        if (launcher == null) {
+            result.success(
+                mapOf(
+                    "status" to "failed",
+                    "errorMessage" to "Activity Result API unavailable.",
+                ),
+            )
+            return
+        }
         val format = (call.argument<String>("format") ?: "json").lowercase()
         val suggestedRaw = call.argument<String>("suggestedFileName") ?: "periodiq_backup.$format"
         val content = call.argument<String>("content")
@@ -224,8 +269,7 @@ class FileIoHandler(
             putExtra(Intent.EXTRA_TITLE, safeName)
         }
         try {
-            @Suppress("DEPRECATION")
-            activity.startActivityForResult(intent, REQUEST_SAVE_EXPORT)
+            launcher.launch(intent)
         } catch (ex: Exception) {
             synchronized(lock) { pending = null }
             result.success(
@@ -250,8 +294,8 @@ class FileIoHandler(
         val safeName = sanitizeFileName(suggestedRaw, format)
         val mimeType = if (format == "csv") "text/csv" else "application/json"
 
-        executor.execute {
-            if (disposed) return@execute
+        val scheduled = runBackground {
+            if (disposed) return@runBackground
             try {
                 // Zero-and-delete previous share payload before writing the new one.
                 clearShareCacheSync()
@@ -261,9 +305,14 @@ class FileIoHandler(
                 }
                 val target = File(exportsDir, safeName)
                 val bytes = content.toByteArray(Charsets.UTF_8)
-                FileOutputStream(target).use { fos ->
-                    fos.write(bytes)
-                    fos.flush()
+                try {
+                    FileOutputStream(target).use { fos ->
+                        fos.write(bytes)
+                        fos.flush()
+                        fos.fd.sync()
+                    }
+                } finally {
+                    bytes.fill(0)
                 }
                 val shareUri = Uri.Builder()
                     .scheme("content")
@@ -288,6 +337,7 @@ class FileIoHandler(
                             ),
                         )
                     } catch (ex: Exception) {
+                        clearShareCacheSync()
                         result.success(
                             mapOf(
                                 "status" to "failed",
@@ -297,6 +347,7 @@ class FileIoHandler(
                     }
                 }
             } catch (ex: Exception) {
+                clearShareCacheSync()
                 postResult {
                     result.success(
                         mapOf(
@@ -307,11 +358,15 @@ class FileIoHandler(
                 }
             }
         }
+        if (!scheduled) {
+            result.success(mapOf("status" to "failed", "errorMessage" to "File IO handler disposed."))
+        }
     }
 
     private fun readPickedUriAsync(uri: Uri, request: PendingRequest.Pick) {
-        executor.execute {
-            if (disposed) return@execute
+        val scheduled = runBackground {
+            if (disposed) return@runBackground
+            val buffer = ByteArray(READ_BUFFER_BYTES)
             try {
                 val meta = queryMetadata(uri)
                 val reportedSize = meta.second
@@ -320,33 +375,33 @@ class FileIoHandler(
                         request.result.success(
                             mapOf(
                                 "status" to "tooLarge",
-                                "sizeBytes" to reportedSize.toInt(),
+                                "sizeBytes" to reportedSize,
                             ),
                         )
                     }
-                    return@execute
+                    return@runBackground
                 }
 
                 val out = ByteArrayOutputStream()
-                val buffer = ByteArray(READ_BUFFER_BYTES)
                 var totalRead = 0L
                 val stream = appContext.contentResolver.openInputStream(uri)
                     ?: throw IllegalStateException("Unable to open selected document.")
                 stream.use { input ->
                     while (true) {
                         val n = input.read(buffer)
-                        if (n <= 0) break
+                        if (n < 0) break
+                        if (n == 0) continue
                         totalRead += n.toLong()
                         if (totalRead > request.maxBytes.toLong()) {
                             postResult {
                                 request.result.success(
                                     mapOf(
                                         "status" to "tooLarge",
-                                        "sizeBytes" to totalRead.toInt(),
+                                        "sizeBytes" to totalRead,
                                     ),
                                 )
                             }
-                            return@execute
+                            return@runBackground
                         }
                         out.write(buffer, 0, n)
                     }
@@ -356,14 +411,18 @@ class FileIoHandler(
                 val fileName = meta.first?.takeIf { it.isNotBlank() }
                     ?: "backup.${request.format}"
                 postResult {
-                    request.result.success(
-                        mapOf(
-                            "status" to "ok",
-                            "fileName" to fileName,
-                            "sizeBytes" to payload.size,
-                            "bytes" to payload,
-                        ),
-                    )
+                    try {
+                        request.result.success(
+                            mapOf(
+                                "status" to "ok",
+                                "fileName" to fileName,
+                                "sizeBytes" to payload.size.toLong(),
+                                "bytes" to payload,
+                            ),
+                        )
+                    } finally {
+                        payload.fill(0)
+                    }
                 }
             } catch (ex: Exception) {
                 postResult {
@@ -374,15 +433,20 @@ class FileIoHandler(
                         ),
                     )
                 }
+            } finally {
+                buffer.fill(0)
             }
+        }
+        if (!scheduled) {
+            request.result.success(mapOf("status" to "cancelled"))
         }
     }
 
     private fun writeExportUriAsync(uri: Uri, request: PendingRequest.Save) {
-        executor.execute {
-            if (disposed) return@execute
+        val scheduled = runBackground {
+            if (disposed) return@runBackground
+            val bytes = request.content.toByteArray(Charsets.UTF_8)
             try {
-                val bytes = request.content.toByteArray(Charsets.UTF_8)
                 val outStream = try {
                     appContext.contentResolver.openOutputStream(uri, "wt")
                 } catch (_: Exception) {
@@ -411,7 +475,12 @@ class FileIoHandler(
                         ),
                     )
                 }
+            } finally {
+                bytes.fill(0)
             }
+        }
+        if (!scheduled) {
+            request.result.success(mapOf("status" to "cancelled"))
         }
     }
 
@@ -463,14 +532,23 @@ class FileIoHandler(
         }
         val children = exportsDir.listFiles() ?: return
         for (child in children) {
-            if (child.isFile) {
+            if (Files.isSymbolicLink(child.toPath())) {
+                child.delete()
+            } else if (child.isFile) {
                 zeroAndDeleteFile(child)
             }
         }
     }
 
     private fun zeroAndDeleteFile(file: File) {
-        if (!file.exists() || !file.isFile) {
+        if (!file.exists()) {
+            return
+        }
+        if (Files.isSymbolicLink(file.toPath())) {
+            file.delete()
+            return
+        }
+        if (!file.isFile) {
             return
         }
         try {
@@ -492,6 +570,18 @@ class FileIoHandler(
             // Always attempt deletion even if secure overwrite fails on cache FS.
         } finally {
             file.delete()
+        }
+    }
+
+    private fun runBackground(task: () -> Unit): Boolean {
+        if (disposed || executor.isShutdown) {
+            return false
+        }
+        return try {
+            executor.execute(task)
+            true
+        } catch (_: RejectedExecutionException) {
+            false
         }
     }
 

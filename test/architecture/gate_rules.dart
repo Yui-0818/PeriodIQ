@@ -30,8 +30,8 @@ const Map<String, bool> kModuleGateFlags = <String, bool>{
   'm5NoLiteralVersionInTests': true,
   'm6DesktopCjkWeightClamp': true,
   'm6CssNoEnglishContentLiterals': true,
-  'm7AndroidD2dXmlAndCleartext': false,
-  'm7AndroidScreenPrivacyHooks': false,
+  'm7AndroidD2dXmlAndCleartext': true,
+  'm7AndroidScreenPrivacyHooks': true,
   'm7NoExternalSecureStoreDeleteAll': false,
   'm7PpgPrivacyDocSync': false,
 };
