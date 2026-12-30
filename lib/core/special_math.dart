@@ -272,8 +272,16 @@ abstract final class SpecialMath {
   /// Lanczos approximation (g=7, 9 terms) for `ln(Gamma(z))`.
   static double lgamma(double z) {
     if (z.isNaN) return double.nan;
+    if (z.isInfinite) return double.infinity;
+    if (z <= 0.0 && z == z.truncateToDouble()) {
+      return double.infinity;
+    }
+    if (z >= 1e306) {
+      return double.infinity;
+    }
     if (z < 0.5) {
-      final sinPz = math.sin(math.pi * z);
+      final frac = z - z.floorToDouble();
+      final sinPz = math.sin(math.pi * frac);
       if (sinPz == 0.0) return double.infinity;
       return logPi - math.log(sinPz.abs()) - lgamma(1.0 - z);
     }
@@ -286,7 +294,7 @@ abstract final class SpecialMath {
     return logSqrt2Pi + (zm1 + 0.5) * math.log(t) - t + math.log(x);
   }
 
-  static double _betacf(
+  static (double, bool) _betacf(
     double a,
     double b,
     double x, {
@@ -302,6 +310,7 @@ abstract final class SpecialMath {
     if (d.abs() < fpmin) d = fpmin;
     d = 1.0 / d;
     var h = d;
+    var converged = false;
     for (var m = 1; m <= maxIter; m++) {
       final m2 = 2 * m;
       var aa = m * (b - m) * x / ((qam + m2) * (a + m2));
@@ -319,32 +328,132 @@ abstract final class SpecialMath {
       d = 1.0 / d;
       final delta = d * c;
       h *= delta;
+      if (!h.isFinite) {
+        return (h, false);
+      }
       if ((delta - 1.0).abs() <= eps) {
+        converged = true;
         break;
       }
     }
-    return h;
+    return (h, converged);
+  }
+
+  /// Cancellation-free `t - ln(1 + t)` for `t > -1`.
+  static double _xMinusLog1p(double t) {
+    if (t.abs() < 0.25) {
+      var s = 0.0;
+      var p = t * t;
+      for (var k = 2; k < 40; k++) {
+        final term = p / k;
+        s += k.isEven ? term : -term;
+        p *= t;
+        if (term.abs() <= 1e-17 * math.max(s.abs(), 1e-30)) {
+          break;
+        }
+      }
+      return s;
+    }
+    return t - log1p(t);
+  }
+
+  /// Cancellation-free deviance/normal asymptotic for `ln(I_x(a, b))` at huge `a, b`.
+  ///
+  /// Scales `(a, b)` by `max(a, b)` so `a + b` never overflows to `Infinity`
+  /// (e.g. `(1e308, 1e308, 0.5)`), and propagates `NaN` explicitly (`AL1-002`).
+  static double _logBetaincLargeAsymptotic(double a, double b, double x) {
+    final scale = math.max(a, b);
+    final aNorm = a / scale;
+    final bNorm = b / scale;
+    final abNorm = aNorm + bNorm;
+    final mu = aNorm / abNorm;
+    final muQ = bNorm / abNorm;
+    final delta = x > 0.5 ? (muQ - (1.0 - x)) : (x - mu);
+    if (delta.isNaN) return double.nan;
+    if (delta == 0.0) return -log2;
+    final u = delta / mu;
+    final v = -delta / muQ;
+    if (u <= -1.0 || v <= -1.0) {
+      return delta < 0.0 ? double.negativeInfinity : 0.0;
+    }
+    final klUnit = aNorm * _xMinusLog1p(u) + bNorm * _xMinusLog1p(v);
+    if (klUnit.isNaN) return double.nan;
+    if (klUnit < 0.0) return delta < 0.0 ? double.negativeInfinity : 0.0;
+    final kl = scale * klUnit;
+    if (kl.isNaN) return double.nan;
+    if (kl.isInfinite) {
+      return delta < 0.0 ? double.negativeInfinity : 0.0;
+    }
+    final z = delta < 0.0 ? -math.sqrt(2.0 * kl) : math.sqrt(2.0 * kl);
+    return logNormalSf(-z);
   }
 
   /// Log regularized incomplete beta function `ln(I_x(a, b))`.
   static double logBetainc(double a, double b, double x) {
+    if (a.isNaN || b.isNaN || x.isNaN) return double.nan;
     if (a <= 0.0 || b <= 0.0) {
       throw ArgumentError('logBetainc requires a>0, b>0; got a=$a, b=$b');
     }
-    if (x < 0.0 || x > 1.0 || x.isNaN) return double.nan;
+    if (x < 0.0 || x > 1.0) return double.nan;
     if (x == 0.0) return double.negativeInfinity;
     if (x == 1.0) return 0.0;
+    if (a.isInfinite && b.isInfinite) return double.nan;
+    if (a.isInfinite) return double.negativeInfinity;
+    if (b.isInfinite) return 0.0;
+
+    // For extreme a and b, lgamma(a+b) - lgamma(a) - lgamma(b) suffers severe
+    // cancellation and _betacf may not converge; use deviance normal asymptotic.
+    if (a >= 1e5 && b >= 1e5) {
+      return _logBetaincLargeAsymptotic(a, b, x);
+    }
 
     final logBt = lgamma(a + b) -
         lgamma(a) -
         lgamma(b) +
         a * math.log(x) +
         b * log1p(-x);
-    if (x < (a + 1.0) / (a + b + 2.0)) {
-      final cf = _betacf(a, b, x);
-      return logBt + math.log(cf / a);
+    if (!logBt.isFinite) {
+      if (a >= 1e3 && b >= 1e3) {
+        return _logBetaincLargeAsymptotic(a, b, x);
+      }
+      final scale = math.max(a, b);
+      final aNorm = a / scale;
+      final bNorm = b / scale;
+      final mu = aNorm / (aNorm + bNorm);
+      if (x < mu) return double.negativeInfinity;
+      if (x > mu) return 0.0;
+      return -log2;
     }
-    final logComp = logBt + math.log(_betacf(b, a, 1.0 - x) / b);
+
+    if (x < (a + 1.0) / (a + b + 2.0)) {
+      final (cf, converged) = _betacf(a, b, x);
+      if ((!converged || !cf.isFinite || cf <= 0.0) && a >= 1e3 && b >= 1e3) {
+        return _logBetaincLargeAsymptotic(a, b, x);
+      }
+      final res = logBt + math.log(cf / a);
+      if (res.isNaN || res > 0.0) {
+        return (a >= 1e3 && b >= 1e3) ? _logBetaincLargeAsymptotic(a, b, x) : 0.0;
+      }
+      return res;
+    }
+
+    final (cf, converged) = _betacf(b, a, 1.0 - x);
+    if (!converged || !cf.isFinite || cf <= 0.0) {
+      if (a >= 1e3 && b >= 1e3) {
+        return _logBetaincLargeAsymptotic(a, b, x);
+      }
+      return 0.0;
+    }
+    final logComp = logBt + math.log(cf / b);
+    if (!logComp.isFinite || logComp >= 0.0) {
+      if (logComp.isInfinite && logComp < 0.0) {
+        return 0.0;
+      }
+      if (a >= 1e3 && b >= 1e3) {
+        return _logBetaincLargeAsymptotic(a, b, x);
+      }
+      return double.negativeInfinity;
+    }
     if (logComp > -37.0) {
       return log1p(-math.exp(logComp));
     }
@@ -359,12 +468,76 @@ abstract final class SpecialMath {
     if (t.isNaN || nu.isNaN || nu <= 0.0) return double.nan;
     if (t == 0.0) return -log2;
     if (t.isInfinite) return t > 0.0 ? double.negativeInfinity : 0.0;
+    if (nu.isInfinite) return logNormalSf(t);
+
+    // Large-nu Peizer-Pratt normal limit (rel err <= 1e-15 for nu >= 1e7).
+    if (nu >= 1e7) {
+      final at = t.abs();
+      double logTerm;
+      if (at > 1e150) {
+        logTerm = 2.0 * math.log(at) - math.log(nu);
+      } else {
+        logTerm = log1p((at * at) / nu);
+      }
+      final z = math.sqrt(nu * logTerm * (1.0 - 0.5 / nu));
+      return logNormalSf(t > 0.0 ? z : -z);
+    }
+
+    final at = t.abs();
+    // Cancellation-free power series around t = 0 for small t^2 / nu.
+    final bool safeForT2 = at <= 1e150;
+    if (safeForT2 && at <= 0.05 && (at * at) / nu <= 1e-3) {
+      final logC = lgamma(0.5 * (nu + 1.0)) -
+          lgamma(0.5 * nu) -
+          0.5 * math.log(nu * math.pi);
+      final u = (at * at) / nu;
+      final halfNup1 = 0.5 * (nu + 1.0);
+      var pTerm = 1.0;
+      var s = 1.0;
+      for (var k = 1; k < 60; k++) {
+        pTerm *= -u * (halfNup1 + (k - 1)) / k;
+        final add = pTerm / (2 * k + 1);
+        s += add;
+        if (add.abs() <= 1e-17 * s.abs()) {
+          break;
+        }
+      }
+      final pCenter = math.exp(logC) * at * s;
+      final arg = t > 0.0 ? -2.0 * pCenter : 2.0 * pCenter;
+      if (arg > -1.0) {
+        return -log2 + log1p(arg);
+      }
+    }
+
+    // Overflow-safe extreme-tail log-scaling when t^2 would overflow or x underflows.
+    if (!safeForT2 || (2.0 * math.log(at) - math.log(nu)) > 50.0) {
+      final logRatio = 2.0 * math.log(at) - math.log(nu);
+      final negRatio = -logRatio;
+      final logX = negRatio < -700.0
+          ? negRatio
+          : negRatio - log1p(math.exp(negRatio));
+      final x = negRatio < -700.0 ? 0.0 : math.exp(logX);
+      final a = 0.5 * nu;
+      const b = 0.5;
+      final logBt = lgamma(a + b) -
+          lgamma(a) -
+          lgamma(b) +
+          a * logX +
+          b * log1p(-x);
+      final double cf = x == 0.0 ? 1.0 : _betacf(a, b, x).$1;
+      final logTail = -log2 + logBt + math.log(cf / a);
+      if (t > 0.0) return logTail;
+      if (logTail > -37.0 && logTail < 0.0) return log1p(-math.exp(logTail));
+      if (logTail >= -700.0 && logTail < 0.0) return -math.exp(logTail);
+      return 0.0;
+    }
+
     final t2 = t * t;
     final x = nu / (nu + t2);
     final logTail = -log2 + logBetainc(0.5 * nu, 0.5, x);
     if (t > 0.0) return logTail;
-    if (logTail > -37.0) return log1p(-math.exp(logTail));
-    if (logTail >= -700.0) return -math.exp(logTail);
+    if (logTail > -37.0 && logTail < 0.0) return log1p(-math.exp(logTail));
+    if (logTail >= -700.0 && logTail < 0.0) return -math.exp(logTail);
     return 0.0;
   }
 
@@ -433,6 +606,10 @@ abstract final class SpecialMath {
   }
 
   static double _normInvFromLogTail(double logQ) {
+    if (logQ.isNaN) return double.nan;
+    if (logQ.isInfinite) {
+      return logQ < 0.0 ? double.infinity : double.negativeInfinity;
+    }
     if (logQ >= -log2) return -normInv(math.exp(logQ));
     if (logQ > -700.0) return -_normInvLowerTail(math.exp(logQ));
     final w = -2.0 * logQ - math.log(2.0 * math.pi);
@@ -447,8 +624,10 @@ abstract final class SpecialMath {
 
   /// Exact Hawkins (1987) pivot: `Phi^{-1}(F_{t_nu}(t))`.
   static double tToNormalScore(double t, double nu) {
-    if (t.isNaN || nu.isNaN) return double.nan;
+    if (t.isNaN || nu.isNaN || nu <= 0.0) return double.nan;
     if (t == 0.0) return 0.0;
+    if (t.isInfinite) return t;
+    if (nu.isInfinite) return t;
     if (t > 0.0) return _normInvFromLogTail(logStudentTSf(t, nu));
     return -_normInvFromLogTail(logStudentTSf(-t, nu));
   }
@@ -479,10 +658,21 @@ abstract final class SpecialMath {
     if (p <= 0.0) return double.negativeInfinity;
     if (p >= 1.0) return double.infinity;
     if (p == 0.5) return 0.0;
+    if (nu.isInfinite) return normInv(p);
 
     final negate = p < 0.5;
     final q = negate ? p : 1.0 - p;
     final logQ = math.log(q);
+
+    // High-nu Cornish-Fisher limit (rel err <= 1e-15 for nu >= 1e7, moderate z).
+    if (nu >= 1e7) {
+      final tCf = _cornishFisherTInit(q, nu);
+      if (tCf.isFinite && tCf >= 0.0) {
+        return negate ? -tCf : tCf;
+      }
+      final z = -_normInvLowerTail(q);
+      return negate ? -z : z;
+    }
 
     var t = nu >= 2.0
         ? _cornishFisherTInit(q, nu)
@@ -495,6 +685,7 @@ abstract final class SpecialMath {
     var hi = math.max(t * 2.0, 2.0);
     while (logStudentTSf(hi, nu) > logQ) {
       hi *= 2.0;
+      if (!hi.isFinite) break;
     }
     if (t < lo) t = lo;
     if (t > hi) t = hi;
@@ -531,12 +722,15 @@ abstract final class SpecialMath {
     return negate ? -t : t;
   }
 
-  /// Numerically stable log-sum-exp.
+  /// Numerically stable log-sum-exp with strict NaN propagation (`AL1-014`).
   static double logsumexp(List<double> values) {
     if (values.isEmpty) return double.negativeInfinity;
     var m = values[0];
+    if (m.isNaN) return double.nan;
     for (var i = 1; i < values.length; i++) {
-      if (values[i] > m) m = values[i];
+      final v = values[i];
+      if (v.isNaN) return double.nan;
+      if (v > m) m = v;
     }
     if (m.isInfinite) return m;
     var total = 0.0;
@@ -552,6 +746,7 @@ abstract final class SpecialMath {
     double low = 2.0,
     double high = 7.0,
   }) {
+    if (nEff.isNaN || low.isNaN || high.isNaN) return double.nan;
     if (high <= low) {
       return nEff >= high ? 1.0 : 0.0;
     }

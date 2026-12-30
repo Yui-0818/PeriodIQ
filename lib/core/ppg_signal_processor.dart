@@ -80,6 +80,7 @@ abstract final class PpgSignalProcessor {
   static const double minSignalStd = 1e-4;
 
   static double _clip01(double value) {
+    if (!value.isFinite) return 0.0;
     if (value <= 0.0) return 0.0;
     if (value >= 1.0) return 1.0;
     return value;
@@ -252,7 +253,7 @@ abstract final class PpgSignalProcessor {
       sYy += b * b;
     }
     final denom = math.sqrt(sXx * sYy);
-    if (denom <= 1e-18) return 0.0;
+    if (!denom.isFinite || !sXy.isFinite || denom <= 1e-18) return 0.0;
     return sXy / denom;
   }
 
@@ -436,21 +437,72 @@ abstract final class PpgSignalProcessor {
     double maxBpm = maxAcceptedBpm,
     double? clipLow,
     double? clipHigh,
+  }) =>
+      _processTraceCore(
+        samples,
+        fsHz: fsHz,
+        sqiThreshold: sqiThreshold,
+        minBpm: minBpm,
+        maxBpm: maxBpm,
+        clipLow: clipLow,
+        clipHigh: clipHigh,
+      );
+
+  static PpgProcessResult _rejectResult({
+    required String reason,
+    required int nSamples,
+    required double fsHz,
+    double clipFraction = 0.0,
+    double? bpm,
+    double sqi = 0.0,
+    double periodicityScore = 0.0,
+    double snrDb = -20.0,
+    double snrScore = 0.0,
+    double stabilityScore = 0.0,
+  }) =>
+      PpgProcessResult(
+        bpm: bpm,
+        sqi: sqi.isFinite ? sqi : 0.0,
+        accepted: false,
+        rejectReason: reason,
+        periodicityScore: periodicityScore.isFinite ? periodicityScore : 0.0,
+        snrDb: snrDb.isFinite ? snrDb : -20.0,
+        snrScore: snrScore.isFinite ? snrScore : 0.0,
+        clipFraction: clipFraction.isFinite ? clipFraction : 1.0,
+        stabilityScore: stabilityScore.isFinite ? stabilityScore : 0.0,
+        nSamples: nSamples,
+        fsHz: fsHz,
+      );
+
+  static PpgProcessResult _processTraceCore(
+    List<double> samples, {
+    double fsHz = defaultFsHz,
+    double sqiThreshold = sqiAcceptThreshold,
+    double minBpm = minAcceptedBpm,
+    double maxBpm = maxAcceptedBpm,
+    double? clipLow,
+    double? clipHigh,
+    double? rawClipFractionOverride,
   }) {
     final n = samples.length;
     if (fsHz <= 0.0 ||
         !fsHz.isFinite ||
         n < math.max(16, PyMath.roundHalfEven(fsHz * minDurationSec))) {
-      return PpgProcessResult(
-        bpm: null,
-        sqi: 0.0,
-        accepted: false,
-        rejectReason: 'too_short',
-        periodicityScore: 0.0,
-        snrDb: -20.0,
-        snrScore: 0.0,
+      return _rejectResult(
+        reason: 'too_short',
+        nSamples: n,
+        fsHz: fsHz,
         clipFraction: n == 0 ? 1.0 : 0.0,
-        stabilityScore: 0.0,
+      );
+    }
+
+    if (!sqiThreshold.isFinite ||
+        !minBpm.isFinite ||
+        !maxBpm.isFinite ||
+        minBpm > maxBpm ||
+        (rawClipFractionOverride != null && !rawClipFractionOverride.isFinite)) {
+      return _rejectResult(
+        reason: 'non_finite',
         nSamples: n,
         fsHz: fsHz,
       );
@@ -460,16 +512,8 @@ abstract final class PpgSignalProcessor {
     for (var i = 0; i < n; i++) {
       final v = samples[i];
       if (!v.isFinite) {
-        return PpgProcessResult(
-          bpm: null,
-          sqi: 0.0,
-          accepted: false,
-          rejectReason: 'non_finite',
-          periodicityScore: 0.0,
-          snrDb: -20.0,
-          snrScore: 0.0,
-          clipFraction: 0.0,
-          stabilityScore: 0.0,
+        return _rejectResult(
+          reason: 'non_finite',
           nSamples: n,
           fsHz: fsHz,
         );
@@ -483,24 +527,25 @@ abstract final class PpgSignalProcessor {
       varRaw += d * d;
     }
     final stdRaw = math.sqrt(varRaw / n);
-    final clipFrac = _computeClipFraction(
-      samples,
-      clipLow: clipLow,
-      clipHigh: clipHigh,
-    );
-    if (stdRaw < minSignalStd) {
-      return PpgProcessResult(
-        bpm: null,
-        sqi: 0.0,
-        accepted: false,
-        rejectReason: 'flatline',
-        periodicityScore: 0.0,
-        snrDb: -20.0,
-        snrScore: 0.0,
-        clipFraction: clipFrac,
-        stabilityScore: 0.0,
+    if (!meanRaw.isFinite || !varRaw.isFinite || !stdRaw.isFinite) {
+      return _rejectResult(
+        reason: 'non_finite',
         nSamples: n,
         fsHz: fsHz,
+      );
+    }
+    final clipFrac = rawClipFractionOverride ??
+        _computeClipFraction(
+          samples,
+          clipLow: clipLow,
+          clipHigh: clipHigh,
+        );
+    if (stdRaw < minSignalStd) {
+      return _rejectResult(
+        reason: 'flatline',
+        nSamples: n,
+        fsHz: fsHz,
+        clipFraction: clipFrac,
       );
     }
 
@@ -511,22 +556,25 @@ abstract final class PpgSignalProcessor {
       lowHz: bpLowHz,
       highHz: bpHighHz,
     );
+    for (var i = 0; i < n; i++) {
+      if (!detrended[i].isFinite || !filtered[i].isFinite) {
+        return _rejectResult(
+          reason: 'non_finite',
+          nSamples: n,
+          fsHz: fsHz,
+          clipFraction: clipFrac,
+        );
+      }
+    }
 
     final lagMin = math.max(2, (60.0 * fsHz / searchMaxBpm).floor());
     final lagMax = math.min(n ~/ 2, (60.0 * fsHz / searchMinBpm).ceil());
     if (lagMax <= lagMin + 2) {
-      return PpgProcessResult(
-        bpm: null,
-        sqi: 0.0,
-        accepted: false,
-        rejectReason: 'invalid_lag_range',
-        periodicityScore: 0.0,
-        snrDb: -20.0,
-        snrScore: 0.0,
-        clipFraction: clipFrac,
-        stabilityScore: 0.0,
+      return _rejectResult(
+        reason: 'invalid_lag_range',
         nSamples: n,
         fsHz: fsHz,
+        clipFraction: clipFrac,
       );
     }
 
@@ -603,9 +651,21 @@ abstract final class PpgSignalProcessor {
       rawSqi *= periodicityScore / 0.45;
     }
     final sqi = _clip01(rawSqi);
+    final metricsFinite = sqi.isFinite &&
+        rawSqi.isFinite &&
+        clipFrac.isFinite &&
+        periodicityScore.isFinite &&
+        snrDb.isFinite &&
+        snrScore.isFinite &&
+        stabilityScore.isFinite &&
+        sqiThreshold.isFinite &&
+        minBpm.isFinite &&
+        maxBpm.isFinite;
 
     String? rejectReason;
-    if (bpm == null) {
+    if (!metricsFinite || (bpm != null && !bpm.isFinite)) {
+      rejectReason = 'non_finite';
+    } else if (bpm == null) {
       rejectReason = 'no_periodic_peak';
     } else if (clipFrac > 0.05) {
       rejectReason = 'saturated_clipping';
@@ -616,12 +676,12 @@ abstract final class PpgSignalProcessor {
     }
 
     return PpgProcessResult(
-      bpm: bpm,
+      bpm: (bpm != null && bpm.isFinite) ? bpm : null,
       sqi: sqi,
       accepted: rejectReason == null,
       rejectReason: rejectReason,
       periodicityScore: periodicityScore,
-      snrDb: snrDb,
+      snrDb: snrDb.isFinite ? snrDb : -20.0,
       snrScore: snrScore,
       clipFraction: clipFrac,
       stabilityScore: stabilityScore,
@@ -630,9 +690,176 @@ abstract final class PpgSignalProcessor {
     );
   }
 
-  /// Processes a real-device PPG capture with impulse-artifact suppression,
-  /// sliding-window best-segment consensus, and optional green-channel fallback
-  /// when Red clips or fails SQI.
+  /// Resampled uniform-grid bundle produced from raw frame timestamps (`PPG-009`).
+  static ({
+    List<double> red,
+    List<double>? green,
+    List<double>? saturated,
+    double fsHz,
+    String? errorReason,
+  }) _resampleUniform({
+    required List<double> redSamples,
+    required List<double>? greenSamples,
+    required List<double>? saturatedRatios,
+    required List<int> timestampsMs,
+    required double fallbackFsHz,
+  }) {
+    final n = redSamples.length;
+    if (timestampsMs.length != n || n < 2) {
+      return (
+        red: redSamples,
+        green: greenSamples,
+        saturated: saturatedRatios,
+        fsHz: fallbackFsHz,
+        errorReason: 'invalid_timestamps',
+      );
+    }
+
+    final dts = List<double>.filled(n - 1, 0.0);
+    for (var i = 1; i < n; i++) {
+      final dt = (timestampsMs[i] - timestampsMs[i - 1]).toDouble();
+      if (!dt.isFinite || dt <= 0.0) {
+        return (
+          red: redSamples,
+          green: greenSamples,
+          saturated: saturatedRatios,
+          fsHz: fallbackFsHz,
+          errorReason: 'invalid_timestamps',
+        );
+      }
+      if (dt > 1000.0) {
+        return (
+          red: redSamples,
+          green: greenSamples,
+          saturated: saturatedRatios,
+          fsHz: fallbackFsHz,
+          errorReason: 'timestamp_gap',
+        );
+      }
+      dts[i - 1] = dt;
+    }
+
+    final medianDtMs = _median(dts);
+    if (!medianDtMs.isFinite || medianDtMs <= 0.0) {
+      return (
+        red: redSamples,
+        green: greenSamples,
+        saturated: saturatedRatios,
+        fsHz: fallbackFsHz,
+        errorReason: 'invalid_timestamps',
+      );
+    }
+
+    final targetFsHz = math.min(60.0, math.max(10.0, 1000.0 / medianDtMs));
+    final stepMs = 1000.0 / targetFsHz;
+    final t0 = timestampsMs.first.toDouble();
+    final tEnd = timestampsMs.last.toDouble();
+    final totalDurationMs = tEnd - t0;
+    if (!totalDurationMs.isFinite || totalDurationMs <= 0.0) {
+      return (
+        red: redSamples,
+        green: greenSamples,
+        saturated: saturatedRatios,
+        fsHz: targetFsHz,
+        errorReason: 'invalid_timestamps',
+      );
+    }
+
+    final m = (totalDurationMs / stepMs).floor() + 1;
+    if (m < 2) {
+      return (
+        red: redSamples,
+        green: greenSamples,
+        saturated: saturatedRatios,
+        fsHz: targetFsHz,
+        errorReason: 'too_short',
+      );
+    }
+
+    final redOut = List<double>.filled(m, 0.0);
+    final hasGreen = greenSamples != null && greenSamples.length == n;
+    final greenOut = hasGreen ? List<double>.filled(m, 0.0) : null;
+    final hasSat = saturatedRatios != null && saturatedRatios.length == n;
+    final satOut = hasSat ? List<double>.filled(m, 0.0) : null;
+
+    var srcIdx = 0;
+    for (var k = 0; k < m; k++) {
+      final tk = t0 + k * stepMs;
+      while (srcIdx < n - 2 && timestampsMs[srcIdx + 1] < tk) {
+        srcIdx++;
+      }
+      final ta = timestampsMs[srcIdx].toDouble();
+      final tb = timestampsMs[srcIdx + 1].toDouble();
+      final span = tb - ta;
+      final alpha = span > 0.0 ? _clip01((tk - ta) / span) : 0.0;
+      redOut[k] = redSamples[srcIdx] + alpha * (redSamples[srcIdx + 1] - redSamples[srcIdx]);
+      if (greenOut != null && greenSamples != null) {
+        greenOut[k] = greenSamples[srcIdx] +
+            alpha * (greenSamples[srcIdx + 1] - greenSamples[srcIdx]);
+      }
+      if (satOut != null && saturatedRatios != null) {
+        final sa = saturatedRatios[srcIdx];
+        final sb = saturatedRatios[srcIdx + 1];
+        if (!sa.isFinite || !sb.isFinite) {
+          satOut[k] = double.nan;
+        } else {
+          // Preserve worst-case saturation across interpolated endpoints.
+          satOut[k] = math.max(sa, sb);
+        }
+      }
+    }
+
+    return (
+      red: redOut,
+      green: greenOut,
+      saturated: satOut,
+      fsHz: targetFsHz,
+      errorReason: null,
+    );
+  }
+
+  /// Combines unsmoothed raw sample clipping with per-frame camera saturation ratios.
+  static double _computeEffectiveRawClipFraction(
+    List<double> rawSamples, {
+    List<double>? saturatedRatios,
+    double? clipLow,
+    double? clipHigh,
+  }) {
+    final rawClip = _computeClipFraction(
+      rawSamples,
+      clipLow: clipLow,
+      clipHigh: clipHigh,
+    );
+    if (saturatedRatios == null || saturatedRatios.isEmpty) {
+      return rawClip;
+    }
+    if (saturatedRatios.length != rawSamples.length) {
+      return double.nan;
+    }
+    var sum = 0.0;
+    var highFrames = 0;
+    for (var i = 0; i < saturatedRatios.length; i++) {
+      final r = saturatedRatios[i];
+      if (!r.isFinite || r < 0.0) {
+        return double.nan;
+      }
+      sum += r;
+      if (r >= 0.05) {
+        highFrames++;
+      }
+    }
+    final satMean = sum / saturatedRatios.length;
+    final satHighFrac = highFrames / saturatedRatios.length;
+    return math.max(rawClip, math.max(satMean, satHighFrac));
+  }
+
+  /// Processes a real-device PPG capture with:
+  /// 1. Optional uniform-grid resampling from real frame timestamps (`PPG-009`)
+  /// 2. Unsmoothed raw clipping + Camera2 `saturatedRatios` enforcement (`PPG-007`)
+  /// 3. Disjoint non-overlapping sub-window consensus without SQI inflation (`PPG-008`)
+  /// 4. Nyquist-bound sub-harmonic & out-of-band fundamental rejection (`PPG-003`)
+  /// 5. Dual-channel Red/Green BPM consistency verification (`PPG-009`)
+  /// 6. Strict Fail-Closed handling for `NaN`/`Infinity` (`PPG-010`)
   ///
   /// Keeps [processTrace] 100% untouched for golden-vector parity while strictly
   /// enforcing `sqi >= sqiThreshold` and `minBpm <= bpm <= maxBpm`.
@@ -643,26 +870,150 @@ abstract final class PpgSignalProcessor {
     double sqiThreshold = sqiAcceptThreshold,
     double minBpm = minAcceptedBpm,
     double maxBpm = maxAcceptedBpm,
+    List<int>? timestampsMs,
+    List<double>? saturatedRatios,
   }) {
+    if (!fsHz.isFinite ||
+        fsHz <= 0.0 ||
+        !sqiThreshold.isFinite ||
+        !minBpm.isFinite ||
+        !maxBpm.isFinite ||
+        minBpm > maxBpm) {
+      return _rejectResult(
+        reason: (!fsHz.isFinite || fsHz <= 0.0) ? 'too_short' : 'non_finite',
+        nSamples: redSamples.length,
+        fsHz: fsHz,
+      );
+    }
+
+    if (greenSamples != null && greenSamples.length != redSamples.length) {
+      return _rejectResult(
+        reason: 'invalid_channel_length',
+        nSamples: redSamples.length,
+        fsHz: fsHz,
+      );
+    }
+    if (saturatedRatios != null && saturatedRatios.length != redSamples.length) {
+      return _rejectResult(
+        reason: 'invalid_saturation_length',
+        nSamples: redSamples.length,
+        fsHz: fsHz,
+      );
+    }
+
+    var effectiveRed = redSamples;
+    var effectiveGreen = greenSamples;
+    var effectiveSat = saturatedRatios;
+    var effectiveFsHz = fsHz;
+
+    if (timestampsMs != null) {
+      final resampled = _resampleUniform(
+        redSamples: redSamples,
+        greenSamples: greenSamples,
+        saturatedRatios: saturatedRatios,
+        timestampsMs: timestampsMs,
+        fallbackFsHz: fsHz,
+      );
+      if (resampled.errorReason != null) {
+        return _rejectResult(
+          reason: resampled.errorReason!,
+          nSamples: redSamples.length,
+          fsHz: resampled.fsHz,
+        );
+      }
+      effectiveRed = resampled.red;
+      effectiveGreen = resampled.green;
+      effectiveSat = resampled.saturated;
+      effectiveFsHz = resampled.fsHz;
+    }
+
     final redResult = _processSingleLiveChannel(
-      redSamples,
-      fsHz: fsHz,
+      effectiveRed,
+      fsHz: effectiveFsHz,
       sqiThreshold: sqiThreshold,
       minBpm: minBpm,
       maxBpm: maxBpm,
+      saturatedRatios: effectiveSat,
     );
 
-    if (greenSamples != null && greenSamples.length == redSamples.length) {
-      final redClip = _computeClipFraction(redSamples);
-      if (redClip > 0.02 || !redResult.accepted || redResult.sqi < sqiThreshold) {
-        final greenResult = _processSingleLiveChannel(
-          greenSamples,
-          fsHz: fsHz,
-          sqiThreshold: sqiThreshold,
-          minBpm: minBpm,
-          maxBpm: maxBpm,
-        );
+    if (effectiveGreen != null && effectiveGreen.length == effectiveRed.length) {
+      final (double? rLow, double? rHigh) = _resolveClipBounds(effectiveRed);
+      final redClip = _computeEffectiveRawClipFraction(
+        effectiveRed,
+        saturatedRatios: effectiveSat,
+        clipLow: rLow,
+        clipHigh: rHigh,
+      );
+      final bool redHardBlocked = redResult.rejectReason == 'bpm_out_of_range' ||
+          redResult.rejectReason == 'non_finite' ||
+          redResult.rejectReason == 'too_short' ||
+          redResult.rejectReason == 'flatline';
+      if (redHardBlocked && redClip <= 0.02) {
+        return redResult;
+      }
+
+      final greenResult = _processSingleLiveChannel(
+        effectiveGreen,
+        fsHz: effectiveFsHz,
+        sqiThreshold: sqiThreshold,
+        minBpm: minBpm,
+        maxBpm: maxBpm,
+        saturatedRatios: effectiveSat,
+      );
+
+      // Red accepted: cross-check Green for ambient flicker / harmonic disagreement.
+      if (redResult.accepted && redResult.bpm != null) {
+        final bool greenStrong = greenResult.accepted ||
+            (greenResult.bpm != null &&
+                greenResult.periodicityScore >= 0.55 &&
+                greenResult.snrDb >= 3.5);
+        if (greenStrong && greenResult.bpm != null) {
+          if ((redResult.bpm! - greenResult.bpm!).abs() > 6.0) {
+            return _rejectResult(
+              reason: 'channel_mismatch',
+              bpm: redResult.bpm,
+              sqi: math.min(redResult.sqi, greenResult.sqi),
+              periodicityScore: redResult.periodicityScore,
+              snrDb: redResult.snrDb,
+              snrScore: redResult.snrScore,
+              clipFraction: redResult.clipFraction,
+              stabilityScore: redResult.stabilityScore,
+              nSamples: redResult.nSamples,
+              fsHz: effectiveFsHz,
+            );
+          }
+        }
+        return redResult;
+      }
+
+      // Red clipped under bright torch: allow clean Green channel fallback.
+      if (redClip > 0.02 || redResult.rejectReason == 'saturated_clipping') {
+        if (greenResult.accepted) {
+          return greenResult;
+        }
         return _pickBetterLiveResult(redResult, greenResult);
+      }
+
+      // Red failed SQI without clipping: require Green to agree with any strong
+      // Red candidate BPM before accepting fallback.
+      if (greenResult.accepted && greenResult.bpm != null) {
+        if (redResult.bpm != null &&
+            redResult.periodicityScore >= 0.45 &&
+            (greenResult.bpm! - redResult.bpm!).abs() > 6.0) {
+          return _rejectResult(
+            reason: 'channel_mismatch',
+            bpm: redResult.bpm,
+            sqi: math.min(redResult.sqi, greenResult.sqi),
+            periodicityScore: redResult.periodicityScore,
+            snrDb: redResult.snrDb,
+            snrScore: redResult.snrScore,
+            clipFraction: redResult.clipFraction,
+            stabilityScore: redResult.stabilityScore,
+            nSamples: redResult.nSamples,
+            fsHz: effectiveFsHz,
+          );
+        }
+        return greenResult;
       }
     }
     return redResult;
@@ -750,9 +1101,84 @@ abstract final class PpgSignalProcessor {
       if (v > sMax) sMax = v;
     }
     if (sMax > 1.5 || sMin < -0.1) {
-      return (1.0, 254.0);
+      // Align upper saturation bound with Camera2 per-pixel threshold (250.0).
+      return (1.0, 250.0);
     }
     return (null, null);
+  }
+
+  static PpgProcessResult? _checkHighFrequencyFundamental(
+    PpgProcessResult candidate,
+    List<double> signalSlice, {
+    required double fsHz,
+    required double maxBpm,
+  }) {
+    if (!candidate.accepted || candidate.bpm == null || !candidate.bpm!.isFinite) {
+      return null;
+    }
+    final f0 = candidate.bpm! / 60.0;
+    final detrendedSlice = detrendDcAndLinear(signalSlice, fsHz: fsHz);
+    final p0 = _goertzelPower(detrendedSlice, f0, fsHz);
+    if (!p0.isFinite) {
+      return _rejectResult(
+        reason: 'non_finite',
+        nSamples: candidate.nSamples,
+        fsHz: fsHz,
+        clipFraction: candidate.clipFraction,
+      );
+    }
+
+    // Check harmonics across the full Nyquist-safe spectrum (not capped at bpHighHz).
+    final nyqLim = 0.5 * fsHz * 0.90;
+    for (final int mult in const <int>[2, 3, 4, 5, 6]) {
+      final fHarm = mult * f0;
+      if (fHarm <= nyqLim) {
+        final pHarm = _goertzelPower(detrendedSlice, fHarm, fsHz);
+        if (pHarm > 2.5 * p0 && mult * candidate.bpm! > maxBpm) {
+          return _rejectResult(
+            reason: 'bpm_out_of_range',
+            bpm: mult * candidate.bpm!,
+            sqi: candidate.sqi,
+            periodicityScore: candidate.periodicityScore,
+            snrDb: candidate.snrDb,
+            snrScore: candidate.snrScore,
+            clipFraction: candidate.clipFraction,
+            stabilityScore: candidate.stabilityScore,
+            nSamples: candidate.nSamples,
+            fsHz: candidate.fsHz,
+          );
+        }
+      }
+    }
+
+    // Broadband fundamental scan above maxBpm/60 to catch non-integer sub-harmonic
+    // aliasing while permitting physiological harmonics (typically < 1.5 * p0).
+    final scanStart = (maxBpm / 60.0) + 0.10;
+    var bestOutHz = 0.0;
+    var bestOutPow = 0.0;
+    for (var f = scanStart; f <= nyqLim; f += 0.05) {
+      final pF = _goertzelPower(detrendedSlice, f, fsHz);
+      if (pF > bestOutPow) {
+        bestOutPow = pF;
+        bestOutHz = f;
+      }
+    }
+    if (bestOutPow > 2.5 * p0 && bestOutHz * 60.0 > maxBpm) {
+      return _rejectResult(
+        reason: 'bpm_out_of_range',
+        bpm: bestOutHz * 60.0,
+        sqi: candidate.sqi,
+        periodicityScore: candidate.periodicityScore,
+        snrDb: candidate.snrDb,
+        snrScore: candidate.snrScore,
+        clipFraction: candidate.clipFraction,
+        stabilityScore: candidate.stabilityScore,
+        nSamples: candidate.nSamples,
+        fsHz: candidate.fsHz,
+      );
+    }
+
+    return null;
   }
 
   static PpgProcessResult _processSingleLiveChannel(
@@ -761,12 +1187,17 @@ abstract final class PpgSignalProcessor {
     required double sqiThreshold,
     required double minBpm,
     required double maxBpm,
+    List<double>? saturatedRatios,
   }) {
     final n = samples.length;
     if (!fsHz.isFinite ||
         fsHz <= 0.0 ||
+        !sqiThreshold.isFinite ||
+        !minBpm.isFinite ||
+        !maxBpm.isFinite ||
+        minBpm > maxBpm ||
         n < math.max(16, PyMath.roundHalfEven(fsHz * minDurationSec))) {
-      return processTrace(
+      return _processTraceCore(
         samples,
         fsHz: fsHz,
         sqiThreshold: sqiThreshold,
@@ -779,7 +1210,7 @@ abstract final class PpgSignalProcessor {
     for (var i = 0; i < n; i++) {
       final v = samples[i];
       if (!v.isFinite) {
-        return processTrace(
+        return _processTraceCore(
           samples,
           fsHz: fsHz,
           sqiThreshold: sqiThreshold,
@@ -796,23 +1227,53 @@ abstract final class PpgSignalProcessor {
       varRaw += d * d;
     }
     final stdRaw = math.sqrt(varRaw / n);
-    if (stdRaw < minSignalStd) {
-      return processTrace(
-        samples,
+    if (!meanRaw.isFinite || !varRaw.isFinite || !stdRaw.isFinite) {
+      return _rejectResult(
+        reason: 'non_finite',
+        nSamples: n,
         fsHz: fsHz,
-        sqiThreshold: sqiThreshold,
-        minBpm: minBpm,
-        maxBpm: maxBpm,
       );
     }
 
     final (double? clipLow, double? clipHigh) = _resolveClipBounds(samples);
+    final rawClipFrac = _computeEffectiveRawClipFraction(
+      samples,
+      saturatedRatios: saturatedRatios,
+      clipLow: clipLow,
+      clipHigh: clipHigh,
+    );
+    if (!rawClipFrac.isFinite) {
+      return _rejectResult(
+        reason: 'non_finite',
+        nSamples: n,
+        fsHz: fsHz,
+      );
+    }
+    if (stdRaw < minSignalStd) {
+      return _rejectResult(
+        reason: 'flatline',
+        nSamples: n,
+        fsHz: fsHz,
+        clipFraction: rawClipFrac,
+      );
+    }
+    if (rawClipFrac > 0.05) {
+      return _rejectResult(
+        reason: 'saturated_clipping',
+        nSamples: n,
+        fsHz: fsHz,
+        clipFraction: rawClipFrac,
+      );
+    }
+
+    // Compute clipping strictly on unsmoothed raw samples (PPG-007), while
+    // running Hampel + 3-tap smoothing only to suppress isolated motion spikes.
     var cleaned = _hampelFilter(samples);
     if (fsHz >= 24.0) {
       cleaned = _smooth3TapZeroPhase(cleaned);
     }
 
-    final fullResult = processTrace(
+    final fullResult = _processTraceCore(
       cleaned,
       fsHz: fsHz,
       sqiThreshold: sqiThreshold,
@@ -820,21 +1281,37 @@ abstract final class PpgSignalProcessor {
       maxBpm: maxBpm,
       clipLow: clipLow,
       clipHigh: clipHigh,
+      rawClipFractionOverride: rawClipFrac,
     );
 
-    if (n < PyMath.roundHalfEven(fsHz * 9.0)) {
+    if (fullResult.accepted) {
+      final rej = _checkHighFrequencyFundamental(
+        fullResult,
+        cleaned,
+        fsHz: fsHz,
+        maxBpm: maxBpm,
+      );
+      if (rej != null) return rej;
+    }
+
+    if (n < PyMath.roundHalfEven(fsHz * 12.0)) {
       return fullResult;
     }
 
+    // Disjoint non-overlapping sub-window consensus (PPG-008):
+    // - No +0.08 SQI inflation
+    // - No single-window bestAnyWindow fallback
+    // - Each window must independently pass all fail-closed gates on raw clipping
+    //   and high-frequency fundamental checks.
     final windowSpecs = <(double, double)>[(6.0, 1.0)];
-    if (n >= PyMath.roundHalfEven(fsHz * 12.0)) {
+    if (n >= PyMath.roundHalfEven(fsHz * 17.0)) {
       windowSpecs.add((8.5, 1.5));
     }
 
-    final candidates = <PpgProcessResult>[];
-    PpgProcessResult? bestAnyWindow;
+    final acceptedWindows = <({int start, int end, PpgProcessResult res})>[];
     for (final (double winSec, double strideSec) in windowSpecs) {
       final winLen = math.min(n, PyMath.roundHalfEven(fsHz * winSec));
+      if (winLen * 2 > n) continue; // Cannot form two disjoint windows of winLen.
       final stride = math.max(1, PyMath.roundHalfEven(fsHz * strideSec));
       final starts = <int>[];
       var s = 0;
@@ -848,133 +1325,85 @@ abstract final class PpgSignalProcessor {
       }
 
       for (final start in starts) {
-        final winSlice = cleaned.sublist(start, start + winLen);
-        final (double? wLow, double? wHigh) = _resolveClipBounds(winSlice);
-        final res = processTrace(
-          winSlice,
+        final end = start + winLen;
+        final rawSlice = samples.sublist(start, end);
+        final satSlice = saturatedRatios?.sublist(start, end);
+        final winRawClip = _computeEffectiveRawClipFraction(
+          rawSlice,
+          saturatedRatios: satSlice,
+          clipLow: clipLow,
+          clipHigh: clipHigh,
+        );
+        if (!winRawClip.isFinite || winRawClip > 0.05) {
+          continue;
+        }
+        final cleanSlice = cleaned.sublist(start, end);
+        final res = _processTraceCore(
+          cleanSlice,
           fsHz: fsHz,
           sqiThreshold: sqiThreshold,
           minBpm: minBpm,
           maxBpm: maxBpm,
-          clipLow: wLow,
-          clipHigh: wHigh,
+          clipLow: clipLow,
+          clipHigh: clipHigh,
+          rawClipFractionOverride: winRawClip,
         );
-        if (bestAnyWindow == null || res.sqi > bestAnyWindow.sqi) {
-          bestAnyWindow = res;
+        if (!res.accepted || res.bpm == null) {
+          continue;
         }
-        if (res.bpm != null &&
-            res.bpm! >= minBpm &&
-            res.bpm! <= maxBpm &&
-            res.sqi >= 0.55) {
-          candidates.add(res);
+        final hfReject = _checkHighFrequencyFundamental(
+          res,
+          cleanSlice,
+          fsHz: fsHz,
+          maxBpm: maxBpm,
+        );
+        if (hfReject != null) {
+          continue;
         }
+        acceptedWindows.add((start: start, end: end, res: res));
       }
     }
 
     PpgProcessResult? consensusResult;
-    if (candidates.length >= 2) {
-      final bySqi = List<PpgProcessResult>.of(candidates)
-        ..sort((a, b) => b.sqi.compareTo(a.sqi));
-      final topCount = math.min(
-        bySqi.length,
-        math.max(2, (bySqi.length * 2) ~/ 3),
-      );
-      final topBpms =
-          bySqi.take(topCount).map((r) => r.bpm!).toList(growable: false);
-      final anchorBpm = _median(topBpms);
-
-      final cluster = bySqi
-          .where((r) => (r.bpm! - anchorBpm).abs() <= 6.0)
-          .toList(growable: false);
-      if (cluster.length >= 2) {
-        final bestCluster = cluster.first;
-        final tightCluster = cluster
-            .where((r) => (r.bpm! - bestCluster.bpm!).abs() <= 2.0)
-            .toList(growable: false);
-
-        var effectiveSqi = bestCluster.sqi;
-        if (tightCluster.length >= 2) {
-          final tightSqis =
-              tightCluster.map((r) => r.sqi).toList(growable: false);
-          final tightMedSqi = _median(tightSqis);
-          var minClusterBpm = tightCluster[0].bpm!;
-          var maxClusterBpm = tightCluster[0].bpm!;
-          for (var i = 1; i < tightCluster.length; i++) {
-            final b = tightCluster[i].bpm!;
-            if (b < minClusterBpm) minClusterBpm = b;
-            if (b > maxClusterBpm) maxClusterBpm = b;
-          }
-          final spread = maxClusterBpm - minClusterBpm;
-          if (tightMedSqi >= 0.68 &&
-              spread <= 4.0 &&
-              bestCluster.periodicityScore >= 0.50 &&
-              bestCluster.snrDb >= 3.5 &&
-              bestCluster.clipFraction <= 0.03) {
-            effectiveSqi = math.min(0.95, bestCluster.sqi + 0.08);
-          }
+    double bestConsensusScore = -1.0;
+    for (var i = 0; i < acceptedWindows.length; i++) {
+      final a = acceptedWindows[i];
+      for (var j = i + 1; j < acceptedWindows.length; j++) {
+        final b = acceptedWindows[j];
+        final bool disjoint = b.start >= a.end || a.start >= b.end;
+        if (!disjoint) continue;
+        final double diffBpm = (a.res.bpm! - b.res.bpm!).abs();
+        if (diffBpm > 4.5) continue;
+        // Never inflate SQI beyond the weaker agreeing window.
+        final double pairSqi = math.min(a.res.sqi, b.res.sqi);
+        if (pairSqi < sqiThreshold) continue;
+        if (pairSqi > bestConsensusScore) {
+          bestConsensusScore = pairSqi;
+          final avgBpm = 0.5 * (a.res.bpm! + b.res.bpm!);
+          consensusResult = PpgProcessResult(
+            bpm: avgBpm,
+            sqi: pairSqi,
+            accepted: avgBpm >= minBpm && avgBpm <= maxBpm,
+            rejectReason: (avgBpm >= minBpm && avgBpm <= maxBpm)
+                ? null
+                : 'bpm_out_of_range',
+            periodicityScore:
+                math.min(a.res.periodicityScore, b.res.periodicityScore),
+            snrDb: math.min(a.res.snrDb, b.res.snrDb),
+            snrScore: math.min(a.res.snrScore, b.res.snrScore),
+            clipFraction: math.max(a.res.clipFraction, b.res.clipFraction),
+            stabilityScore:
+                math.min(a.res.stabilityScore, b.res.stabilityScore),
+            nSamples: a.res.nSamples + b.res.nSamples,
+            fsHz: fsHz,
+          );
         }
-
-        String? rejectReason;
-        if (bestCluster.clipFraction > 0.05) {
-          rejectReason = 'saturated_clipping';
-        } else if (effectiveSqi < sqiThreshold) {
-          rejectReason = 'low_sqi';
-        } else if (bestCluster.bpm! < minBpm || bestCluster.bpm! > maxBpm) {
-          rejectReason = 'bpm_out_of_range';
-        }
-        consensusResult = PpgProcessResult(
-          bpm: bestCluster.bpm,
-          sqi: effectiveSqi,
-          accepted: rejectReason == null,
-          rejectReason: rejectReason,
-          periodicityScore: bestCluster.periodicityScore,
-          snrDb: bestCluster.snrDb,
-          snrScore: bestCluster.snrScore,
-          clipFraction: bestCluster.clipFraction,
-          stabilityScore: bestCluster.stabilityScore,
-          nSamples: bestCluster.nSamples,
-          fsHz: bestCluster.fsHz,
-        );
       }
     }
 
-    var best = fullResult;
     if (consensusResult != null) {
-      best = _pickBetterLiveResult(best, consensusResult);
-    } else if (bestAnyWindow != null) {
-      best = _pickBetterLiveResult(best, bestAnyWindow);
+      return _pickBetterLiveResult(fullResult, consensusResult);
     }
-
-    // Reject high-BPM (> maxBpm) signals that alias to a sub-harmonic (1/2, 1/3, 1/4)
-    // inside [minBpm, maxBpm] where virtually all spectral power sits at the true higher harmonic.
-    if (best.accepted && best.bpm != null) {
-      final f0 = best.bpm! / 60.0;
-      final detrendedClean = detrendDcAndLinear(cleaned, fsHz: fsHz);
-      final p0 = _goertzelPower(detrendedClean, f0, fsHz);
-      final nyqLim = math.min(bpHighHz, 0.5 * fsHz * 0.90);
-      for (final int mult in const <int>[2, 3, 4]) {
-        final fHarm = mult * f0;
-        if (fHarm <= nyqLim) {
-          final pHarm = _goertzelPower(detrendedClean, fHarm, fsHz);
-          if (pHarm > 2.5 * p0 && mult * best.bpm! > maxBpm) {
-            return PpgProcessResult(
-              bpm: mult * best.bpm!,
-              sqi: best.sqi,
-              accepted: false,
-              rejectReason: 'bpm_out_of_range',
-              periodicityScore: best.periodicityScore,
-              snrDb: best.snrDb,
-              snrScore: best.snrScore,
-              clipFraction: best.clipFraction,
-              stabilityScore: best.stabilityScore,
-              nSamples: best.nSamples,
-              fsHz: best.fsHz,
-            );
-          }
-        }
-      }
-    }
-
-    return best;
+    return fullResult;
   }
 }

@@ -36,3 +36,4 @@ flutter:
     - web_frontend/js/pages/
     - web_frontend/js/shell/
     - assets/models/v2.0.0/
+    - assets/notices/THIRD_PARTY_NOTICES.txt

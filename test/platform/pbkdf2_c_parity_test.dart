@@ -117,6 +117,107 @@ Future<({DynamicLibrary? lib, Directory? tempDir})> _compileHostSharedLib(
     return (lib: DynamicLibrary.open(dllPath), tempDir: tempDir);
   }
 
+  if (Platform.isLinux) {
+    final String cppDir =
+        '$repoRoot/android/app/src/main/cpp';
+    final String soPath = '${tempDir.path}/libpiq_pbkdf2_core.so';
+    final ProcessResult soRes = await Process.run('gcc', <String>[
+      '-std=c11',
+      '-O2',
+      '-Wall',
+      '-Wextra',
+      '-Werror',
+      '-shared',
+      '-fPIC',
+      '-I$cppDir',
+      cSource,
+      '-o',
+      soPath,
+    ]);
+    if (soRes.exitCode != 0) {
+      fail('Failed to compile libpiq_pbkdf2_core.so on Linux:\n${soRes.stdout}\n${soRes.stderr}');
+    }
+
+    // Run a standalone C11 ASan/UBSan binary because dlopen() of an ASan .so
+    // into a non-instrumented Dart VM process fails without LD_PRELOAD.
+    final String harnessPath = '${tempDir.path}/piq_pbkdf2_asan_harness.c';
+    final String binPath = '${tempDir.path}/piq_pbkdf2_asan_harness';
+    await File(harnessPath).writeAsString('''
+#include <stdio.h>
+#include <string.h>
+#include "piq_pbkdf2_core.h"
+
+static void to_hex(const uint8_t in[32], char out[65]) {
+  static const char *hex = "0123456789abcdef";
+  for (int i = 0; i < 32; ++i) {
+    out[i * 2] = hex[(in[i] >> 4) & 0xf];
+    out[i * 2 + 1] = hex[in[i] & 0xf];
+  }
+  out[64] = '\\0';
+}
+
+static int check_vec(const char *pass, const char *salt, uint32_t iters, const char *expected) {
+  uint8_t out[32];
+  char got[65];
+  if (piq_pbkdf2_hmac_sha256((const uint8_t *)pass, strlen(pass),
+                             (const uint8_t *)salt, strlen(salt),
+                             iters, out) != 0) {
+    fprintf(stderr, "derive failed for iters=%u\\n", iters);
+    return 1;
+  }
+  to_hex(out, got);
+  if (strcmp(got, expected) != 0) {
+    fprintf(stderr, "mismatch: got %s expected %s\\n", got, expected);
+    return 1;
+  }
+  return 0;
+}
+
+int main(void) {
+  uint8_t out[32];
+  if (check_vec("password", "salt", 1u,
+      "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b") != 0) return 1;
+  if (check_vec("password", "salt", 4096u,
+      "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a") != 0) return 1;
+  if (check_vec("", "salt", 1u,
+      "f135c27993baf98773c5cdb40a5706ce6a345cde61b000a67858650cd6a324d7") != 0) return 1;
+  if (check_vec(
+      "long_passphrase_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "salt_long_key_over_64_bytes_0123456789012345678901234567890123456789", 16u,
+      "4864cf332fd3e360633fd662e19f581efbcf3d6ba2631793e7f143bb329e7f6b") != 0) return 1;
+  if (piq_pbkdf2_hmac_sha256(NULL, 0u, NULL, 0u, 0u, out) != -1) return 2;
+  if (piq_pbkdf2_hmac_sha256(NULL, 0u, NULL, 0u, 2000001u, out) != -1) return 3;
+  if (piq_pbkdf2_hmac_sha256(NULL, 1u, NULL, 0u, 1u, out) != -1) return 4;
+  if (piq_pbkdf2_hmac_sha256(NULL, 0u, NULL, 1u, 1u, out) != -1) return 5;
+  if (piq_pbkdf2_hmac_sha256(NULL, 0u, NULL, 0u, 1u, NULL) != -1) return 6;
+  return 0;
+}
+''');
+    final ProcessResult sanCompile = await Process.run('gcc', <String>[
+      '-std=c11',
+      '-O2',
+      '-Wall',
+      '-Wextra',
+      '-Werror',
+      '-fsanitize=address,undefined',
+      '-fno-omit-frame-pointer',
+      '-I$cppDir',
+      cSource,
+      harnessPath,
+      '-o',
+      binPath,
+    ]);
+    if (sanCompile.exitCode != 0) {
+      fail('Failed to compile C11 ASan/UBSan harness on Linux:\n${sanCompile.stdout}\n${sanCompile.stderr}');
+    }
+    final ProcessResult sanRun = await Process.run(binPath, const <String>[]);
+    if (sanRun.exitCode != 0) {
+      fail('C11 ASan/UBSan harness failed (exit ${sanRun.exitCode}):\n${sanRun.stdout}\n${sanRun.stderr}');
+    }
+
+    return (lib: DynamicLibrary.open(soPath), tempDir: tempDir);
+  }
+
   return (lib: null, tempDir: tempDir);
 }
 
