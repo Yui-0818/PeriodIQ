@@ -4,11 +4,11 @@ Thank you for your interest in improving PeriodIQ!
 
 ## Code & Contribution Guidelines
 
-1. **Privacy-First Invariant**: Never introduce outbound network requests, analytics, telemetry, crash reporting, or `android.permission.INTERNET` on Android (and keep `android:allowBackup="false"` on Android Release). On Windows, the native application must make zero outbound network requests and run zero local HTTP servers. All builds must pass Privacy Gate v2.
+1. **Privacy-First Invariant**: Never introduce outbound network requests, analytics, telemetry, crash reporting, or `android.permission.INTERNET` on Android (and keep `android:allowBackup="false"` on Android Release). On Windows, the native application must make zero outbound network requests and run zero local HTTP servers. All builds must pass Privacy Gate v3.
 2. **Local-Only Data**: Never commit personal health data, databases (`*.db`, `*.sqlite*`, `*.bak`), signing keys (`*.keystore`, `keystore.properties`), local snapshots/backups (`pre-import-*.json`, `periodiq-backup*.json`), or build outputs. All automated tests and screenshots must use synthetic data only.
 3. **Toolchain & Architecture**:
    - Use FVM for all Flutter/Dart commands (`fvm flutter analyze`, `fvm flutter test`).
-   - Enforce the four-layer unidirectional architecture (`presentation → domain ← data → platform`) and keep `lib/domain/` strictly pure Dart (no `package:flutter/...`, `dart:io`, or platform plugins).
+   - Enforce the four-layer unidirectional architecture (`web_frontend/ (presentation) → bridge/ & app/ → domain ← data → platform`) and keep `lib/domain/` strictly pure Dart (no `package:flutter/...`, `dart:io`, or platform plugins).
 
 ## Contributor License Agreement (Important)
 
