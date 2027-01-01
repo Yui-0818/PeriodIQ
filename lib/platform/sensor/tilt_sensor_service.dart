@@ -32,6 +32,9 @@ abstract interface class TiltSensorService {
   /// Whether the active platform provides hardware tilt parallax input.
   bool get isSupported;
 
+  /// Probes actual hardware sensor availability on supported platforms.
+  Future<bool> checkAvailability();
+
   /// Broadcast or single-subscription tilt sample stream.
   ///
   /// Cancelling the active subscription MUST immediately release the native
@@ -45,15 +48,20 @@ abstract interface class TiltSensorService {
 final class AndroidTiltSensorService implements TiltSensorService {
   AndroidTiltSensorService({
     String channelName = defaultChannelName,
+    String bridgeChannelName = defaultBridgeChannelName,
     this.targetPlatformOverride,
   })  : _channelName = channelName,
-        _methodChannel = MethodChannel(channelName);
+        _methodChannel = MethodChannel(channelName),
+        _bridgeChannel = MethodChannel(bridgeChannelName);
 
   static const String defaultChannelName =
       'io.github.yui0818.periodiq/tilt_sensor';
+  static const String defaultBridgeChannelName =
+      'io.github.yui0818.periodiq/bridge';
 
   final String _channelName;
   final MethodChannel _methodChannel;
+  final MethodChannel _bridgeChannel;
   final TargetPlatform? targetPlatformOverride;
 
   @override
@@ -61,6 +69,23 @@ final class AndroidTiltSensorService implements TiltSensorService {
       !kIsWeb &&
       (targetPlatformOverride ?? defaultTargetPlatform) ==
           TargetPlatform.android;
+
+  @override
+  Future<bool> checkAvailability() async {
+    if (!isSupported) {
+      return false;
+    }
+    try {
+      final bool? available =
+          await _bridgeChannel.invokeMethod<bool>('hasAnyTiltSensor');
+      return available ?? true;
+    } on MissingPluginException {
+      // Older/test hosts without `hasAnyTiltSensor` fall back to platform flag.
+      return true;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   @override
   Stream<TiltSample> get stream {
@@ -162,6 +187,9 @@ final class NoopTiltSensorService implements TiltSensorService {
   bool get isSupported => false;
 
   @override
+  Future<bool> checkAvailability() async => false;
+
+  @override
   Stream<TiltSample> get stream => const Stream<TiltSample>.empty();
 }
 
@@ -183,6 +211,9 @@ final class FakeTiltSensorService implements TiltSensorService {
 
   @override
   final bool isSupported;
+
+  @override
+  Future<bool> checkAvailability() async => isSupported;
 
   int _activeListeners = 0;
   int _totalSubscriptions = 0;

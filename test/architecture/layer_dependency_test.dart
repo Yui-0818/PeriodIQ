@@ -519,23 +519,23 @@ void main() {
       final insightsCssFile =
           File(_join(_join(webDir.path, 'css'), 'insights.css'));
       final insightsCss = insightsCssFile.readAsStringSync();
-      expect(insightsCssFile.lengthSync(), lessThanOrEqualTo(38000),
-          reason: 'insights.css must stay <= 38,000 bytes');
+      expect(insightsCssFile.lengthSync(), lessThanOrEqualTo(64000),
+          reason: 'insights.css must stay <= 64,000 bytes (flat universal CSS)');
       expect(insightsCss.contains('.x-fc-s+.x-fc-s'), isFalse,
           reason: 'Broken adjacent-sibling .x-fc-s+.x-fc-s must not reappear');
       expect(insightsCss.contains('.x-fc-s + .x-fc-s'), isFalse,
           reason: 'Broken adjacent-sibling .x-fc-s + .x-fc-s must not reappear');
       final sharedBlockStart = insightsCss.indexOf('#pg-ins{');
       final mobileBlockStart =
-          insightsCss.indexOf('body:not(.piq-shell) #pg-ins{');
+          insightsCss.indexOf('body:not(.piq-shell) #pg-ins');
       final desktopBlockStart =
-          insightsCss.indexOf('body.piq-shell #pg-ins{');
+          insightsCss.indexOf('body.piq-shell #pg-ins');
       expect(sharedBlockStart, greaterThan(-1),
           reason: 'Shared Insights block missing');
       expect(mobileBlockStart, greaterThan(sharedBlockStart),
-          reason: 'Mobile Insights block missing');
+          reason: 'Mobile Insights rules missing');
       expect(desktopBlockStart, greaterThan(mobileBlockStart),
-          reason: 'Desktop Insights block missing');
+          reason: 'Desktop Insights rules missing');
       final sharedBlock =
           insightsCss.substring(sharedBlockStart, mobileBlockStart);
       expect(sharedBlock.contains('.x-fc-meridian'), isTrue,
@@ -825,6 +825,8 @@ void main() {
       expect(insightsJs.contains('filter(x => x >= 7 && x <= 90)'), isFalse,
           reason: 'WCB-011: dead local rolling-mean backtest replay must remain removed from insights.js');
     });
+
+    _registerCssCompatibilityGate(webDir);
   });
 }
 
@@ -926,6 +928,122 @@ void _assertHeadlessBridgeImportAllowed(
       reason: '$relPath (bridge) must not depend on presentation/: $rawUri',
     );
   }
+}
+
+void _registerCssCompatibilityGate(Directory webDir) {
+  test('All web_frontend/css/*.css forbid native CSS Nesting & unbalanced syntax', () {
+    final cssDir = Directory(_join(webDir.path, 'css'));
+    expect(cssDir.existsSync(), isTrue, reason: 'web_frontend/css/ missing');
+    final cssFiles = cssDir
+        .listSync()
+        .whereType<File>()
+        .where((File f) => f.path.endsWith('.css'))
+        .toList()
+      ..sort((File a, File b) => a.path.compareTo(b.path));
+    expect(cssFiles, isNotEmpty);
+
+    for (final file in cssFiles) {
+      final name = _basename(file.path);
+      final src = file.readAsStringSync();
+      final stack = <({bool isGroup, bool isKf, String hdr})>[];
+      final buf = StringBuffer();
+      var inComment = false;
+      String? quote;
+      var parenDepth = 0;
+      var trueNested = 0;
+      var nestedAtRules = 0;
+      final sampleNested = <String>[];
+
+      for (var i = 0; i < src.length; i++) {
+        final c = src[i];
+        final n = i + 1 < src.length ? src[i + 1] : '';
+        if (inComment) {
+          if (c == '*' && n == '/') {
+            inComment = false;
+            i++;
+          }
+          continue;
+        }
+        if (quote != null) {
+          if (c == '\\') {
+            i++;
+            continue;
+          }
+          if (c == quote) quote = null;
+          continue;
+        }
+        if (c == '/' && n == '*') {
+          inComment = true;
+          i++;
+          continue;
+        }
+        if (c == '"' || c == "'") {
+          quote = c;
+          continue;
+        }
+        if (c == '(') {
+          parenDepth++;
+        } else if (c == ')') {
+          parenDepth--;
+          expect(parenDepth, greaterThanOrEqualTo(0),
+              reason: '$name has unmatched closing parenthesis at offset $i');
+        }
+        if (parenDepth == 0 && c == '{') {
+          final raw = buf.toString();
+          final semiIdx = raw.lastIndexOf(';');
+          final hdr = (semiIdx >= 0 ? raw.substring(semiIdx + 1) : raw).trim();
+          if (stack.isNotEmpty) {
+            final top = stack.last;
+            if (!top.isGroup && !top.isKf) {
+              if (hdr.startsWith('@')) {
+                nestedAtRules++;
+              } else {
+                trueNested++;
+              }
+              if (sampleNested.length < 5) sampleNested.add(hdr);
+            }
+          }
+          final lower = hdr.toLowerCase();
+          final isKf = lower.startsWith('@keyframes ') ||
+              lower.startsWith('@-webkit-keyframes ');
+          final isGroup = lower.startsWith('@media') ||
+              lower.startsWith('@supports') ||
+              lower.startsWith('@container') ||
+              lower.startsWith('@layer') ||
+              lower.startsWith('@scope') ||
+              lower.startsWith('@starting-style');
+          stack.add((isGroup: isGroup, isKf: isKf, hdr: hdr));
+          buf.clear();
+        } else if (parenDepth == 0 && c == '}') {
+          expect(stack, isNotEmpty,
+              reason: '$name has unmatched closing brace at offset $i');
+          stack.removeLast();
+          buf.clear();
+        } else if (parenDepth == 0 && c == ';') {
+          buf.clear();
+        } else {
+          buf.write(c);
+        }
+      }
+
+      expect(inComment, isFalse, reason: '$name has an unclosed /* comment');
+      expect(quote, isNull, reason: '$name has an unclosed string literal');
+      expect(parenDepth, equals(0), reason: '$name has unclosed "("');
+      expect(stack, isEmpty, reason: '$name has unclosed "{"');
+      expect(
+        trueNested,
+        equals(0),
+        reason:
+            '$name must not use native CSS style-rule nesting (breaks WebView <120). Samples: $sampleNested',
+      );
+      expect(
+        nestedAtRules,
+        equals(0),
+        reason:
+            '$name must not nest @media/@supports/@container inside style rules (breaks WebView <112). Samples: $sampleNested',
+      );
+    }
+  });
 }
 
 String _packageName(String packageUri) {

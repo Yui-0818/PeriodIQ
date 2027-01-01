@@ -2623,6 +2623,14 @@ final class BridgeDispatcher {
     final FileIoService fileIo = _container.read(fileIoServiceProvider);
     final reminder = _container.read(reminderServiceProvider);
     final tilt = _container.read(tiltSensorServiceProvider);
+    bool supportsTiltSensor = false;
+    if (tilt.isSupported) {
+      try {
+        supportsTiltSensor = await tilt.checkAvailability();
+      } catch (_) {
+        supportsTiltSensor = false;
+      }
+    }
     final PpgCaptureService ppg = _container.read(ppgCaptureServiceProvider);
     bool supportsPpg = false;
     if (ppg.isAvailable) {
@@ -2641,7 +2649,7 @@ final class BridgeDispatcher {
       'supportsNativePicker': fileIo.supportsNativePicker,
       'supportsNativeShare': fileIo.supportsNativeShare,
       'supportsReminders': reminder.isSupported,
-      'supportsTiltSensor': tilt.isSupported,
+      'supportsTiltSensor': supportsTiltSensor,
       'supportsPpg': supportsPpg,
     };
   }

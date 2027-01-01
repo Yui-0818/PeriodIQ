@@ -744,6 +744,7 @@ const I18N_ZH_CN = {
   'you.tiltB': '体感星空视差',
   'you.tiltInfoAria': '体感星空视差说明',
   'you.tiltS': '倾斜手机时，星空景深、3D 星环与玻璃高光会随之轻微偏转；零权限读取，退至后台自动休眠。',
+  'you.tiltReducedNote': '系统已开启“减少动态效果”，体感视差暂已休眠。',
   'you.notifications': '提醒',
   'you.remindOn': '开',
   'you.remindOff': '关',

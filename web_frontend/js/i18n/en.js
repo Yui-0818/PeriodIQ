@@ -744,6 +744,7 @@ const I18N_EN = {
   'you.tiltB': 'Motion sky parallax',
   'you.tiltInfoAria': 'Motion sky parallax note',
   'you.tiltS': 'Tilting your phone gently shifts the starfield, 3D orbit ring, and glass light; zero permission, sleeps in background.',
+  'you.tiltReducedNote': 'Paused while Reduce Motion is turned on.',
   'you.notifications': 'Reminders',
   'you.remindOn': 'On',
   'you.remindOff': 'Off',

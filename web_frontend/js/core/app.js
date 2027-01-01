@@ -342,15 +342,21 @@ let pwTm = 0,
   imeNative = false;
 const syncIme = () =>
   document.body.classList.toggle('piq-ime', imeNative ? imeHost : imeHost || imeFocus);
+const isProtectedPassphraseInput = el =>
+  !!el &&
+  ((typeof el.closest === 'function' && !!el.closest('#pg-auth')) ||
+    el.id === 'secin' ||
+    (el.tagName === 'INPUT' && String(el.type || '').toLowerCase() === 'password'));
 window.__piqIme = onFlag => {
   const was = imeHost;
   imeNative = true;
   imeHost = !!onFlag;
   if (was && !imeHost) {
     imeFocus = false;
-    if (isTxt(document.activeElement)) {
+    const ae = document.activeElement;
+    if (isTxt(ae) && !isProtectedPassphraseInput(ae)) {
       try {
-        document.activeElement.blur();
+        ae.blur();
       } catch (_) {}
     }
     requestAnimationFrame(() =>
@@ -571,9 +577,24 @@ window.__piqInsets = function () {
     if (idx !== cur && pg) pg._visSized = false;
   });
 };
-let tiltPort = null;
+let tiltPort = null,
+  tiltPortAcked = false,
+  tiltRetryTimer = 0;
+function clearTiltRetry() {
+  if (tiltRetryTimer) {
+    clearTimeout(tiltRetryTimer);
+    tiltRetryTimer = 0;
+  }
+}
+function scheduleTiltRetry(delayMs = 850) {
+  if (tiltRetryTimer || document.hidden || (tiltPort && tiltPortAcked)) return;
+  tiltRetryTimer = setTimeout(() => {
+    tiltRetryTimer = 0;
+    requestTiltPortSync();
+  }, delayMs);
+}
 function requestTiltPortSync() {
-  if (tiltPort || document.hidden) return;
+  if ((tiltPort && tiltPortAcked) || document.hidden) return;
   const r = document.documentElement;
   if (!r || !r.classList.contains('piq-android')) return;
   const authed =
@@ -585,10 +606,19 @@ function requestTiltPortSync() {
       : false;
   if (!authed) return;
   if (typeof PIQCore !== 'undefined' && typeof PIQCore.invoke === 'function') {
-    Promise.resolve(PIQCore.invoke('window.syncTiltPort', {})).catch(() => {});
+    Promise.resolve(PIQCore.invoke('window.syncTiltPort', {}))
+      .then(res => {
+        const st = res && res.ok && res.result;
+        if (st && st.enabled && !st.ready && !st.fallback && !tiltPortAcked) {
+          scheduleTiltRetry(850);
+        }
+      })
+      .catch(() => {});
   }
 }
 function closeTiltPort() {
+  clearTiltRetry();
+  tiltPortAcked = false;
   if (tiltPort) {
     try {
       tiltPort.onmessage = null;
@@ -597,6 +627,9 @@ function closeTiltPort() {
     tiltPort = null;
   }
 }
+window.__piqTiltReset = function () {
+  closeTiltPort();
+};
 const isTrustedTiltOrigin = o => {
   if (!o || o === 'null' || o === window.location.origin) return true;
   try {
@@ -621,6 +654,9 @@ window.addEventListener('message', e => {
     try {
       e.ports[0].close();
     } catch (_) {}
+    if (!document.hidden && !authAuthed) {
+      scheduleTiltRetry(250);
+    }
     return;
   }
   tiltPort = e.ports[0];
@@ -637,7 +673,12 @@ window.addEventListener('message', e => {
   if (typeof tiltPort.postMessage === 'function') {
     try {
       tiltPort.postMessage('piq:tilt-ack');
-    } catch (_) {}
+      tiltPortAcked = true;
+      clearTiltRetry();
+    } catch (_) {
+      closeTiltPort();
+      scheduleTiltRetry(400);
+    }
   }
 });
 
@@ -748,6 +789,7 @@ document.addEventListener('visibilitychange', () => {
   const p = pages[cur];
   if (document.hidden) {
     cancelPrewarm();
+    closeTiltPort();
     if (trans) trans.finish();
     if (p && p.booted) setRun(p, false);
     if (typeof PIQPerf !== 'undefined') {

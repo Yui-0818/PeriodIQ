@@ -157,5 +157,51 @@ void main() {
 
       expect(calls, equals(<String>['listen', 'cancel']));
     });
+
+    test('checkAvailability queries bridge hasAnyTiltSensor with safe fallbacks',
+        () async {
+      const MethodChannel bridgeChannel =
+          MethodChannel(AndroidTiltSensorService.defaultBridgeChannelName);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(bridgeChannel, null);
+      });
+
+      final AndroidTiltSensorService androidService = AndroidTiltSensorService(
+        targetPlatformOverride: TargetPlatform.android,
+      );
+      final AndroidTiltSensorService windowsService = AndroidTiltSensorService(
+        targetPlatformOverride: TargetPlatform.windows,
+      );
+
+      // Non-Android never invokes bridge.
+      expect(await windowsService.checkAvailability(), isFalse);
+      // MissingPluginException falls back to platform support (true on Android).
+      expect(await androidService.checkAvailability(), isTrue);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bridgeChannel, (MethodCall call) async {
+        expect(call.method, equals('hasAnyTiltSensor'));
+        return false;
+      });
+      expect(await androidService.checkAvailability(), isFalse);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bridgeChannel, (MethodCall call) async {
+        return true;
+      });
+      expect(await androidService.checkAvailability(), isTrue);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bridgeChannel, (MethodCall call) async {
+        throw PlatformException(code: 'SENSOR_ERROR');
+      });
+      expect(await androidService.checkAvailability(), isFalse);
+
+      expect(await const NoopTiltSensorService().checkAvailability(), isFalse);
+      final FakeTiltSensorService fake = FakeTiltSensorService(isSupported: true);
+      addTearDown(fake.dispose);
+      expect(await fake.checkAvailability(), isTrue);
+    });
   });
 }

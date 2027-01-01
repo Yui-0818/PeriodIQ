@@ -263,11 +263,15 @@ function boot_auth(c) {
         const box = canvasEl.parentElement;
         const cw = (box && box.clientWidth) || 300;
         const ch = (box && box.clientHeight) || 68;
+        const d = Math.min(devicePixelRatio || 1, 2);
+        const pw = Math.round(cw * d);
+        const ph = Math.round(ch * d);
         chain.w = cw;
         chain.h = ch;
-        const d = Math.min(devicePixelRatio || 1, 2);
-        canvasEl.width = Math.round(cw * d);
-        canvasEl.height = Math.round(ch * d);
+        if (canvasEl.width !== pw || canvasEl.height !== ph) {
+          canvasEl.width = pw;
+          canvasEl.height = ph;
+        }
       },
       syncStars() {
         const count = Array.from(inputEl.value || '').length;
@@ -1614,12 +1618,20 @@ function boot_auth(c) {
     size();
     measure();
   });
-  if ('ResizeObserver' in window) {
-    new ResizeObserver(() => {
+  let measureRaf = 0;
+  const scheduleMeasure = () => {
+    if (!shown || measureRaf) return;
+    measureRaf = requestAnimationFrame(() => {
+      measureRaf = 0;
       if (shown) {
         measure();
         dirty();
       }
+    });
+  };
+  if ('ResizeObserver' in window) {
+    new ResizeObserver(() => {
+      scheduleMeasure();
     }).observe(hero);
   }
   if (window.visualViewport) {
@@ -1627,7 +1639,7 @@ function boot_auth(c) {
     const kb = () => pg.style.setProperty('--x-kb', Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) + 'px');
     vv.addEventListener('resize', () => {
       kb();
-      if (shown) measure();
+      scheduleMeasure();
     });
     vv.addEventListener('scroll', kb);
   }
