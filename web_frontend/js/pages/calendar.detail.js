@@ -33,6 +33,7 @@ const CalendarDetail = (core, PG, state) => {
       } catch (_) {}
     }
     cf.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('cf-open');
     if (cf.hidden) return;
     if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.modal === 'function') {
       PIQMotion.modal(cf, cfi, false, {
@@ -58,6 +59,7 @@ const CalendarDetail = (core, PG, state) => {
     cfm.textContent = msg;
     cfyes.textContent = ok;
     cf.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('cf-open');
     const focusCancel = () => {
       if (!cfOpen) return;
       try {
@@ -177,6 +179,24 @@ const CalendarDetail = (core, PG, state) => {
     dpChildAnims.length = 0;
   }
 
+  function computeDpScrollTarget() {
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const curSY = window.scrollY || 0;
+    const hdr = PG.querySelector('header');
+    const dock = document.getElementById('dock');
+    const hdrRect = hdr ? hdr.getBoundingClientRect() : null;
+    const dockRect = dock ? dock.getBoundingClientRect() : null;
+    const dpwRect = dpw.getBoundingClientRect();
+    const topSafe = Math.max(hdrRect && hdrRect.bottom > 0 ? hdrRect.bottom : 56, 56) + 10;
+    const botSafe = dockRect && dockRect.top > topSafe + 80 ? dockRect.top - 16 : vh - 112;
+    const bandH = Math.max(120, botSafe - topSafe);
+    const dpH = dpwRect.height;
+    const dpDocTop = dpwRect.top + curSY;
+    const desiredTopInView = dpH <= bandH ? topSafe + (bandH - dpH) * 0.44 : topSafe + 10;
+    const maxSY = Math.max(0, document.documentElement.scrollHeight - vh);
+    return state.clamp(dpDocTop - desiredTopInView, 0, maxSY);
+  }
+
   function selectDay(n) {
     if (state.sel === n && state.pOpen) {
       closeP();
@@ -205,18 +225,27 @@ const CalendarDetail = (core, PG, state) => {
         const tok = ++dpTok;
         clearTimeout(dpScrollT);
         dpScrollT = 0;
+        if (state.cancelCalScrollGlide) state.cancelCalScrollGlide();
         if (dpSnapRaf) {
           cancelAnimationFrame(dpSnapRaf);
           dpSnapRaf = 0;
         }
         cancelDpAnim();
-        if (perf && perf.beginExpand) perf.beginExpand('cal-dp', 860);
+        if (perf && perf.beginExpand) perf.beginExpand('cal-dp', 840);
         if (core.glassLightPrime) core.glassLightPrime(dp);
         dp.classList.add('dp-snap');
         dpw.classList.add('open');
         fill(prevSel != null && wasOpen && n < prevSel ? -1 : 1);
         ensureDetailSized();
-        void dp.offsetHeight;
+        // Single batched layout read window at t=0: scroll target + rects + stagger eligibility
+        const targetSY = computeDpScrollTarget();
+        const dpSections = !state.reduce
+          ? ['.dh', '#druler', '.sts', '#bxw', '#dtl']
+              .map(s => dp.querySelector(s))
+              .filter(el => el && el.isConnected && el.offsetHeight > 0 && typeof el.animate === 'function')
+              .slice(0, 5)
+          : [];
+        if (state.syncCalRects) state.syncCalRects();
         dpSnapRaf = requestAnimationFrame(() => {
           dpSnapRaf = 0;
           if (tok === dpTok) dp.classList.remove('dp-snap');
@@ -226,30 +255,15 @@ const CalendarDetail = (core, PG, state) => {
           state.buzz(8);
         }
         if (!state.reduce && typeof dp.animate === 'function') {
-          const SILK_CALM = 'cubic-bezier(.18,.92,.26,1)';
+          const SILK_OPEN = 'cubic-bezier(.22,.61,.36,1)';
           dpAnim = dp.animate(
             [
-              {
-                offset: 0,
-                clipPath: 'inset(0 0 100% 0 round 44px 44px 44px 16px)',
-                opacity: 0,
-                transform: 'translate3d(0,22px,0) scale(.955)'
-              },
-              { offset: 0.24, opacity: 0.48 },
-              { offset: 0.72, opacity: 1 },
-              {
-                offset: 1,
-                clipPath: 'inset(0 0 0% 0 round 44px 44px 44px 16px)',
-                opacity: 1,
-                transform: 'translate3d(0,0,0) scale(1)'
-              }
+              { offset: 0, opacity: 0, transform: 'translate3d(0,26px,0) scale(.972)' },
+              { offset: 0.55, opacity: 0.88 },
+              { offset: 1, opacity: 1, transform: 'translate3d(0,0,0) scale(1)' }
             ],
-            { duration: 800, easing: SILK_CALM, fill: 'both' }
+            { duration: 780, easing: SILK_OPEN, fill: 'both' }
           );
-          const dpSections = ['.dh', '#druler', '.sts', '#bxw', '#dtl']
-            .map(s => dp.querySelector(s))
-            .filter(el => el && el.isConnected && el.offsetHeight > 0 && typeof el.animate === 'function')
-            .slice(0, 5);
           dpSections.forEach((el, idx) => {
             try {
               const ca = el.animate(
@@ -257,7 +271,7 @@ const CalendarDetail = (core, PG, state) => {
                   { opacity: 0, transform: 'translate3d(0,12px,0)' },
                   { opacity: 1, transform: 'translate3d(0,0,0)' }
                 ],
-                { duration: 600, delay: 95 + idx * 60, easing: SILK_CALM, fill: 'backwards' }
+                { duration: 560, delay: 75 + idx * 45, easing: SILK_OPEN, fill: 'backwards' }
               );
               dpChildAnims.push(ca);
               ca.onfinish = () => {
@@ -267,6 +281,7 @@ const CalendarDetail = (core, PG, state) => {
               };
             } catch (_) {}
           });
+          if (state.startCalScrollGlide) state.startCalScrollGlide(targetSY, 780, 'open');
           dpAnim.onfinish = () => {
             if (tok !== dpTok) return;
             if (dpAnim) {
@@ -278,21 +293,18 @@ const CalendarDetail = (core, PG, state) => {
               dpAnim = null;
             }
             if (perf && perf.endExpand) perf.endExpand('cal-dp');
+            if (state.syncCalRects) state.syncCalRects();
           };
-        } else if (perf && perf.endExpand) {
-          perf.endExpand('cal-dp');
+        } else {
+          if (state.startCalScrollGlide) state.startCalScrollGlide(targetSY, 0, 'open');
+          if (perf && perf.endExpand) perf.endExpand('cal-dp');
+          if (state.syncCalRects) state.syncCalRects();
         }
-        dpScrollT = setTimeout(() => {
-          dpScrollT = 0;
-          if (tok !== dpTok || !state.pOpen) return;
-          const r = dpw.getBoundingClientRect();
-          if (r.bottom > innerHeight - 110) {
-            state.scrollBy({ top: Math.min(r.bottom - innerHeight + 130, r.top - 90), behavior: 'smooth' });
-          }
-        }, 160);
       } else {
+        if (state.cancelCalScrollGlide) state.cancelCalScrollGlide();
         dpw.classList.add('open');
         fill(prevSel != null && n < prevSel ? -1 : 1);
+        if (state.syncCalRects) state.syncCalRects();
         if (c) {
           state.wave(...ptOf(c));
           state.buzz(8);
@@ -340,6 +352,7 @@ const CalendarDetail = (core, PG, state) => {
       const tok = ++dpTok;
       clearTimeout(dpScrollT);
       dpScrollT = 0;
+      if (state.cancelCalScrollGlide) state.cancelCalScrollGlide();
       if (dpSnapRaf) {
         cancelAnimationFrame(dpSnapRaf);
         dpSnapRaf = 0;
@@ -356,34 +369,89 @@ const CalendarDetail = (core, PG, state) => {
         } catch (_) {}
       }
       cancelDpAnim();
+      dxDown = null;
       if (dpw.classList.contains('open') && !state.reduce && typeof dp.animate === 'function' && core.isCur('cal')) {
-        if (perf && perf.beginExpand) perf.beginExpand('cal-dp', 740);
+        if (perf && perf.beginExpand) perf.beginExpand('cal-dp', 720);
         dpw.classList.add('dp-closing');
-        void dpw.offsetHeight;
-        dpw.classList.remove('open');
+        if (nt && nt === document.activeElement) {
+          try {
+            nt.blur();
+          } catch (_) {}
+        }
+        const curSY = window.scrollY || 0;
+        const shouldGlideTop = curSY > 0.5;
+        if (shouldGlideTop && state.startCalScrollGlide) {
+          state.startCalScrollGlide(0, 660, 'close');
+        }
+        let closeDone = false;
+        const finishClose = () => {
+          if (closeDone || tok !== dpTok) return;
+          closeDone = true;
+          if (dpCloseT) {
+            clearTimeout(dpCloseT);
+            dpCloseT = 0;
+          }
+          if (shouldGlideTop && state.finishCalScrollGlide) {
+            state.finishCalScrollGlide();
+          }
+          dpw.classList.remove('open');
+          cancelDpAnim();
+          if (perf && perf.endExpand) perf.endExpand('cal-dp');
+          if (state.syncCalRects) state.syncCalRects();
+        };
         dpAnim = dp.animate(
           [
             { opacity: fromOp, transform: fromTr },
-            { opacity: 0, transform: 'translate3d(0,12px,0) scale(.975)' }
+            { opacity: 0, transform: 'translate3d(0,20px,0) scale(.976)' }
           ],
-          { duration: 660, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
+          { duration: 660, easing: 'cubic-bezier(.22,.68,.32,1)', fill: 'both' }
         );
-        dpCloseT = setTimeout(() => {
-          dpCloseT = 0;
-          if (tok !== dpTok) return;
-          cancelDpAnim();
-          if (perf && perf.endExpand) perf.endExpand('cal-dp');
-        }, 720);
+        dpAnim.onfinish = finishClose;
+        dpCloseT = setTimeout(finishClose, 720);
       } else {
+        if (nt && nt === document.activeElement) {
+          try {
+            nt.blur();
+          } catch (_) {}
+        }
         dpw.classList.remove('open');
+        if (core.isCur('cal') && (window.scrollY || 0) > 0.5 && state.startCalScrollGlide) {
+          state.startCalScrollGlide(0, 0, 'close');
+        }
         if (perf && perf.endExpand) perf.endExpand('cal-dp');
+        if (state.syncCalRects) state.syncCalRects();
       }
       return;
     }
 
     dpw.classList.remove('open');
   }
-  state.$('#dx').onclick = closeP;
+  const dxBtn = state.$('#dx');
+  let dxDown = null,
+    dxClosedAt = 0;
+  dxBtn.addEventListener('pointerdown', e => {
+    if (e.isPrimary === false) return;
+    if (state.cancelCalScrollGlide) state.cancelCalScrollGlide();
+    if (e.pointerType !== 'keyboard') e.preventDefault();
+    dxDown = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  window.addEventListener('pointerup', e => {
+    if (!dxDown || e.pointerId !== dxDown.id) return;
+    const d = dxDown;
+    dxDown = null;
+    if (!state.pOpen || !core.isCur('cal')) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 18) {
+      dxClosedAt = performance.now();
+      closeP();
+    }
+  });
+  window.addEventListener('pointercancel', e => {
+    if (dxDown && e.pointerId === dxDown.id) dxDown = null;
+  });
+  dxBtn.onclick = () => {
+    if (performance.now() - dxClosedAt < 450) return;
+    closeP();
+  };
 
   const dfmt = (n, o) => core.i18n.date(n, o),
     md = { month: 'short', day: 'numeric' },
@@ -413,11 +481,17 @@ const CalendarDetail = (core, PG, state) => {
     fade = (el, m) => {
       el.textContent = m;
       if (state.reduce || !m) return;
+      const isMobView = !document.body.classList.contains('piq-shell');
       el.animate(
-        [
-          { opacity: 0, filter: 'blur(6px)' },
-          { opacity: 0.75, filter: 'blur(0)' }
-        ],
+        isMobView
+          ? [
+              { opacity: 0, transform: 'translate3d(0,6px,0)' },
+              { opacity: 0.75, transform: 'translate3d(0,0,0)' }
+            ]
+          : [
+              { opacity: 0, filter: 'blur(6px)' },
+              { opacity: 0.75, filter: 'blur(0)' }
+            ],
         { duration: 680, easing: 'cubic-bezier(.2,.9,.1,1)' }
       );
     },
@@ -1115,7 +1189,7 @@ const CalendarDetail = (core, PG, state) => {
                   { transform: `translate3d(${dx}px, ${dy}px, 0) scale(0.9)`, opacity: 0.72 },
                   { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
                 ],
-                { duration: 580, easing: 'cubic-bezier(.16, 1, .3, 1)' }
+                { duration: 620, easing: 'cubic-bezier(.22,.61,.36,1)' }
               );
               const done = () => target.classList.remove('pt-flying');
               anim.onfinish = done;
@@ -1126,7 +1200,7 @@ const CalendarDetail = (core, PG, state) => {
                   { transform: `translate3d(${dx}px, ${dy}px, 0) scale(0.92)`, opacity: 0.9 },
                   { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
                 ],
-                { duration: 480, easing: 'cubic-bezier(.22, 1, .36, 1)' }
+                { duration: 540, easing: 'cubic-bezier(.22,.61,.36,1)' }
               );
             }
           }
@@ -1146,7 +1220,7 @@ const CalendarDetail = (core, PG, state) => {
                 { transform: `translate3d(${dx}px, 0, 0)` },
                 { transform: 'translate3d(0, 0, 0)' }
               ],
-              { duration: 380, easing: 'cubic-bezier(.22, 1, .36, 1)', composite: 'add' }
+              { duration: 460, easing: 'cubic-bezier(.22,.61,.36,1)', composite: 'add' }
             );
           } catch (_) {
             el.animate(
@@ -1154,7 +1228,7 @@ const CalendarDetail = (core, PG, state) => {
                 { transform: `translate3d(${dx}px, 0, 0)` },
                 { transform: 'translate3d(0, 0, 0)' }
               ],
-              { duration: 380, easing: 'cubic-bezier(.22, 1, .36, 1)' }
+              { duration: 460, easing: 'cubic-bezier(.22,.61,.36,1)' }
             );
           }
         });
@@ -1685,6 +1759,9 @@ const CalendarDetail = (core, PG, state) => {
     }
   }
   nt.oninput = syncNoteInput;
+  nt.addEventListener('focus', () => {
+    if (state.cancelCalScrollGlide) state.cancelCalScrollGlide();
+  });
   nt.addEventListener('compositionstart', () => {
     ntComp = true;
     clearTimeout(saveT);
@@ -1758,7 +1835,9 @@ const CalendarDetail = (core, PG, state) => {
       if (!core.isCur('cal')) return;
       if (state.view.y !== state.TDY || state.view.m !== state.TDM) return;
       if (state.pOpen && state.sel === today) {
-        if (typeof PIQMotion !== 'undefined' && PIQMotion.revealIntoView) {
+        if (!document.body.classList.contains('piq-shell') && state.startCalScrollGlide) {
+          state.startCalScrollGlide(computeDpScrollTarget(), 660, 'open');
+        } else if (typeof PIQMotion !== 'undefined' && PIQMotion.revealIntoView) {
           PIQMotion.revealIntoView(state.$('#dpw'), { pad: 24, delay: 40 });
         }
         return;
@@ -1769,7 +1848,7 @@ const CalendarDetail = (core, PG, state) => {
       openToday();
     } else {
       state.grid.jump({ y: state.TDY, m: state.TDM });
-      qlTimer = setTimeout(openToday, state.reduce ? 0 : 500);
+      qlTimer = setTimeout(openToday, state.reduce ? 0 : 260);
     }
   };
 

@@ -77,6 +77,7 @@ function boot_ins(core, PG) {
     spx = 0.5,
     spy = 0.4,
     lastMove = -9,
+    idleMix = 1,
     sv = 0,
     HP = 0,
     res = 0,
@@ -136,6 +137,10 @@ function boot_ins(core, PG) {
   const isMob =
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
     !document.body.classList.contains('piq-shell');
+  if (isMob) {
+    py = 0.5;
+    spy = 0.5;
+  }
   mq.addEventListener &&
     mq.addEventListener('change', () => {
       state.reduce = reduce = mq.matches;
@@ -998,11 +1003,16 @@ function boot_ins(core, PG) {
       return;
     }
     const a1 = el.animate(
-      [
-        { opacity: 1, transform: 'translate3d(0,0,0)', filter: 'blur(0px)' },
-        { opacity: 0, transform: `translate3d(0,${-dir * 7}px,0)`, filter: 'blur(3.5px)' }
-      ],
-      { duration: 210, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
+      isMob
+        ? [
+            { opacity: 1, transform: 'translate3d(0,0,0)' },
+            { opacity: 0, transform: `translate3d(0,${-dir * 8}px,0)` }
+          ]
+        : [
+            { opacity: 1, transform: 'translate3d(0,0,0)', filter: 'blur(0px)' },
+            { opacity: 0, transform: `translate3d(0,${-dir * 7}px,0)`, filter: 'blur(3.5px)' }
+          ],
+      { duration: isMob ? 280 : 210, easing: isMob ? 'cubic-bezier(.22,.61,.36,1)' : 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
     );
     el._hAnim = a1;
     a1.onfinish = () => {
@@ -1012,11 +1022,16 @@ function boot_ins(core, PG) {
         a1.cancel();
       } catch (_) {}
       const a2 = el.animate(
-        [
-          { opacity: 0, transform: `translate3d(0,${dir * 9}px,0)`, filter: 'blur(4px)' },
-          { opacity: 1, transform: 'translate3d(0,0,0)', filter: 'blur(0px)' }
-        ],
-        { duration: 540, easing: 'cubic-bezier(.18,.92,.26,1)' }
+        isMob
+          ? [
+              { opacity: 0, transform: `translate3d(0,${dir * 8}px,0)` },
+              { opacity: 1, transform: 'translate3d(0,0,0)' }
+            ]
+          : [
+              { opacity: 0, transform: `translate3d(0,${dir * 9}px,0)`, filter: 'blur(4px)' },
+              { opacity: 1, transform: 'translate3d(0,0,0)', filter: 'blur(0px)' }
+            ],
+        { duration: isMob ? 620 : 540, easing: isMob ? 'cubic-bezier(.22,.61,.36,1)' : 'cubic-bezier(.18,.92,.26,1)' }
       );
       el._hAnim = a2;
       a2.onfinish = () => {
@@ -1149,6 +1164,11 @@ function boot_ins(core, PG) {
     hh = orbit.clientHeight;
     resizeC(hb, hw * state.dpr, hh * state.dpr);
     resizeC(hf, hw * state.dpr, hh * state.dpr);
+    if (hw > 0 && hh > 0 && orx < 0) {
+      orx = hw * 0.5;
+      ory = hh * 0.5;
+      positionOrb(0);
+    }
     state.cw = cw$.clientWidth;
     const ch = cw$.clientHeight || state.CHH;
     state.CHH = ch;
@@ -1288,6 +1308,33 @@ function boot_ins(core, PG) {
   const chart = InsightsChart(core, PG, state);
   state.chart = chart;
 
+  function positionOrb(rs) {
+    if (isMob) {
+      orb.style.transform = `translate3d(${(orx - 66).toFixed(1)}px,${(ory - 66).toFixed(1)}px,0)`;
+    } else {
+      orb.style.transform = `translate(${orx - 66}px,${ory - 66}px) scale(${1 + 0.1 * (oh ? 1 : 0) + 0.06 * rs})`;
+    }
+  }
+
+  function prepareEnter() {
+    scrollY = 0;
+    lsy = 0;
+    sv = 0;
+    HP = 0;
+    _hpStr = '0';
+    oh = false;
+    PG.style.setProperty('--hp', '0');
+    if ((!hw || !hh || !state.cw) && (orbit.clientWidth || cw$.clientWidth)) {
+      size();
+    }
+    syncRects();
+    if (hw > 0 && hh > 0) {
+      orx = hw * 0.5;
+      ory = hh * 0.5;
+      drawHero(state.now, 0);
+    }
+  }
+
   function drawHero(t, dt) {
     const NR = RG.length,
       R = Math.min(hw * 0.46, 182),
@@ -1386,11 +1433,11 @@ function boot_ins(core, PG) {
         ? oy
         : reduce
           ? hh * 0.5
-          : clamp(hh * 0.5 + (spy - 0.4) * hh * 0.46 + Math.cos(t * 0.4) * hh * 0.1, 66, Math.max(66, hh - 66)),
+          : clamp(hh * 0.5 + (spy - (isMob ? 0.5 : 0.4)) * hh * 0.46 + Math.cos(t * 0.4) * hh * 0.1, 66, Math.max(66, hh - 66)),
       f = reduce ? 1 : 1 - Math.exp(-dt * (oh ? 14 : 2.2));
     orx += (tx - orx) * f;
     ory += (ty - ory) * f;
-    orb.style.transform = `translate(${orx - 66}px,${ory - 66}px) scale(${1 + 0.1 * (oh ? 1 : 0) + 0.06 * rs})`;
+    positionOrb(rs);
   }
 
   let last = 0,
@@ -1438,20 +1485,43 @@ function boot_ins(core, PG) {
     const hpStr = HP.toFixed(3);
     if (!inTrans && hpStr !== _hpStr) {
       _hpStr = hpStr;
-      root.style.setProperty('--hp', hpStr);
+      PG.style.setProperty('--hp', hpStr);
     }
-    if (t - lastMove > 2.5) {
+    if (isMob) {
       if (reduce) {
-        px = 0.5;
-        py = 0.4;
+        spx = 0.5;
+        spy = 0.5;
       } else {
-        px = 0.5 + 0.3 * Math.sin(t * 0.35);
-        py = 0.4 + 0.25 * Math.cos(t * 0.27);
+        const idleAge = t - lastMove;
+        if (idleAge > 3.2) {
+          idleMix = Math.min(1, idleMix + dt / 2.4);
+        } else {
+          idleMix = Math.max(0, idleMix - dt / 0.45);
+        }
+        const sm = idleMix * idleMix * (3 - 2 * idleMix);
+        const idleX = 0.5 + 0.22 * Math.sin(t * 0.32);
+        const idleY = 0.5 + 0.18 * Math.cos(t * 0.25);
+        const tgtX = px + (idleX - px) * sm;
+        const tgtY = py + (idleY - py) * sm;
+        const pEase = 1 - Math.exp(-dt * 9.0);
+        const maxStep = 2.4 * dt;
+        spx += clamp((tgtX - spx) * pEase, -maxStep, maxStep);
+        spy += clamp((tgtY - spy) * pEase, -maxStep, maxStep);
       }
+    } else {
+      if (t - lastMove > 2.5) {
+        if (reduce) {
+          px = 0.5;
+          py = 0.5;
+        } else {
+          px = 0.5 + 0.3 * Math.sin(t * 0.35);
+          py = 0.4 + 0.25 * Math.cos(t * 0.27);
+        }
+      }
+      const pEase = 1 - Math.exp(-dt * 9.5);
+      spx += (px - spx) * pEase;
+      spy += (py - spy) * pEase;
     }
-    const pEase = t - lastMove > 2.5 ? 0.07 : 0.11;
-    spx += (px - spx) * pEase;
-    spy += (py - spy) * pEase;
     const gx = spx * SW,
       gy = spy * SH;
     if (!inTrans) {
@@ -2470,12 +2540,27 @@ function boot_ins(core, PG) {
     py = clamp(e.y, 0.04, 0.96);
     lastMove = state.now;
   });
+  core.on('reduce', r => {
+    if (r) {
+      px = 0.5;
+      py = 0.5;
+      idleMix = 0;
+    }
+  });
 
   function resetView() {
     scrollY = 0;
     lsy = 0;
     sv = 0;
     HP = 0;
+    oh = false;
+    if (hw > 0 && hh > 0) {
+      orx = hw * 0.5;
+      ory = hh * 0.5;
+    } else {
+      orx = -1;
+      ory = 0;
+    }
     lensFadeUntil = 0;
     clearTimeout(skyFocusTm);
     clearTimeout(linkPulseTm);
@@ -2516,7 +2601,8 @@ function boot_ins(core, PG) {
     setObsMode('cycle', { force: true, instant: true });
     lensFadeUntil = 0;
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('ins');
-    root.style.setProperty('--hp', '0');
+    _hpStr = '0';
+    PG.style.setProperty('--hp', '0');
     rectDirty = true;
     rectUntil = state.now + 0.6;
   }
@@ -2569,6 +2655,14 @@ function boot_ins(core, PG) {
 
   return {
     size,
+    prepareEnter,
+    afterEnter: () => {
+      scrollY = window.scrollY || 0;
+      lsy = scrollY;
+      rectDirty = true;
+      syncRects();
+      rectUntil = state.now + 0.35;
+    },
     cacheInk,
     setSY: v => {
       const prev = scrollY;

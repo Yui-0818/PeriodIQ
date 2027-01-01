@@ -53,9 +53,9 @@
 /* headroom so the in-progress "Next period"/"Today" labels never sit on the page subtitle */
 #pg-hist #list{margin-top:22px}
 /* records */
-#pg-hist .en{position:relative;padding-left:50px;--f:.4;contain:layout style}
+#pg-hist .en{position:relative;padding-left:50px;contain:layout style}
 #pg-hist .hd{display:block;width:100%;background:none;border:0;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer;transform-origin:0 40%;will-change:transform,opacity,filter}
-#pg-hist .dn{display:block;font-size:min(118px,31vw);line-height:.95;letter-spacing:-.06em;margin:6px 0 10px -4px;font-weight:calc(160 + 640*var(--f));white-space:nowrap}
+#pg-hist .dn{--f:.4;display:block;font-size:min(118px,31vw);line-height:.95;letter-spacing:-.06em;margin:6px 0 10px -4px;font-weight:calc(160 + 640*var(--f));white-space:nowrap}
 #pg-hist .dn i{display:inline-block;font-style:normal;opacity:0;transform:translate3d(0,22%,0) scale(1.08);transition:opacity .54s var(--e),transform .64s var(--e);transition-delay:calc(var(--k)*78ms + .06s)}
 #pg-hist .en.in .dn i{opacity:1;transform:none}
 #pg-hist .row{display:flex;align-items:center;gap:18px}
@@ -70,9 +70,10 @@
 #pg-hist .open .pl::after{transform:rotate(0)}
 #pg-hist .ul{display:block;height:1px;margin-top:16px;background:rgb(var(--ink));transform:scaleX(0);transform-origin:left;transition:transform 1.55s var(--e)}
 #pg-hist .open .ul{transform:none}
-/* in-place expansion: the panel grows from the touch corner */
+/* in-place expansion: .dt-clip masks fixed-height .gp so zero mask re-raster or canvas squash occurs */
 #pg-hist .dt{display:grid;grid-template-rows:0fr;transition:grid-template-rows .98s cubic-bezier(.18,.92,.26,1),margin .98s cubic-bezier(.18,.92,.26,1)}
 #pg-hist .open .dt{grid-template-rows:1fr;margin-top:20px}
+#pg-hist .dt-clip{min-height:0;overflow:hidden;border-radius:44px 44px 44px 14px}
 #pg-hist .gp{min-height:0;overflow:hidden;border-radius:44px 44px 44px 14px;isolation:isolate;transform-origin:14% 0%;opacity:0;transform:translate3d(0,22px,0) scale(.92);visibility:hidden;transition:opacity .86s cubic-bezier(.22,.72,.24,1),transform 1.05s cubic-bezier(.22,.72,.24,1),visibility 0s 1.05s;text-shadow:0 0 14px rgba(var(--bg),.5)}
 #pg-hist .open .gp{opacity:1;transform:translate3d(0,0,0);visibility:visible;transition:opacity .92s cubic-bezier(.18,.92,.26,1),transform 1.05s cubic-bezier(.18,.92,.26,1),visibility 0s}
 #pg-hist .gi{padding:12px 24px 14px}
@@ -190,6 +191,7 @@ body.piq-shell #pg-hist .sg .cl span:first-child{opacity:.62}
 body.piq-shell #pg-hist .sg .cl span+span{font-size:18px;letter-spacing:-.02em;opacity:1;text-transform:none}
 /* open record: a full-width glass sheet that grows from the open control */
 body.piq-shell #pg-hist .dt{grid-column:1/-1;grid-row:2}
+body.piq-shell #pg-hist .dt-clip{border-radius:28px}
 body.piq-shell #pg-hist .open .dt{margin-top:4px}
 body.piq-shell #pg-hist .gp{opacity:1;transform:none;border-radius:28px;clip-path:circle(0 at 96% 0);transition:clip-path 1.15s cubic-bezier(.22,.72,.24,1),visibility 0s 1.15s}
 body.piq-shell #pg-hist .open .gp{clip-path:circle(170% at 96% 0);transition:clip-path 1.65s cubic-bezier(.18,.92,.26,1),visibility 0s}
@@ -278,16 +280,25 @@ body.piq-shell #pg-hist #list>:nth-child(57),body.piq-shell #pg-hist #list>:nth-
 body.piq-shell #pg-hist #list>:nth-child(59),body.piq-shell #pg-hist #list>:nth-child(60){--x-r:59}
 }
 
-/* ================= Mobile-only zero-reflow card-expansion overrides (body:not(.piq-shell)) ================= */
-body:not(.piq-shell) #pg-hist .dt{transition:none}
-body:not(.piq-shell) #pg-hist .gp{transition:none}
-body:not(.piq-shell) #pg-hist .open .gp{opacity:1;transform:none;visibility:visible;transition:none}
+/* ================= Mobile zero-layout GPU FLIP overrides (body:not(.piq-shell)) ================= */
+body:not(.piq-shell) #pg-hist .sg .pr span{transition:opacity .56s cubic-bezier(.18,.92,.26,1),translate .68s cubic-bezier(.18,.92,.26,1);filter:none}
+body:not(.piq-shell) #pg-hist .sg .pr span+span{opacity:0;filter:none;translate:0 6px}
+body:not(.piq-shell) #pg-hist .sg.flow .pr span:first-child{opacity:0;filter:none;translate:0 -6px}
+body:not(.piq-shell) #pg-hist .sg.flow .pr span+span{opacity:1;filter:none;translate:0}
+body:not(.piq-shell) #pg-hist .dt{margin-top:0;transition:none}
+body:not(.piq-shell) #pg-hist .open .dt{margin-top:0;transition:none}
+body:not(.piq-shell) #pg-hist .en.closing>.dt{position:absolute;left:50px;right:0;top:100%;z-index:2;grid-template-rows:1fr;pointer-events:none}
+body:not(.piq-shell) #pg-hist .cyc.closing>.dt{position:absolute;left:50px;right:0;top:100%;z-index:2;grid-template-rows:1fr;pointer-events:none}
+body:not(.piq-shell) #pg-hist .dt-clip{border-radius:44px 44px 44px 14px}
+body:not(.piq-shell) #pg-hist .gp{margin-top:20px;opacity:0;transform:none;visibility:hidden;transition:none}
+body:not(.piq-shell) #pg-hist .open .gp,body:not(.piq-shell) #pg-hist .closing .gp{opacity:1;transform:none;visibility:visible;transition:none}
+body:not(.piq-shell) #pg-hist .en:not(.open):not(.closing) .gp,body:not(.piq-shell) #pg-hist .cyc:not(.open):not(.closing) .gp{-webkit-backdrop-filter:none;backdrop-filter:none}
 body:not(.piq-shell) #pg-hist .hd{will-change:transform,opacity}
-body:not(.piq-shell) #pg-hist .open .ln{transition:opacity .72s cubic-bezier(.18,.92,.26,1),transform .78s cubic-bezier(.18,.92,.26,1);transition-delay:calc(.16s + var(--k)*.085s)}
-body:not(.piq-shell) #pg-hist .open .b i{transition:transform 1.2s cubic-bezier(.18,.92,.26,1);transition-delay:calc(.52s + var(--k)*.07s)}
-body:not(.piq-shell) #pg-hist .open .b.x-pk::before{transition:opacity .8s ease;transition-delay:calc(1.15s + var(--k)*.07s)}
-body:not(.piq-shell) #pg-hist .open .t10 i{transition:transform 1.05s cubic-bezier(.18,.92,.26,1);transition-delay:calc(.62s + var(--k)*.055s)}
-body:not(.piq-shell) #pg-hist .open .w{transition:opacity .74s cubic-bezier(.18,.92,.26,1),transform .8s cubic-bezier(.18,.92,.26,1);transition-delay:calc(.32s + var(--k)*.07s)}
+body:not(.piq-shell) #pg-hist .open .ln{transition:opacity .56s cubic-bezier(.18,.92,.26,1),transform .62s cubic-bezier(.18,.92,.26,1);transition-delay:calc(.12s + var(--k)*.065s)}
+body:not(.piq-shell) #pg-hist .open .b i{transition:transform .95s cubic-bezier(.18,.92,.26,1);transition-delay:calc(.34s + var(--k)*.055s)}
+body:not(.piq-shell) #pg-hist .open .b.x-pk::before{transition:opacity .65s ease;transition-delay:calc(.88s + var(--k)*.055s)}
+body:not(.piq-shell) #pg-hist .open .t10 i{transition:transform .88s cubic-bezier(.18,.92,.26,1);transition-delay:calc(.42s + var(--k)*.045s)}
+body:not(.piq-shell) #pg-hist .open .w{transition:opacity .58s cubic-bezier(.18,.92,.26,1),transform .64s cubic-bezier(.18,.92,.26,1);transition-delay:calc(.24s + var(--k)*.055s)}
 body:not(.piq-shell) #pg-hist main{padding-top:calc(var(--sai-top) + 10px);padding-bottom:calc(120px + var(--sai-bottom))}
 /* ---- #1 subtle monochrome star-dot badge for flagged cycles ---- */
 #pg-hist .d-flag-dot{position:absolute;right:11px;top:14px;width:6px;height:6px;background:rgba(var(--ink),.78);clip-path:polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%);pointer-events:none}

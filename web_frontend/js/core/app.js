@@ -467,8 +467,37 @@ const schedulePrewarm = (delay = 650) => {
   }, delay);
 };
 
+let lastSyncedReducedMotion = null;
+const syncReducedMotionToHost = (force = false) => {
+  if (
+    typeof core === 'undefined' ||
+    !core.api ||
+    !core.api.auth ||
+    typeof core.api.auth.state !== 'function' ||
+    !core.api.auth.state().authed
+  ) {
+    return;
+  }
+  if (!core.api.prefs || typeof core.api.prefs.setDevice !== 'function') return;
+  const val = !!reduce;
+  if (!force && lastSyncedReducedMotion === val) return;
+  lastSyncedReducedMotion = val;
+  try {
+    const p = core.api.prefs.setDevice({ reducedMotion: val });
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (_) {}
+};
+if (typeof onReduceChange === 'function') {
+  onReduceChange(next => {
+    emit('reduce', !!next);
+    if (next) emit('tilt', { x: 0.5, y: 0.5 });
+    syncReducedMotionToHost(true);
+  });
+}
+
 on('auth', a => {
   if (a && a.authed) {
+    syncReducedMotionToHost(true);
     const p = pages[cur];
     if (p && p.booted) {
       setRun(p, true);
@@ -482,6 +511,7 @@ on('auth', a => {
         } catch (_) {}
       }
     }
+    requestTiltPortSync();
     const ok =
       typeof core !== 'undefined' && core._data && typeof core._data.captureAuthGuard === 'function'
         ? core._data.captureAuthGuard()
@@ -509,8 +539,10 @@ on('auth', a => {
     }
     schedulePrewarm(400);
   } else {
+    lastSyncedReducedMotion = null;
     cancelPrewarm();
     closeTiltPort();
+    emit('tilt', { x: 0.5, y: 0.5 });
     pages.forEach(p => {
       if (p && p.booted) setRun(p, false);
     });
@@ -521,9 +553,41 @@ on('model', () => {
   if (!isLockedOrHidden()) schedulePrewarm(400);
 });
 window.__piqTilt = function (x, y) {
-  if (!reduce && !document.hidden && !trans && !isLockedOrHidden()) emit('tilt', { x, y });
+  if (reduce || document.hidden || trans || isLockedOrHidden()) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const nx = clamp(0.5 + x * 0.46, 0.04, 0.96);
+  const ny = clamp(0.5 + y * 0.46, 0.04, 0.96);
+  emit('tilt', { x: nx, y: ny });
+};
+window.__piqInsets = function () {
+  const p = pages[cur];
+  if (p && p.booted && p.api && p.api.size && !trans) {
+    p.api.size();
+    p._sw = innerWidth;
+    p._sh = innerHeight;
+    p._visSized = p.el.offsetWidth > 0 && p.el.offsetHeight > 0;
+  }
+  pages.forEach((pg, idx) => {
+    if (idx !== cur && pg) pg._visSized = false;
+  });
 };
 let tiltPort = null;
+function requestTiltPortSync() {
+  if (tiltPort || document.hidden) return;
+  const r = document.documentElement;
+  if (!r || !r.classList.contains('piq-android')) return;
+  const authed =
+    typeof core !== 'undefined' &&
+    core.api &&
+    core.api.auth &&
+    typeof core.api.auth.state === 'function'
+      ? !!core.api.auth.state().authed
+      : false;
+  if (!authed) return;
+  if (typeof PIQCore !== 'undefined' && typeof PIQCore.invoke === 'function') {
+    Promise.resolve(PIQCore.invoke('window.syncTiltPort', {})).catch(() => {});
+  }
+}
 function closeTiltPort() {
   if (tiltPort) {
     try {
@@ -546,7 +610,14 @@ window.addEventListener('message', e => {
   if (!e || e.data !== 'piq:tilt-port' || !e.ports || !e.ports[0]) return;
   if (!isTrustedTiltOrigin(e.origin)) return;
   closeTiltPort();
-  if (isLockedOrHidden()) {
+  const authAuthed =
+    typeof core !== 'undefined' &&
+    core.api &&
+    core.api.auth &&
+    typeof core.api.auth.state === 'function'
+      ? !!core.api.auth.state().authed
+      : false;
+  if (document.hidden || !authAuthed) {
     try {
       e.ports[0].close();
     } catch (_) {}
@@ -563,9 +634,24 @@ window.addEventListener('message', e => {
     if (Number.isFinite(x) && Number.isFinite(y)) window.__piqTilt(x, y);
   };
   if (typeof tiltPort.start === 'function') tiltPort.start();
+  if (typeof tiltPort.postMessage === 'function') {
+    try {
+      tiltPort.postMessage('piq:tilt-ack');
+    } catch (_) {}
+  }
 });
 
 const register = function register(defs) {
+  if (typeof core !== 'undefined' && !core.state) {
+    Object.defineProperty(core, 'state', {
+      configurable: true,
+      get: () => ({
+        get reduce() {
+          return reduce;
+        }
+      })
+    });
+  }
   defs.forEach(d => {
     const el = document.getElementById('pg-' + d.id),
       p = {
@@ -692,6 +778,7 @@ document.addEventListener('visibilitychange', () => {
       commit('api');
     }
     if (!isLockedOrHidden()) {
+      requestTiltPortSync();
       schedulePrewarm(400);
       const ok =
         typeof core !== 'undefined' && core._data && typeof core._data.captureAuthGuard === 'function'
@@ -837,7 +924,7 @@ const nav = function nav(to, opt = {}) {
   setDock(to);
   badge(to, false);
   document.body.classList.add('busy');
-  const D = reduce ? 1 : mob ? 660 : 820,
+  const D = reduce ? 1 : mob ? 780 : 880,
     S1 = -inn.scroll,
     S0 = -out.scroll;
   let done = false,
@@ -863,6 +950,7 @@ const nav = function nav(to, opt = {}) {
     inn.pgi.style.transform = '';
     inn._needsReset = true;
     window.scrollTo(0, inn.scroll);
+    if (inn.api && inn.api.afterEnter) inn.api.afterEnter();
     setRun(inn, true);
     inn.api.setSY(window.scrollY);
     document.body.classList.remove('busy');
@@ -884,7 +972,7 @@ const nav = function nav(to, opt = {}) {
   const startAnims = () => {
     if (done) return;
     if (mob) {
-      const E_IN = 'cubic-bezier(.18,.92,.26,1)',
+      const E_IN = 'cubic-bezier(.16,.84,.28,1)',
         E_OUT = 'cubic-bezier(.22,.72,.24,1)';
       anims = [
         inn.el.animate([{ opacity: 0 }, { opacity: 1 }], {
@@ -904,7 +992,7 @@ const nav = function nav(to, opt = {}) {
             { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
             { transform: `translate3d(-6%,${S0}px,0) scale(.97)`, opacity: 0 }
           ],
-          { duration: reduce ? 1 : 540, easing: E_OUT, fill: 'both' }
+          { duration: reduce ? 1 : 620, easing: E_OUT, fill: 'both' }
         )
       ];
       anims[0].onfinish = finish;
@@ -928,7 +1016,7 @@ const nav = function nav(to, opt = {}) {
         else inn.api.selectDay && inn.api.selectDay(opt.date);
       }
     } else {
-      const EASE = 'cubic-bezier(.18,.92,.26,1)';
+      const EASE = 'cubic-bezier(.16,.84,.28,1)';
       anims = [
         inn.el.animate([{ opacity: 0 }, { opacity: 1 }], {
           duration: D * 0.72,
@@ -947,7 +1035,7 @@ const nav = function nav(to, opt = {}) {
             { transform: `translate3d(0,${S0}px,0) scale(1)`, opacity: 1 },
             { transform: `translate3d(-6%,${S0}px,0) scale(.96)`, opacity: 0 }
           ],
-          { duration: D * 0.72, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
+          { duration: D * 0.74, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'both' }
         )
       ];
       anims[1].onfinish = finish;

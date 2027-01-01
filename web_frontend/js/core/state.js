@@ -4,7 +4,12 @@
  * and synchronous clearAllSensitiveState().
  */
 const root = document.documentElement,
-  reduce = matchMedia('(prefers-reduced-motion:reduce)').matches,
+  mqReduce =
+    typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion:reduce)') : null,
+  _reduceHooks = [],
+  onReduceChange = fn => {
+    if (typeof fn === 'function') _reduceHooks.push(fn);
+  },
   clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
   rnd = (i, k = 1) => {
     const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
@@ -18,6 +23,25 @@ const root = document.documentElement,
         navigator.vibrate(p);
     } catch (_) {}
   };
+
+let reduce = !!(mqReduce && mqReduce.matches);
+const _handleReduceChange = e => {
+  const next = !!(e && e.matches);
+  if (next === reduce) return;
+  reduce = next;
+  for (let i = 0; i < _reduceHooks.length; i++) {
+    try {
+      _reduceHooks[i](next);
+    } catch (_) {}
+  }
+};
+if (mqReduce) {
+  if (typeof mqReduce.addEventListener === 'function') {
+    mqReduce.addEventListener('change', _handleReduceChange);
+  } else if (typeof mqReduce.addListener === 'function') {
+    mqReduce.addListener(_handleReduceChange);
+  }
+}
 
 // ================= one cycle model for the whole app (whole days, UTC) =================
 const DAY = 864e5,
@@ -576,12 +600,11 @@ const hist = () => {
       i == 0
         ? Math.max(1, (ns || o.s + m.M.avg) - o.s)
         : Math.max(1, out[i - 1].s - o.s);
-    o.dn = o.first ? fmt(o.s, { month: 'short' }) : String(dOf(o.s).getUTCDate());
-    o.eb = o.first
-      ? fmt(o.s, { month: 'short', year: 'numeric' })
-      : fmt(o.s, { month: 'short', day: 'numeric', year: 'numeric' }) +
-        ' · ' +
-        fmt(o.s, { weekday: 'short' });
+    o.dn = String(dOf(o.s).getUTCDate());
+    o.eb =
+      fmt(o.s, { month: 'short', day: 'numeric', year: 'numeric' }) +
+      ' · ' +
+      fmt(o.s, { weekday: 'short' });
   });
   return out;
 };
@@ -708,5 +731,6 @@ const _data = {
   captureAuthGuard,
   registerLockScrub,
   runLockScrubs,
+  onReduceChange,
   canvasFont
 };

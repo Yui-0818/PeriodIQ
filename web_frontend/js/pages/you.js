@@ -22,9 +22,11 @@ function boot_you(core, PG) {
     plw = (n, b) => core.i18n.t(core.i18n.plural(n, b), { n }),
     dfmt = (n, o) => core.i18n.date(n, o);
 
-  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches,
-    mq = matchMedia('(prefers-color-scheme:dark)'),
-    clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
+  const mq = matchMedia('(prefers-color-scheme:dark)'),
+    rmq = matchMedia('(prefers-reduced-motion:reduce)');
+  const isReduce = () => (typeof core.state === 'object' && core.state && 'reduce' in core.state ? !!core.state.reduce : rmq.matches);
+  let reduce = isReduce();
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
     lerp = (a, b, t) => a + (b - a) * t,
     rnd = (i, k = 1) => {
       const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
@@ -76,6 +78,30 @@ function boot_you(core, PG) {
     ib = a => `rgba(${state.bgc},${clamp(a)})`,
     wave = (x, y) => reduce || state.waves.push({ x, y, t: state.now });
 
+  const syncReduce = next => {
+    reduce = !!next;
+    state.reduce = reduce;
+    if (reduce) {
+      if (isMob && typeof cancelAllMobAnims === 'function') {
+        cancelAllMobAnims();
+        if (typeof snapMobSettledState === 'function' && state.W > 0 && sats.length && sats[0].ready) {
+          snapMobSettledState();
+        }
+      }
+      state.idleMix = 0;
+      state.px = 0.5;
+      state.py = 0.5;
+      state.spx = 0.5;
+      state.spy = 0.5;
+    }
+  };
+  if (typeof core.on === 'function') {
+    core.on('reduce', v => syncReduce(typeof v === 'boolean' ? v : isReduce()));
+  }
+  if (rmq.addEventListener) {
+    rmq.addEventListener('change', () => syncReduce(isReduce()));
+  }
+
   // ---------- state
   let em = 0,
     ex = 0,
@@ -104,7 +130,9 @@ function boot_you(core, PG) {
     spx: 0.5,
     spy: 0.4,
     lastMove: -9,
+    idleMix: 0,
     waves: [],
+    glints: [],
     wipeT: -9,
     imp: 0,
     W: 394,
@@ -119,12 +147,16 @@ function boot_you(core, PG) {
     avForm: 0,
     appearance: themeMode,
     dS: null,
-    sr: null
+    sr: null,
+    enterM: null,
+    pgiOx: 0,
+    pgiOy: 0
   };
   let srDirty = true,
     nmDirty = true,
     nmRefW = 0,
-    nmRefFs = 52;
+    nmRefFs = 52,
+    youExpandTok = 0;
   const H0 = 660;
   let PTOP = 84,
     stageH = H0,
@@ -134,11 +166,11 @@ function boot_you(core, PG) {
     edRealH = 216,
     edPush = 224,
     REST = [
-      [0.17, 80, 100, 100, 0],
-      [0.83, 92, 104, 104, 0],
-      [0.28, 404, 176, 116, 1],
-      [0.73, 470, 168, 128, 1],
-      [0.47, 596, 100, 100, 1]
+      [0.16, 84, 98, 98, 0],
+      [0.84, 94, 102, 102, 0],
+      [0.22, 398, 118, 118, 1],
+      [0.77, 442, 122, 122, 1],
+      [0.44, 582, 96, 96, 1]
     ];
   function computeMetrics() {
     if (isMob) {
@@ -150,14 +182,14 @@ function boot_you(core, PG) {
       stageH = clamp(availH, 636, 756);
       const extra = Math.max(0, stageH - 636);
       hubY0 = Math.round(26 + extra * 0.22);
-      PTOP = Math.round(88 + extra * 0.08);
+      PTOP = Math.round(82 + extra * 0.08);
       PNH = Math.max(468, stageH - PTOP - 84);
       REST = [
-        [0.17, Math.round(90 + extra * 0.22), 100, 100, 0],
-        [0.83, Math.round(102 + extra * 0.22), 104, 104, 0],
-        [0.28, Math.round(408 + extra * 0.56), 176, 116, 1],
-        [0.73, Math.round(472 + extra * 0.64), 168, 128, 1],
-        [0.47, Math.round(stageH - 60), 100, 100, 1]
+        [0.16, Math.round(84 + extra * 0.20), 98, 98, 0],
+        [0.84, Math.round(94 + extra * 0.20), 102, 102, 0],
+        [0.22, Math.round(398 + extra * 0.46), 118, 118, 1],
+        [0.77, Math.round(442 + extra * 0.54), 122, 122, 1],
+        [0.44, Math.round(stageH - 54), 96, 96, 1]
       ];
       return;
     }
@@ -165,16 +197,16 @@ function boot_you(core, PG) {
     const vh = innerHeight || 720;
     stageH = clamp(Math.round(vh - 104), 480, 700);
     PNH = Math.max(340, stageH - PTOP - 76);
-    const r4 = 48,
+    const r4 = 49,
       y4 = Math.round(Math.min(0.84 * stageH, stageH - r4 - 24)),
       maxHubY = y4 - r4 - 28 - 268;
     hubY0 = Math.round(clamp(stageH * 0.2, 44, Math.max(44, maxHubY)));
     REST = [
-      [0.21, Math.round(0.27 * stageH), 102, 102, 0],
-      [0.79, Math.round(0.27 * stageH), 106, 106, 0],
-      [0.24, Math.round(0.67 * stageH), 172, 114, 1],
-      [0.76, Math.round(0.67 * stageH), 166, 124, 1],
-      [0.5, y4, r4 * 2, r4 * 2, 1]
+      [0.20, Math.round(0.27 * stageH), 104, 104, 0],
+      [0.80, Math.round(0.27 * stageH), 108, 108, 0],
+      [0.23, Math.round(0.65 * stageH), 124, 124, 1],
+      [0.77, Math.round(0.65 * stageH), 128, 128, 1],
+      [0.50, y4, r4 * 2, r4 * 2, 1]
     ];
   }
   computeMetrics();
@@ -223,11 +255,13 @@ function boot_you(core, PG) {
   let customSeed = null;
   const sats = $$('.sat').map((el, i) => {
     const face = el.querySelector('.face');
+    el.style.setProperty('--orb-d', REST[i][2] + 'px');
     return {
       el,
       i,
       face,
       bd: el.querySelector('.bd'),
+      scEl: el.querySelector('.sc'),
       svgEl: face ? face.querySelector('svg') : null,
       ttEl: face ? face.querySelector('.tt') : null,
       fsEl: face ? face.querySelector('.fs') : null,
@@ -241,7 +275,24 @@ function boot_you(core, PG) {
       vh: 0,
       e: 0,
       m: 0,
-      dockBox: false,
+      chamberMode: false,
+      morphing: false,
+      _morphPlan: null,
+      _animTok: 0,
+      _ringT: 0,
+      _closeT: 0,
+      _switchT: 0,
+      _switchFade: 0,
+      _switchInAt: -9,
+      _noRing: false,
+      _svgTr: '',
+      _ttOpS: '',
+      _fsOpS: '',
+      _yieldT: 0,
+      _openAt: -9,
+      _closeAt: -9,
+      _glPm: -9,
+      _lastScMore: false,
       dy: 20.5,
       faceOp: 1,
       ttOp: 1,
@@ -253,40 +304,92 @@ function boot_you(core, PG) {
   });
   const satSet = new Set(sats.map(s => s.el)),
     otherGlass = $$('.glass').filter(el => !satSet.has(el));
-  const otherRects = otherGlass.map(el => ({ el, r: null }));
+  const otherRects = otherGlass.map(el => ({ el, r: null, _glPm: -9 }));
+  const mobAnims = new WeakMap(),
+    allMobAnims = new Set();
   let morphT = 0,
-    closeT = 0,
     stHT = 0,
-    lastEmSync = -9;
+    lastEmSync = -9,
+    yieldStartMs = -1,
+    hubMorph = null,
+    hubAnimTok = 0;
 
-  const morphStart = () => {
+  const syncOrbVars = () => {
+    for (let i = 0; i < sats.length; i++) {
+      sats[i].el.style.setProperty('--orb-d', REST[i][2] + 'px');
+    }
+  };
+  const syncScrollCue = s => {
+    if (!s || !s.scEl) return;
+    const more = s.scEl.scrollHeight > s.scEl.clientHeight + 4 && s.scEl.scrollTop + s.scEl.clientHeight < s.scEl.scrollHeight - 4;
+    if (s._lastScMore !== more) {
+      s._lastScMore = more;
+      s.scEl.classList.toggle('has-more', more);
+    }
+  };
+  sats.forEach(s => {
+    if (s.scEl) s.scEl.addEventListener('scroll', () => syncScrollCue(s), { passive: true });
+  });
+
+  const morphStart = (durMs = 540) => {
     srDirty = true;
-    if (isMob) return;
     stage.classList.add('morphing');
     clearTimeout(morphT);
+    const tok = ++youExpandTok;
+    if (isMob && typeof PIQPerf !== 'undefined' && PIQPerf.beginExpand) {
+      PIQPerf.beginExpand('you', durMs + 40);
+    }
     morphT = setTimeout(() => {
+      if (tok !== youExpandTok) return;
       stage.classList.remove('morphing');
       srDirty = true;
-    }, 980);
+      if (isMob && typeof PIQPerf !== 'undefined' && PIQPerf.endExpand) {
+        PIQPerf.endExpand('you');
+      }
+    }, isMob ? durMs : 980);
   };
-  const fadeOut = el => {
+  const clearSatTimers = s => {
+    if (s._closeT) {
+      clearTimeout(s._closeT);
+      s._closeT = 0;
+    }
+    if (s._switchT) {
+      clearTimeout(s._switchT);
+      s._switchT = 0;
+    }
+    if (s._ringT) {
+      clearTimeout(s._ringT);
+      s._ringT = 0;
+    }
+  };
+  const fadeOut = (el, isSwitch = false) => {
     const s = sats.find(t => t.el === el);
-    if (s && !isMob) {
+    if (!s) return;
+    clearSatTimers(s);
+    if (!isMob) {
       s.fx = s.cx - s.w / 2;
       s.fy = s.cy - s.h / 2;
       s.fz = true;
     }
+    s._closeAt = performance.now();
+    if (isMob) {
+      if (isSwitch) {
+        el.classList.remove('closing');
+        el.classList.add('switching-out');
+      } else {
+        el.classList.remove('switching-out');
+        el.classList.add('closing');
+      }
+      return;
+    }
+    el.classList.remove('switching-out');
     el.classList.add('closing');
-    clearTimeout(closeT);
-    closeT = setTimeout(
-      () =>
-        sats.forEach(t => {
-          t.el.classList.remove('closing');
-          t.fz = false;
-          t.bd.style.transform = '';
-        }),
-      700
-    );
+    s._closeT = setTimeout(() => {
+      s._closeT = 0;
+      el.classList.remove('closing');
+      s.fz = false;
+      s.bd.style.transform = '';
+    }, 700);
   };
   const setState = (i, text) => {
     sats[i].el.querySelector('.fs').textContent = text;
@@ -368,179 +471,1176 @@ function boot_you(core, PG) {
     _lay.h = 52;
     return _lay;
   }
-  const MOB_OPEN_DUR = 780,
-    MOB_CLOSE_DUR = 660,
-    MOB_SWITCH_OUT_DUR = 360,
-    MOB_SWITCH_IN_DELAY = 120,
-    MOB_SWITCH_IN_DUR = 720,
-    MOB_SWITCH_DOCK_DUR = 420,
-    MOB_OPEN_BEZ = [0.18, 0.92, 0.26, 1],
-    MOB_CLOSE_BEZ = [0.22, 0.72, 0.24, 1],
-    MOB_DOCK_IN_BEZ = [0.18, 0.92, 0.26, 1],
-    MOB_OPEN_EASE = 'cubic-bezier(.18,.92,.26,1)',
-    MOB_CLOSE_EASE = 'cubic-bezier(.22,.72,.24,1)',
-    MOB_DOCK_IN_EASE = 'cubic-bezier(.18,.92,.26,1)',
-    MOB_MORPH_CADENCE_MS = 32;
-  const sampleBezier = (x1, y1, x2, y2, u) => {
-    if (u <= 0) return 0;
-    if (u >= 1) return 1;
-    const cx = 3 * x1,
-      bx = 3 * (x2 - x1) - cx,
-      ax = 1 - cx - bx,
-      cy = 3 * y1,
-      by = 3 * (y2 - y1) - cy,
-      ay = 1 - cy - by;
-    let t = u;
-    for (let k = 0; k < 6; k++) {
-      const x = ((ax * t + bx) * t + cx) * t - u;
-      if (Math.abs(x) < 1e-6) break;
-      const dx = (3 * ax * t + 2 * bx) * t + cx;
-      if (Math.abs(dx) < 1e-6) break;
-      t = clamp(t - x / dx);
+  // ---------- 1B++ mobile fixed-chamber compositor helpers (zero layout / mask / blur reallocation)
+  function enterChamberBox(s) {
+    if (!isMob || s.chamberMode) return;
+    s.chamberMode = true;
+    const st = s.el.style,
+      wS = state.W.toFixed(1) + 'px',
+      hS = PNH.toFixed(1) + 'px',
+      brS = '34px 34px 34px 14px';
+    s._w = wS;
+    s._h = hS;
+    s._br = brS;
+    st.width = wS;
+    st.height = hS;
+    st.borderRadius = brS;
+    st.contain = 'strict';
+    if (core.glassLightPrime) core.glassLightPrime(s.el);
+    setGlassLight(s.el, state.W * 0.35, 86, 0, state.W, PNH);
+    s._glPx = -9;
+    s._glPm = -9;
+  }
+  function exitChamberBox(s) {
+    if (!isMob) return;
+    s.chamberMode = false;
+    const R = REST[s.i][2],
+      st = s.el.style,
+      wS = R.toFixed(1) + 'px',
+      hS = R.toFixed(1) + 'px';
+    s._w = wS;
+    s._h = hS;
+    s._br = '50%';
+    st.width = wS;
+    st.height = hS;
+    st.borderRadius = '50%';
+    st.contain = '';
+    s._glPx = -9;
+    s._glPm = -9;
+    if (s.el && s.el._gl && s.el._gl.s) {
+      const mid = R * 0.5;
+      s.el._gl.px = mid;
+      s.el._gl.py = mid;
+      s.el._gl.s.style.transform = `translate3d(${mid.toFixed(1)}px,${mid.toFixed(1)}px,0) scale(4.0625)`;
     }
-    return ((ay * t + by) * t + cy) * t;
+    if (s.face) {
+      s._fTr = 'translate3d(-50%,-50%,0)';
+      s.face.style.transform = 'translate3d(-50%,-50%,0)';
+    }
+  }
+
+  // ---------- Compositor-locked mobile WAAPI morph engine (k=170, c=16 spring, zero JS rAF scale() churn)
+  const SUPPORTS_LINEAR_EASE =
+    typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('animation-timing-function', 'linear(0, 1)');
+  function makeSpringCurve(k, c, durSec, steps = 28) {
+    const al = c * 0.5,
+      wd = Math.sqrt(Math.max(1e-6, k - al * al)),
+      rawEnd = 1 - Math.exp(-al * durSec) * (Math.cos(wd * durSec) + (al / wd) * Math.sin(wd * durSec)),
+      invEnd = Math.abs(rawEnd) > 1e-4 ? 1 / rawEnd : 1,
+      pts = [];
+    const evalAt = u => {
+      if (u <= 0) return 0;
+      if (u >= 1) return 1;
+      const t = u * durSec;
+      return (1 - Math.exp(-al * t) * (Math.cos(wd * t) + (al / wd) * Math.sin(wd * t))) * invEnd;
+    };
+    for (let i = 0; i <= steps; i++) pts.push(evalAt(i / steps).toFixed(4));
+    return {
+      css: SUPPORTS_LINEAR_EASE ? `linear(${pts.join(',')})` : 'cubic-bezier(.18,.92,.26,1)',
+      evalAt: SUPPORTS_LINEAR_EASE ? evalAt : u => 1 - Math.pow(1 - clamp(u), 3.2)
+    };
+  }
+  const CHAMBER_BLOOM_CURVE = {
+    css: 'cubic-bezier(.16,.84,.28,1)',
+    evalAt: u => 1 - Math.pow(1 - clamp(u), 3.4)
   };
-  const mobDockSide = i => Math.min(REST[i][2], REST[i][3]);
-  const mobAnims = [];
-  const mobMorph = {
-    active: false,
-    tok: 0,
-    mode: '',
-    activeIdx: -1,
-    outIdx: -1,
-    startTs: 0,
-    lastStepTs: 0,
-    dur: MOB_OPEN_DUR,
-    outDur: MOB_CLOSE_DUR,
-    activeFrom: null,
-    activeTo: null,
-    outFrom: null,
-    outTo: null,
-    activeTrack: null,
-    outs: [],
-    minis: [],
-    headerFrom: null,
-    headerTo: null,
-    headerDur: MOB_OPEN_DUR,
-    headerBez: MOB_OPEN_BEZ,
-    fromAvFloat: 0,
-    onDone: null
+  const ORB_CONDENSE_CURVE = {
+    css: 'cubic-bezier(.42,.04,.74,1)',
+    evalAt: u => {
+      const x = clamp(u);
+      return x * x * (1.8 - 0.8 * x);
+    }
   };
-  function cancelMobAnims(finalize = true) {
-    mobMorph.tok++;
-    mobMorph.active = false;
-    mobMorph.activeTrack = null;
-    mobMorph.outs.length = 0;
-    mobMorph.minis.length = 0;
-    mobMorph.activeFrom = null;
-    mobMorph.activeTo = null;
-    mobMorph.outFrom = null;
-    mobMorph.outTo = null;
-    mobMorph.activeIdx = -1;
-    mobMorph.outIdx = -1;
-    mobMorph.onDone = null;
-    stage.classList.remove('mob-morph');
-    for (let k = 0; k < mobAnims.length; k++) {
-      const a = mobAnims[k];
-      if (!a) continue;
+  const CHAMBER_DISSOLVE_CURVE = {
+    css: 'cubic-bezier(.32,.08,.56,1)',
+    evalAt: u => {
+      const x = clamp(u);
+      return x * x * (2.2 - 1.2 * x);
+    }
+  };
+  const ORB_BLOOM_SPRING = makeSpringCurve(135, 17.5, 0.44, 24);
+  const HUB_CLOSE_SPRING = makeSpringCurve(135, 18.0, 0.68, 28);
+  const emitGlint = (cx, cy) => {
+    if (reduce || !state.sr) return;
+    state.glints.push({ x: state.sr.left + cx, y: state.sr.top + cy, t: state.now });
+  };
+
+  function cancelMobAnims(el) {
+    if (!el) return;
+    const list = mobAnims.get(el);
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      allMobAnims.delete(a);
       try {
         a.onfinish = null;
         a.oncancel = null;
         a.cancel();
       } catch (_) {}
     }
-    mobAnims.length = 0;
-    if (finalize) {
-      for (let k = 0; k < sats.length; k++) {
-        if (oi < 0 || k === oi) sats[k].dockBox = false;
-        sats[k].op = 1;
-        sats[k].el.style.contain = '';
-        sats[k].el.style.opacity = '';
-        sats[k].el.style.pointerEvents = '';
+    mobAnims.delete(el);
+  }
+  function cancelSatAnims(s) {
+    if (!s) return;
+    s._animTok++;
+    clearSatTimers(s);
+    cancelMobAnims(s.el);
+    cancelMobAnims(s.face);
+    cancelMobAnims(s.svgEl);
+    cancelMobAnims(s.ttEl);
+    cancelMobAnims(s.fsEl);
+    const glRw = s.el && s.el._gl && s.el._gl.r && s.el._gl.r.parentElement;
+    if (glRw) cancelMobAnims(glRw);
+    s.morphing = false;
+    s._morphPlan = null;
+  }
+  function cancelAllMobAnims() {
+    allMobAnims.forEach(a => {
+      try {
+        a.onfinish = null;
+        a.oncancel = null;
+        a.cancel();
+      } catch (_) {}
+    });
+    allMobAnims.clear();
+    for (let i = 0; i < sats.length; i++) {
+      const s = sats[i];
+      clearSatTimers(s);
+      mobAnims.delete(s.el);
+      mobAnims.delete(s.face);
+      mobAnims.delete(s.svgEl);
+      mobAnims.delete(s.ttEl);
+      mobAnims.delete(s.fsEl);
+      const glRw = s.el && s.el._gl && s.el._gl.r && s.el._gl.r.parentElement;
+      if (glRw) mobAnims.delete(glRw);
+      s.morphing = false;
+      s._morphPlan = null;
+      s._animTok++;
+    }
+    mobAnims.delete(av);
+    mobAnims.delete(nm);
+    mobAnims.delete(sbt);
+    mobAnims.delete(ebtn);
+    const avSw = av && av._gl && av._gl.s && av._gl.s.parentElement;
+    if (avSw) mobAnims.delete(avSw);
+    hubMorph = null;
+    hubAnimTok++;
+  }
+  function startMobAnim(el, keyframes, opts, onDone) {
+    if (!el || reduce || typeof el.animate !== 'function') {
+      if (onDone) onDone();
+      return null;
+    }
+    let anim;
+    try {
+      anim = el.animate(keyframes, Object.assign({ fill: 'forwards' }, opts));
+    } catch (_) {
+      if (onDone) onDone();
+      return null;
+    }
+    let list = mobAnims.get(el);
+    if (!list) {
+      list = [];
+      mobAnims.set(el, list);
+    }
+    list.push(anim);
+    allMobAnims.add(anim);
+    anim.onfinish = () => {
+      allMobAnims.delete(anim);
+      const arr = mobAnims.get(el);
+      if (arr) {
+        const idx = arr.indexOf(anim);
+        if (idx >= 0) arr.splice(idx, 1);
+        if (!arr.length) mobAnims.delete(el);
+      }
+      if (onDone) onDone();
+      try {
+        anim.cancel();
+      } catch (_) {}
+    };
+    return anim;
+  }
+  function parseMatrix2D(tr) {
+    if (!tr || tr === 'none') return null;
+    if (tr.startsWith('matrix(')) {
+      const p = tr.slice(7, -1).split(',').map(Number);
+      if (p.length >= 6 && p.every(Number.isFinite)) return { sx: p[0], sy: p[3], tx: p[4], ty: p[5] };
+    } else if (tr.startsWith('matrix3d(')) {
+      const p = tr.slice(9, -1).split(',').map(Number);
+      if (p.length >= 16 && p.every(Number.isFinite)) return { sx: p[0], sy: p[5], tx: p[12], ty: p[13] };
+    }
+    return null;
+  }
+  function captureLiveSat(s) {
+    const R = REST[s.i][2];
+    if (!s.ready) {
+      const gRest = layout(s);
+      s.cx = gRest.cx;
+      s.cy = gRest.cy;
+      s.w = R;
+      s.h = R;
+      s.ready = true;
+    }
+    let cx = s.cx,
+      cy = s.cy,
+      w = Math.max(16, s.w),
+      h = Math.max(16, s.h),
+      op = s.op,
+      faceOp = s.faceOp;
+    if (typeof getComputedStyle === 'function') {
+      try {
+        const cs = getComputedStyle(s.el);
+        const m = parseMatrix2D(cs && cs.transform);
+        if (m) {
+          const boxW = s.chamberMode ? Math.max(1, state.W) : R,
+            boxH = s.chamberMode ? Math.max(1, PNH) : R;
+          cx = m.tx + boxW * 0.5;
+          cy = m.ty + boxH * 0.5;
+          w = Math.max(16, boxW * Math.abs(m.sx || 1));
+          h = Math.max(16, boxH * Math.abs(m.sy || 1));
+        }
+        const oVal = cs ? parseFloat(cs.opacity) : NaN;
+        if (Number.isFinite(oVal)) op = clamp(oVal);
+        if (s.face) {
+          const fcs = getComputedStyle(s.face);
+          const foVal = fcs ? parseFloat(fcs.opacity) : NaN;
+          if (Number.isFinite(foVal)) faceOp = clamp(foVal);
+        }
+      } catch (_) {}
+    }
+    return { cx, cy, w, h, op, faceOp };
+  }
+  function ensureNmMetrics() {
+    if (nmDirty && !PG.classList.contains('entering') && nm.offsetWidth > 0) {
+      nm.style.fontSize = '52px';
+      nmRefW = nm.offsetWidth;
+      nmRefFs = 52;
+      nmDirty = false;
+      _nmFs = '';
+    }
+    const baseFs = nmRefW > 0 && nmRefW * 1.04 > state.W - 36 ? (52 * (state.W - 36)) / (nmRefW * 1.04) : 52,
+      openMax = state.W - 78,
+      openFs =
+        nmRefW > 0 && nmRefW * (24 / 52) * 1.04 > openMax ? (24 * openMax) / (nmRefW * (24 / 52) * 1.04) : 24;
+    return { baseFs, openFs, openSc: openFs / baseFs };
+  }
+  function buildCounterScaleFrames(sx0, sy0, sx1, sy1, curve, fracDur, opFrom, opTo, samples = 12) {
+    const frames = [];
+    for (let k = 0; k <= samples; k++) {
+      const f = k / samples,
+        p = curve.evalAt(f * fracDur),
+        sx = Math.max(0.08, lerp(sx0, sx1, p)),
+        sy = Math.max(0.08, lerp(sy0, sy1, p)),
+        frame = {
+          offset: f,
+          transform: `translate3d(-50%,-50%,0) scale(${(1 / sx).toFixed(4)},${(1 / sy).toFixed(4)})`
+        };
+      if (opFrom != null && opTo != null) frame.opacity = Number(lerp(opFrom, opTo, f).toFixed(3));
+      frames.push(frame);
+    }
+    return frames;
+  }
+  function resetFaceSubparts(s, docked) {
+    if (s.svgEl) {
+      const svgTr = docked ? `translate3d(0,${s.dy.toFixed(1)}px,0)` : '';
+      s._svgTr = svgTr;
+      s.svgEl.style.transform = svgTr;
+    }
+    if (s.ttEl) {
+      const ttS = docked ? '0' : '';
+      s._ttOpS = ttS;
+      s.ttEl.style.opacity = ttS;
+    }
+    if (s.fsEl) {
+      const fsS = docked ? '0' : '';
+      s._fsOpS = fsS;
+      s.fsEl.style.opacity = fsS;
+    }
+    s.ttOp = docked ? 0 : 1;
+    s.fsOp = docked ? 0 : 0.55;
+  }
+  function snapMobRestOrb(s, g) {
+    const R = REST[s.i][2],
+      restTr = `translate3d(${(g.cx - R * 0.5).toFixed(1)}px,${(g.cy - R * 0.5).toFixed(1)}px,0)`;
+    exitChamberBox(s);
+    s.cx = g.cx;
+    s.cy = g.cy;
+    s.w = R;
+    s.h = R;
+    s.vx = s.vy = s.vw = s.vh = 0;
+    s.e = 0;
+    s.m = 0;
+    s.op = 1;
+    s.faceOp = 1;
+    s._tr = restTr;
+    s._elOp = '';
+    s._fOp = '1.000';
+    s._z = '1';
+    s._rwOp = '1';
+    s._noRing = false;
+    s.el.style.transform = restTr;
+    s.el.style.opacity = '';
+    s.el.style.pointerEvents = '';
+    s.el.style.zIndex = '1';
+    s.el.classList.remove('closing', 'switching-out');
+    s.face.inert = false;
+    s.bd.inert = true;
+    s.face.classList.remove('no-ring');
+    s.face.style.opacity = '';
+    resetFaceSubparts(s, false);
+    const glRw = s.el._gl && s.el._gl.r && s.el._gl.r.parentElement;
+    if (glRw) glRw.style.opacity = '';
+  }
+  function snapMobDockOrb(s, g) {
+    const R = REST[s.i][2],
+      sc = 52 / R,
+      inv = R / 52,
+      dockTr = `translate3d(${(g.cx - R * 0.5).toFixed(1)}px,${(g.cy - R * 0.5).toFixed(1)}px,0) scale(${sc.toFixed(4)},${sc.toFixed(4)})`,
+      fTr = `translate3d(-50%,-50%,0) scale(${inv.toFixed(4)},${inv.toFixed(4)})`;
+    exitChamberBox(s);
+    s.cx = g.cx;
+    s.cy = g.cy;
+    s.w = 52;
+    s.h = 52;
+    s.vx = s.vy = s.vw = s.vh = 0;
+    s.e = 0;
+    s.m = 1;
+    s.op = 1;
+    s.faceOp = 1;
+    s._tr = dockTr;
+    s._fTr = fTr;
+    s._elOp = '';
+    s._fOp = '1.000';
+    s._z = '1';
+    s._rwOp = '1';
+    s._noRing = false;
+    s.el.style.transform = dockTr;
+    s.el.style.opacity = '';
+    s.el.style.pointerEvents = '';
+    s.el.style.zIndex = '1';
+    s.el.classList.remove('closing', 'switching-out');
+    s.face.inert = false;
+    s.bd.inert = true;
+    s.face.classList.remove('no-ring');
+    s.face.style.transform = fTr;
+    s.face.style.opacity = '';
+    resetFaceSubparts(s, true);
+    const glRw = s.el._gl && s.el._gl.r && s.el._gl.r.parentElement;
+    if (glRw) glRw.style.opacity = '';
+  }
+
+  function runMobMorph(kind, activeIdx, prevIdx) {
+    if (!isMob) return;
+    const nowMs = performance.now(),
+      dur = kind === 'open' ? 740 : kind === 'close' ? 680 : 640,
+      sibCurve = kind === 'close' ? HUB_CLOSE_SPRING : CHAMBER_BLOOM_CURVE,
+      CW = Math.max(1, state.W),
+      CH = Math.max(1, PNH);
+
+    // Snapshot live visual positions BEFORE cancelling active WAAPI animations or mutating box size
+    const live = sats.map(captureLiveSat);
+    let livePm = state.pm;
+    if (hubMorph) {
+      const u = clamp((nowMs - hubMorph.t0) / hubMorph.dur);
+      livePm = clamp(lerp(hubMorph.fromPm, hubMorph.toPm, hubMorph.curve.evalAt(u)), 0, 1);
+    }
+
+    // 1. Active opening / switching-in: Celestial Singularity Handoff (Zero-Opacity Swap, max_scale = 1.000)
+    if ((kind === 'open' || kind === 'switch') && activeIdx >= 0) {
+      const s = sats[activeIdx],
+        L = live[activeIdx],
+        g = layout(s),
+        R = REST[s.i][2];
+      const tgtCx = g.cx,
+        tgtCy = g.cy,
+        tgtW = g.w,
+        tgtH = g.h,
+        finalTr = `translate3d(0.0px,${PTOP.toFixed(1)}px,0)`,
+        toTr = `translate3d(0.0px,${PTOP.toFixed(1)}px,0) scale(1,1)`;
+      cancelSatAnims(s);
+      const tok = s._animTok;
+      s.el.classList.remove('closing', 'switching-out');
+      s._z = '3';
+      s.el.style.zIndex = '3';
+      s.el.style.pointerEvents = '';
+      s.morphing = true;
+
+      if (s.chamberMode) {
+        // Mid-flight Stage-1 reversal while still a receding chamber: bloom directly back without shape swap!
+        const sc0 = clamp(L.w / CW, 0.4, 1.0),
+          revDur = 460,
+          fromTr = `translate3d(${(L.cx - CW * 0.5).toFixed(1)}px,${(L.cy - CH * 0.5).toFixed(1)}px,0) scale(${sc0.toFixed(4)},${sc0.toFixed(4)})`;
+        s._fTr = 'translate3d(-50%,-50%,0)';
+        s._fOp = '0.000';
+        s.face.style.transform = s._fTr;
+        s.face.style.opacity = '0';
+        s.face.classList.add('no-ring');
+        s._noRing = true;
+        s.faceOp = 0;
+        resetFaceSubparts(s, false);
+        s._morphPlan = {
+          t0: nowMs,
+          dur: revDur,
+          curve: CHAMBER_BLOOM_CURVE,
+          cx0: L.cx,
+          cy0: L.cy,
+          w0: L.w,
+          h0: L.h,
+          cx1: tgtCx,
+          cy1: tgtCy,
+          w1: tgtW,
+          h1: tgtH,
+          e0: s.e,
+          e1: 1,
+          m0: 0,
+          m1: 0
+        };
+        startMobAnim(
+          s.el,
+          [{ transform: fromTr }, { transform: toTr }],
+          { duration: revDur, easing: CHAMBER_BLOOM_CURVE.css },
+          () => {
+            if (tok !== s._animTok) return;
+            s.morphing = false;
+            s._morphPlan = null;
+            s._tr = finalTr;
+            s.el.style.transform = finalTr;
+            s.el.style.opacity = '';
+            s._elOp = '';
+            s.op = 1;
+            s.cx = tgtCx;
+            s.cy = tgtCy;
+            s.w = tgtW;
+            s.h = tgtH;
+            s.vx = s.vy = s.vw = s.vh = 0;
+            s.e = 1;
+            s.m = 0;
+          }
+        );
+        startMobAnim(s.el, [{ opacity: L.op }, { opacity: 1 }], { duration: 180, easing: 'ease-out' }, () => {
+          if (tok !== s._animTok) return;
+          s.el.style.opacity = '';
+          s._elOp = '';
+          s.op = 1;
+        });
+      } else {
+        // Stage 1: True 50% circle orb condenses isotropically to opacity 0 star-seed
+        const d1 = kind === 'switch' ? 160 : 200,
+          d2 = kind === 'switch' ? 480 : 540,
+          arcRatio = kind === 'switch' ? 0.22 : 0.28,
+          seedCx = lerp(L.cx, tgtCx, arcRatio),
+          seedCy = lerp(L.cy, tgtCy, arcRatio),
+          sc0 = clamp(L.w / R, 0.16, 1.3),
+          scSeed = kind === 'switch' ? 0.16 : 0.22,
+          fromTr = `translate3d(${(L.cx - R * 0.5).toFixed(1)}px,${(L.cy - R * 0.5).toFixed(1)}px,0) scale(${sc0.toFixed(4)},${sc0.toFixed(4)})`,
+          seedTr = `translate3d(${(seedCx - R * 0.5).toFixed(1)}px,${(seedCy - R * 0.5).toFixed(1)}px,0) scale(${scSeed.toFixed(4)},${scSeed.toFixed(4)})`;
+        s._morphPlan = {
+          t0: nowMs,
+          dur: d1,
+          curve: ORB_CONDENSE_CURVE,
+          cx0: L.cx,
+          cy0: L.cy,
+          w0: L.w,
+          h0: L.h,
+          cx1: seedCx,
+          cy1: seedCy,
+          w1: R * scSeed,
+          h1: R * scSeed,
+          e0: s.e,
+          e1: 0.34,
+          m0: s.m,
+          m1: 0
+        };
+        s.face.classList.add('no-ring');
+        s._noRing = true;
+        startMobAnim(
+          s.face,
+          [{ opacity: L.faceOp }, { opacity: 0 }],
+          { duration: kind === 'switch' ? 120 : 140, easing: 'ease-out' },
+          () => {
+            if (tok !== s._animTok) return;
+            s._fTr = 'translate3d(-50%,-50%,0)';
+            s._fOp = '0.000';
+            s.face.style.transform = s._fTr;
+            s.face.style.opacity = '0';
+            s.faceOp = 0;
+            resetFaceSubparts(s, false);
+          }
+        );
+        startMobAnim(
+          s.el,
+          [
+            { offset: 0, opacity: L.op },
+            { offset: 0.6, opacity: Number((L.op * 0.85).toFixed(3)) },
+            { offset: 1, opacity: 0 }
+          ],
+          { duration: d1, easing: 'ease-in' }
+        );
+        startMobAnim(
+          s.el,
+          [{ transform: fromTr }, { transform: seedTr }],
+          { duration: d1, easing: ORB_CONDENSE_CURVE.css },
+          () => {
+            if (tok !== s._animTok) return;
+            // Invisible singularity handoff at opacity === 0 + starlight glint
+            cancelMobAnims(s.el);
+            s.el.style.opacity = '0';
+            s._elOp = '0.000';
+            s.op = 0;
+            emitGlint(lerp(L.cx, tgtCx, 0.31), lerp(L.cy, tgtCy, 0.31));
+            enterChamberBox(s);
+            s._fTr = 'translate3d(-50%,-50%,0)';
+            s._fOp = '0.000';
+            s.face.style.transform = s._fTr;
+            s.face.style.opacity = '0';
+            s.faceOp = 0;
+            resetFaceSubparts(s, false);
+            const bloomRatio = kind === 'switch' ? 0.4 : 0.35,
+              bloomScale = kind === 'switch' ? 0.72 : 0.68,
+              bCx = lerp(L.cx, tgtCx, bloomRatio),
+              bCy = lerp(L.cy, tgtCy, bloomRatio),
+              bloomFromTr = `translate3d(${(bCx - CW * 0.5).toFixed(1)}px,${(bCy - CH * 0.5).toFixed(1)}px,0) scale(${bloomScale.toFixed(4)},${bloomScale.toFixed(4)})`;
+            s.el.style.transform = bloomFromTr;
+            s._tr = bloomFromTr;
+            const t2 = performance.now();
+            s._morphPlan = {
+              t0: t2,
+              dur: d2,
+              curve: CHAMBER_BLOOM_CURVE,
+              cx0: bCx,
+              cy0: bCy,
+              w0: CW * bloomScale,
+              h0: CH * bloomScale,
+              cx1: tgtCx,
+              cy1: tgtCy,
+              w1: tgtW,
+              h1: tgtH,
+              e0: 0.34,
+              e1: 1,
+              m0: 0,
+              m1: 0
+            };
+            startMobAnim(
+              s.el,
+              [
+                { offset: 0, opacity: 0 },
+                { offset: 0.37, opacity: 1 },
+                { offset: 1, opacity: 1 }
+              ],
+              { duration: d2, easing: 'ease-out' },
+              () => {
+                if (tok !== s._animTok) return;
+                s.el.style.opacity = '';
+                s._elOp = '';
+                s.op = 1;
+              }
+            );
+            startMobAnim(
+              s.el,
+              [{ transform: bloomFromTr }, { transform: toTr }],
+              { duration: d2, easing: CHAMBER_BLOOM_CURVE.css },
+              () => {
+                if (tok !== s._animTok) return;
+                s.morphing = false;
+                s._morphPlan = null;
+                s._tr = finalTr;
+                s.el.style.transform = finalTr;
+                s.el.style.opacity = '';
+                s._elOp = '';
+                s.op = 1;
+                s.cx = tgtCx;
+                s.cy = tgtCy;
+                s.w = tgtW;
+                s.h = tgtH;
+                s.vx = s.vy = s.vw = s.vh = 0;
+                s.e = 1;
+                s.m = 0;
+              }
+            );
+          }
+        );
       }
     }
+
+    // 2. Closing active chamber -> Mirror Celestial Singularity Handoff (240ms chamber dissolve -> 440ms true-circle orb bloom)
+    if (kind === 'close' && prevIdx >= 0) {
+      const s = sats[prevIdx],
+        L = live[prevIdx],
+        g = layout(s),
+        R = REST[s.i][2];
+      const tgtCx = g.cx,
+        tgtCy = g.cy;
+      cancelSatAnims(s);
+      const tok = s._animTok;
+      const d1 = 240,
+        d2 = 440;
+      s._z = '2';
+      s.el.style.zIndex = '2';
+      s.el.style.pointerEvents = '';
+      s.morphing = true;
+
+      if (s.chamberMode) {
+        // Stage 1: True 34px/14px chamber recedes isotropically (1.0 -> 0.42) & dissolves to opacity 0 while .bd exits 0..160ms
+        resetFaceSubparts(s, false);
+        s._fOp = '0.000';
+        s.face.style.opacity = '0';
+        s.faceOp = 0;
+        s.face.classList.add('no-ring');
+        s._noRing = true;
+        const sc0 = clamp(L.w / CW, 0.4, 1.05),
+          scEnd = 0.42,
+          recCx = lerp(L.cx, tgtCx, 0.32),
+          recCy = lerp(L.cy, tgtCy, 0.32),
+          fromTr = `translate3d(${(L.cx - CW * 0.5).toFixed(1)}px,${(L.cy - CH * 0.5).toFixed(1)}px,0) scale(${sc0.toFixed(4)},${sc0.toFixed(4)})`,
+          recTr = `translate3d(${(recCx - CW * 0.5).toFixed(1)}px,${(recCy - CH * 0.5).toFixed(1)}px,0) scale(${scEnd.toFixed(4)},${scEnd.toFixed(4)})`;
+        s._morphPlan = {
+          t0: nowMs,
+          dur: d1,
+          curve: CHAMBER_DISSOLVE_CURVE,
+          cx0: L.cx,
+          cy0: L.cy,
+          w0: L.w,
+          h0: L.h,
+          cx1: recCx,
+          cy1: recCy,
+          w1: CW * scEnd,
+          h1: CH * scEnd,
+          e0: s.e,
+          e1: 0.36,
+          m0: 0,
+          m1: 0
+        };
+        startMobAnim(
+          s.el,
+          [
+            { offset: 0, opacity: L.op },
+            { offset: 0.62, opacity: Number((L.op * 0.52).toFixed(3)) },
+            { offset: 1, opacity: 0 }
+          ],
+          { duration: d1, easing: 'ease-in' }
+        );
+        startMobAnim(
+          s.el,
+          [{ transform: fromTr }, { transform: recTr }],
+          { duration: d1, easing: CHAMBER_DISSOLVE_CURVE.css },
+          () => {
+            if (tok !== s._animTok) return;
+            // Invisible singularity handoff at opacity === 0 -> true 50% crystal orb bloom
+            cancelMobAnims(s.el);
+            s.el.classList.remove('closing');
+            s.el.style.opacity = '0';
+            s._elOp = '0.000';
+            s.op = 0;
+            emitGlint(lerp(L.cx, tgtCx, 0.68), lerp(L.cy, tgtCy, 0.68));
+            exitChamberBox(s);
+            resetFaceSubparts(s, false);
+            s.face.classList.remove('no-ring');
+            s._noRing = false;
+            const oCx = lerp(L.cx, tgtCx, 0.72),
+              oCy = lerp(L.cy, tgtCy, 0.72),
+              orbFromTr = `translate3d(${(oCx - R * 0.5).toFixed(1)}px,${(oCy - R * 0.5).toFixed(1)}px,0) scale(0.2200,0.2200)`,
+              orbToTr = `translate3d(${(tgtCx - R * 0.5).toFixed(1)}px,${(tgtCy - R * 0.5).toFixed(1)}px,0) scale(1,1)`;
+            s.el.style.transform = orbFromTr;
+            s._tr = orbFromTr;
+            const t2 = performance.now();
+            s._morphPlan = {
+              t0: t2,
+              dur: d2,
+              curve: ORB_BLOOM_SPRING,
+              cx0: oCx,
+              cy0: oCy,
+              w0: R * 0.22,
+              h0: R * 0.22,
+              cx1: tgtCx,
+              cy1: tgtCy,
+              w1: R,
+              h1: R,
+              e0: 0.36,
+              e1: 0,
+              m0: 0,
+              m1: 0
+            };
+            startMobAnim(
+              s.el,
+              [
+                { offset: 0, opacity: 0 },
+                { offset: 0.42, opacity: 1 },
+                { offset: 1, opacity: 1 }
+              ],
+              { duration: d2, easing: 'ease-out' },
+              () => {
+                if (tok !== s._animTok) return;
+                s.el.style.opacity = '';
+                s._elOp = '';
+                s.op = 1;
+              }
+            );
+            startMobAnim(
+              s.el,
+              [{ transform: orbFromTr }, { transform: orbToTr }],
+              { duration: d2, easing: ORB_BLOOM_SPRING.css },
+              () => {
+                if (tok !== s._animTok) return;
+                s.morphing = false;
+                s._morphPlan = null;
+                snapMobRestOrb(s, { cx: tgtCx, cy: tgtCy });
+              }
+            );
+            startMobAnim(
+              s.face,
+              [{ opacity: 0.15 }, { opacity: 1 }],
+              { duration: 260, easing: CHAMBER_BLOOM_CURVE.css },
+              () => {
+                if (tok !== s._animTok) return;
+                s._fTr = 'translate3d(-50%,-50%,0)';
+                s._fOp = '1.000';
+                s.face.style.transform = s._fTr;
+                s.face.style.opacity = '';
+                s.faceOp = 1;
+              }
+            );
+          }
+        );
+      } else {
+        // Mid-flight reversal while still in circle mode (Open Stage 1 or Close Stage 2): bloom true 50% circle back to rest!
+        const sc0 = clamp(L.w / R, 0.18, 1.3),
+          orbFromTr = `translate3d(${(L.cx - R * 0.5).toFixed(1)}px,${(L.cy - R * 0.5).toFixed(1)}px,0) scale(${sc0.toFixed(4)},${sc0.toFixed(4)})`,
+          orbToTr = `translate3d(${(tgtCx - R * 0.5).toFixed(1)}px,${(tgtCy - R * 0.5).toFixed(1)}px,0) scale(1,1)`;
+        s.el.classList.remove('closing');
+        s.face.classList.remove('no-ring');
+        s._noRing = false;
+        resetFaceSubparts(s, false);
+        s._morphPlan = {
+          t0: nowMs,
+          dur: d2,
+          curve: ORB_BLOOM_SPRING,
+          cx0: L.cx,
+          cy0: L.cy,
+          w0: L.w,
+          h0: L.h,
+          cx1: tgtCx,
+          cy1: tgtCy,
+          w1: R,
+          h1: R,
+          e0: s.e,
+          e1: 0,
+          m0: 0,
+          m1: 0
+        };
+        startMobAnim(s.el, [{ opacity: L.op }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }, () => {
+          if (tok !== s._animTok) return;
+          s.el.style.opacity = '';
+          s._elOp = '';
+          s.op = 1;
+        });
+        startMobAnim(
+          s.el,
+          [{ transform: orbFromTr }, { transform: orbToTr }],
+          { duration: d2, easing: ORB_BLOOM_SPRING.css },
+          () => {
+            if (tok !== s._animTok) return;
+            s.morphing = false;
+            s._morphPlan = null;
+            snapMobRestOrb(s, { cx: tgtCx, cy: tgtCy });
+          }
+        );
+        startMobAnim(
+          s.face,
+          [{ opacity: L.faceOp }, { opacity: 1 }],
+          { duration: 240, easing: CHAMBER_BLOOM_CURVE.css },
+          () => {
+            if (tok !== s._animTok) return;
+            s._fTr = 'translate3d(-50%,-50%,0)';
+            s._fOp = '1.000';
+            s.face.style.transform = s._fTr;
+            s.face.style.opacity = '';
+            s.faceOp = 1;
+          }
+        );
+      }
+    }
+
+    // 3. Previous active chamber on direct dock switch -> 200ms isotropic recede to opacity 0 -> true 50% dock orb bloom (200..560ms)
+    if (kind === 'switch' && prevIdx >= 0 && prevIdx !== activeIdx) {
+      const pSat = sats[prevIdx],
+        L = live[prevIdx],
+        g = layout(pSat),
+        pR = REST[prevIdx][2];
+      const dockCx = g.cx,
+        dockCy = g.cy;
+      cancelSatAnims(pSat);
+      const tok = pSat._animTok;
+      pSat._z = '2';
+      pSat.el.style.zIndex = '2';
+      pSat.el.style.pointerEvents = '';
+      pSat.morphing = true;
+      const sc0 = pSat.chamberMode ? clamp(L.w / CW, 0.4, 1.05) : clamp(L.w / pR, 0.16, 1.3),
+        boxW = pSat.chamberMode ? CW : pR,
+        boxH = pSat.chamberMode ? CH : pR,
+        scEnd = pSat.chamberMode ? 0.46 : 0.22,
+        recCx = lerp(L.cx, dockCx, 0.24),
+        recCy = lerp(L.cy, dockCy, 0.24),
+        fromTr = `translate3d(${(L.cx - boxW * 0.5).toFixed(1)}px,${(L.cy - boxH * 0.5).toFixed(1)}px,0) scale(${sc0.toFixed(4)},${sc0.toFixed(4)})`,
+        recedeTr = `translate3d(${(recCx - boxW * 0.5).toFixed(1)}px,${(recCy - boxH * 0.5).toFixed(1)}px,0) scale(${scEnd.toFixed(4)},${scEnd.toFixed(4)})`;
+      startMobAnim(
+        pSat.el,
+        [
+          { opacity: L.op, transform: fromTr },
+          { opacity: 0, transform: recedeTr }
+        ],
+        { duration: 200, easing: CHAMBER_DISSOLVE_CURVE.css },
+        () => {
+          if (tok !== pSat._animTok) return;
+          snapMobDockOrb(pSat, { cx: dockCx, cy: dockCy });
+          const scDock = 52 / pR,
+            scStart = scDock * 0.35,
+            dockFromTr = `translate3d(${(dockCx - pR * 0.5).toFixed(1)}px,${(dockCy - pR * 0.5).toFixed(1)}px,0) scale(${scStart.toFixed(4)},${scStart.toFixed(4)})`,
+            dockToTr = `translate3d(${(dockCx - pR * 0.5).toFixed(1)}px,${(dockCy - pR * 0.5).toFixed(1)}px,0) scale(${scDock.toFixed(4)},${scDock.toFixed(4)})`;
+          pSat.el.style.opacity = '0';
+          pSat._elOp = '0.000';
+          pSat.op = 0;
+          startMobAnim(
+            pSat.el,
+            [
+              { offset: 0, opacity: 0, transform: dockFromTr },
+              { offset: 0.45, opacity: 1 },
+              { offset: 1, opacity: 1, transform: dockToTr }
+            ],
+            { duration: 360, easing: ORB_BLOOM_SPRING.css },
+            () => {
+              if (tok !== pSat._animTok) return;
+              pSat.morphing = false;
+              pSat._morphPlan = null;
+              pSat.el.style.opacity = '';
+              pSat._elOp = '';
+              pSat.op = 1;
+              pSat.el.style.transform = dockToTr;
+              pSat._tr = dockToTr;
+            }
+          );
+        }
+      );
+    }
+
+    // 4. Sibling orbs: tail-synced WAAPI rest <-> dock (740ms open / 680ms close / 600ms switch glide)
+    const sibDur = kind === 'switch' ? 600 : dur;
+    for (let i = 0; i < sats.length; i++) {
+      if (i === activeIdx || (kind !== 'open' && i === prevIdx)) continue;
+      const tSat = sats[i],
+        L = live[i],
+        R = REST[i][2],
+        g = layout(tSat);
+      const tgtCx = g.cx,
+        tgtCy = g.cy,
+        tgtW = g.w,
+        tgtH = g.h,
+        toDock = oi >= 0;
+      cancelSatAnims(tSat);
+      const tok = tSat._animTok;
+      tSat.el.classList.remove('closing', 'switching-out');
+      if (tSat.chamberMode) exitChamberBox(tSat);
+      const sc0x = clamp(L.w / R, 0.2, 2),
+        sc0y = clamp(L.h / R, 0.2, 2),
+        sc1 = tgtW / R,
+        fromTr = `translate3d(${(L.cx - R * 0.5).toFixed(1)}px,${(L.cy - R * 0.5).toFixed(1)}px,0) scale(${sc0x.toFixed(4)},${sc0y.toFixed(4)})`,
+        toTr = `translate3d(${(tgtCx - R * 0.5).toFixed(1)}px,${(tgtCy - R * 0.5).toFixed(1)}px,0) scale(${sc1.toFixed(4)},${sc1.toFixed(4)})`;
+      tSat._z = '1';
+      tSat.el.style.zIndex = '1';
+      tSat.el.style.pointerEvents = '';
+      tSat.face.classList.remove('no-ring');
+      tSat._noRing = false;
+      tSat.morphing = true;
+      tSat._morphPlan = {
+        t0: nowMs,
+        dur: sibDur,
+        curve: sibCurve,
+        cx0: L.cx,
+        cy0: L.cy,
+        w0: L.w,
+        h0: L.h,
+        cx1: tgtCx,
+        cy1: tgtCy,
+        w1: tgtW,
+        h1: tgtH,
+        e0: tSat.e,
+        e1: 0,
+        m0: tSat.m,
+        m1: toDock ? 1 : 0
+      };
+      startMobAnim(
+        tSat.el,
+        [{ transform: fromTr }, { transform: toTr }],
+        { duration: sibDur, easing: sibCurve.css },
+        () => {
+          if (tok !== tSat._animTok) return;
+          tSat.morphing = false;
+          tSat._morphPlan = null;
+          if (toDock) snapMobDockOrb(tSat, { cx: tgtCx, cy: tgtCy });
+          else snapMobRestOrb(tSat, { cx: tgtCx, cy: tgtCy });
+        }
+      );
+      if (kind === 'switch') {
+        if (L.op < 0.98) {
+          startMobAnim(tSat.el, [{ opacity: L.op }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }, () => {
+            if (tok !== tSat._animTok) return;
+            tSat.el.style.opacity = '';
+            tSat._elOp = '';
+            tSat.op = 1;
+          });
+        } else {
+          tSat.el.style.opacity = '';
+          tSat._elOp = '';
+          tSat.op = 1;
+        }
+        if (Math.abs(sc0x - sc1) > 0.02 || tSat.m < 0.95) {
+          const fFrames = buildCounterScaleFrames(sc0x, sc0y, sc1, sc1, sibCurve, 1, null, null, 10);
+          startMobAnim(tSat.face, fFrames, { duration: sibDur, easing: 'linear' }, () => {
+            if (tok !== tSat._animTok) return;
+            const fFinal = `translate3d(-50%,-50%,0) scale(${(R / 52).toFixed(4)},${(R / 52).toFixed(4)})`;
+            tSat._fTr = fFinal;
+            tSat.face.style.transform = fFinal;
+            tSat.face.style.opacity = '';
+            tSat._fOp = '1.000';
+            tSat.faceOp = 1;
+            resetFaceSubparts(tSat, true);
+          });
+        }
+      }
+      if (kind === 'open' || kind === 'close') {
+        const opFrames =
+          kind === 'open'
+            ? [
+                { offset: 0, opacity: L.op },
+                { offset: 0.2, opacity: 0.08 },
+                { offset: 0.56, opacity: 0.08 },
+                { offset: 0.94, opacity: 1 },
+                { offset: 1, opacity: 1 }
+              ]
+            : [
+                { offset: 0, opacity: L.op },
+                { offset: 0.18, opacity: 0.08 },
+                { offset: 0.48, opacity: 0.08 },
+                { offset: 0.94, opacity: 1 },
+                { offset: 1, opacity: 1 }
+              ];
+        startMobAnim(tSat.el, opFrames, { duration: sibDur, easing: 'ease-in-out' }, () => {
+          if (tok !== tSat._animTok) return;
+          tSat.el.style.opacity = '';
+          tSat._elOp = '';
+          tSat.op = 1;
+        });
+        // Paired .face counter-scale keeps 26px SVG crisp inside 52px dock orb
+        const fFrames = buildCounterScaleFrames(sc0x, sc0y, sc1, sc1, sibCurve, 1, null, null, 12);
+        startMobAnim(tSat.face, fFrames, { duration: sibDur, easing: 'linear' }, () => {
+          if (tok !== tSat._animTok) return;
+          const fFinal = toDock
+            ? `translate3d(-50%,-50%,0) scale(${(R / 52).toFixed(4)},${(R / 52).toFixed(4)})`
+            : 'translate3d(-50%,-50%,0)';
+          tSat._fTr = fFinal;
+          tSat.face.style.transform = fFinal;
+          tSat.face.style.opacity = '';
+          tSat._fOp = '1.000';
+          tSat.faceOp = 1;
+        });
+        if (tSat.svgEl) {
+          const fromSvg = `translate3d(0,${(tSat.m * tSat.dy).toFixed(1)}px,0)`,
+            toSvg = toDock ? `translate3d(0,${tSat.dy.toFixed(1)}px,0)` : 'translate3d(0,0px,0)';
+          startMobAnim(
+            tSat.svgEl,
+            [{ transform: fromSvg }, { transform: toSvg }],
+            { duration: sibDur, easing: sibCurve.css },
+            () => {
+              if (tok !== tSat._animTok) return;
+              const fin = toDock ? toSvg : '';
+              tSat._svgTr = fin;
+              tSat.svgEl.style.transform = fin;
+            }
+          );
+        }
+        if (tSat.ttEl) {
+          const ttFrames = toDock
+            ? [
+                { offset: 0, opacity: tSat.ttOp },
+                { offset: 0.28, opacity: 0 },
+                { offset: 1, opacity: 0 }
+              ]
+            : [
+                { offset: 0, opacity: tSat.ttOp },
+                { offset: 0.44, opacity: 0 },
+                { offset: 0.94, opacity: 1 },
+                { offset: 1, opacity: 1 }
+              ];
+          startMobAnim(tSat.ttEl, ttFrames, { duration: sibDur, easing: 'ease' }, () => {
+            if (tok !== tSat._animTok) return;
+            tSat._ttOpS = toDock ? '0' : '';
+            tSat.ttEl.style.opacity = tSat._ttOpS;
+            tSat.ttOp = toDock ? 0 : 1;
+          });
+        }
+        if (tSat.fsEl) {
+          const fsFrames = toDock
+            ? [
+                { offset: 0, opacity: tSat.fsOp },
+                { offset: 0.28, opacity: 0 },
+                { offset: 1, opacity: 0 }
+              ]
+            : [
+                { offset: 0, opacity: tSat.fsOp },
+                { offset: 0.44, opacity: 0 },
+                { offset: 0.94, opacity: 0.55 },
+                { offset: 1, opacity: 0.55 }
+              ];
+          startMobAnim(tSat.fsEl, fsFrames, { duration: sibDur, easing: 'ease' }, () => {
+            if (tok !== tSat._animTok) return;
+            tSat._fsOpS = toDock ? '0' : '';
+            tSat.fsEl.style.opacity = tSat._fsOpS;
+            tSat.fsOp = toDock ? 0 : 0.55;
+          });
+        }
+      }
+    }
+
+    // 5. Hub (#av, #nm, #sbt, #ebtn) tail-synced to exact 740ms open / 680ms close arrival clock
+    if (kind === 'open' || kind === 'close') {
+      const toPm = kind === 'open' ? 1 : 0,
+        avOpenY = Math.round(14 + Math.max(0, stageH - 636) * 0.05),
+        { baseFs, openSc } = ensureNmMetrics(),
+        nmFsS = baseFs.toFixed(1) + 'px';
+      hubAnimTok++;
+      const hTok = hubAnimTok;
+      cancelMobAnims(av);
+      cancelMobAnims(nm);
+      cancelMobAnims(sbt);
+      cancelMobAnims(ebtn);
+      const avSw = av._gl && av._gl.s && av._gl.s.parentElement;
+      if (avSw) cancelMobAnims(avSw);
+
+      if (_avW !== '104px') {
+        _avW = '104px';
+        av.style.width = '104px';
+        av.style.height = '104px';
+        av.style.transformOrigin = '0 0';
+      }
+      if (_nmFs !== nmFsS) {
+        _nmFs = nmFsS;
+        nm.style.fontSize = nmFsS;
+      }
+      const mkAvTr = (p, withScale) => {
+        const x = (CW * 0.5 - 52) * (1 - p),
+          y = lerp(hubY0, avOpenY, p) + (p < 0.01 ? lastAvFloat : 0),
+          sc = (104 - 56 * p) / 104;
+        return withScale
+          ? `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) scale(${sc.toFixed(4)})`
+          : `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
+      };
+      const mkNmTr = (p, withScale) => {
+        const nl = lerp(CW * 0.5, 62, p),
+          ny = lerp(hubY0 + 118, avOpenY + 12, p),
+          tx = -50 * (1 - p),
+          sc = lerp(1, openSc, p);
+        return withScale
+          ? `translate3d(${nl.toFixed(1)}px,${ny.toFixed(1)}px,0) translateX(${tx.toFixed(2)}%) scale(${sc.toFixed(4)})`
+          : `translate3d(${nl.toFixed(1)}px,${ny.toFixed(1)}px,0) translateX(${tx.toFixed(2)}%)`;
+      };
+
+      hubMorph = { t0: nowMs, dur, curve: sibCurve, fromPm: livePm, toPm };
+      startMobAnim(
+        av,
+        [{ transform: mkAvTr(livePm, true) }, { transform: mkAvTr(toPm, true) }],
+        { duration: dur, easing: sibCurve.css },
+        () => {
+          if (hTok !== hubAnimTok) return;
+          hubMorph = null;
+          state.pm = toPm;
+          const fin = mkAvTr(toPm, toPm > 0.5);
+          _avTr = fin;
+          av.style.transform = fin;
+        }
+      );
+      startMobAnim(
+        nm,
+        [{ transform: mkNmTr(livePm, true) }, { transform: mkNmTr(toPm, true) }],
+        { duration: dur, easing: sibCurve.css },
+        () => {
+          if (hTok !== hubAnimTok) return;
+          const fin = mkNmTr(toPm, toPm > 0.5);
+          _nmTr = fin;
+          nm.style.transform = fin;
+        }
+      );
+      const wHalf = (CW * 0.5).toFixed(1) + 'px';
+      if (_sbL !== wHalf) {
+        _sbL = wHalf;
+        sbt.style.left = wHalf;
+      }
+      if (_ebL !== wHalf) {
+        _ebL = wHalf;
+        ebtn.style.left = wHalf;
+      }
+      const fo0 = clamp(1 - livePm * 2.4),
+        fo1 = toPm > 0.5 ? 0 : 1;
+      _ebPe = fo1 > 0.5 ? 'auto' : 'none';
+      ebtn.style.pointerEvents = _ebPe;
+      const sbFrames =
+        toPm > 0.5
+          ? [
+              { offset: 0, opacity: Number((0.6 * fo0).toFixed(3)) },
+              { offset: 0.36, opacity: 0 },
+              { offset: 1, opacity: 0 }
+            ]
+          : [
+              { offset: 0, opacity: Number((0.6 * fo0).toFixed(3)) },
+              { offset: 0.42, opacity: 0 },
+              { offset: 0.94, opacity: 0.6 },
+              { offset: 1, opacity: 0.6 }
+            ];
+      const ebFrames =
+        toPm > 0.5
+          ? [
+              { offset: 0, opacity: Number(fo0.toFixed(3)) },
+              { offset: 0.36, opacity: 0 },
+              { offset: 1, opacity: 0 }
+            ]
+          : [
+              { offset: 0, opacity: Number(fo0.toFixed(3)) },
+              { offset: 0.42, opacity: 0 },
+              { offset: 0.94, opacity: 1 },
+              { offset: 1, opacity: 1 }
+            ];
+      startMobAnim(sbt, sbFrames, { duration: dur, easing: 'ease' }, () => {
+        if (hTok !== hubAnimTok) return;
+        const v = (0.6 * fo1).toFixed(3);
+        _sbOp = v;
+        sbt.style.opacity = v;
+      });
+      startMobAnim(ebtn, ebFrames, { duration: dur, easing: 'ease' }, () => {
+        if (hTok !== hubAnimTok) return;
+        const v = fo1.toFixed(3);
+        _ebOp = v;
+        ebtn.style.opacity = v;
+      });
+    }
   }
-  function mobSatTransform(s, cx, cy, w, h) {
-    const rw = REST[s.i][2],
-      rh = REST[s.i][3],
-      bw = s.dockBox ? mobDockSide(s.i) : rw,
-      bh = s.dockBox ? mobDockSide(s.i) : rh,
-      sx = w / bw,
-      sy = h / bh;
-    return Math.abs(sx - 1) < 0.002 && Math.abs(sy - 1) < 0.002
-      ? `translate3d(${(cx - bw / 2).toFixed(1)}px,${(cy - bh / 2).toFixed(1)}px,0)`
-      : `translate3d(${(cx - bw / 2).toFixed(1)}px,${(cy - bh / 2).toFixed(1)}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
-  }
-  function mobFaceTransform(s, w, h) {
-    const rw = REST[s.i][2],
-      rh = REST[s.i][3],
-      bw = s.dockBox ? mobDockSide(s.i) : rw,
-      bh = s.dockBox ? mobDockSide(s.i) : rh,
-      sx = w / bw,
-      sy = h / bh;
-    return Math.abs(sx - 1) >= 0.002 || Math.abs(sy - 1) >= 0.002
-      ? `translate3d(-50%,-50%,0) scale(${(1 / Math.max(0.15, sx)).toFixed(4)},${(1 / Math.max(0.15, sy)).toFixed(4)})`
-      : 'translate3d(-50%,-50%,0)';
-  }
-  function applyMobRealBox(s, cx, cy, w, h, pCard, zStr) {
+
+  function applyMobOrb(s, w, h, e, m, zS) {
+    // Only invoked when !s.morphing (idle cosmic float / gyro parallax / pulseAt recoil).
+    // ZERO scale() mutations: resting orbs stay pure translate3d at R x R; docked/open stay stationary!
+    if (oi >= 0) return;
     const st = s.el.style,
-      wS = w.toFixed(1) + 'px',
-      hS = h.toFixed(1) + 'px',
-      p = clamp(pCard),
-      rMin = Math.min(w, h) / 2,
-      rBase = lerp(rMin, 44, Math.pow(p, 0.72)),
-      rBl = lerp(rMin, 14, Math.pow(p, 0.85)),
-      brS = `${rBase.toFixed(1)}px ${rBase.toFixed(1)}px ${rBase.toFixed(1)}px ${rBl.toFixed(1)}px`,
-      trS = `translate3d(${(cx - w / 2).toFixed(1)}px,${(cy - h / 2).toFixed(1)}px,0)`;
+      R = REST[s.i][2],
+      wS = R.toFixed(1) + 'px',
+      trS = `translate3d(${(s.cx - R * 0.5).toFixed(1)}px,${(s.cy - R * 0.5).toFixed(1)}px,0)`;
     if (s._w !== wS) {
       s._w = wS;
       st.width = wS;
     }
-    if (s._h !== hS) {
-      s._h = hS;
-      st.height = hS;
+    if (s._h !== wS) {
+      s._h = wS;
+      st.height = wS;
     }
-    if (s._br !== brS) {
-      s._br = brS;
-      st.borderRadius = brS;
-    }
-    if (s._tr !== trS) {
-      s._tr = trS;
-      st.transform = trS;
-    }
-    if (s._z !== zStr) {
-      s._z = zStr;
-      st.zIndex = zStr;
-    }
-    s.cx = cx;
-    s.cy = cy;
-    s.w = w;
-    s.h = h;
-    s.e = p;
-  }
-  function applyMobSatStatic(s, cx, cy, w, h, eVal, mVal) {
-    const rw = REST[s.i][2],
-      rh = REST[s.i][3],
-      S = mobDockSide(s.i),
-      bw = s.dockBox ? S : rw,
-      bh = s.dockBox ? S : rh,
-      wS = bw.toFixed(1) + 'px',
-      hS = bh.toFixed(1) + 'px',
-      brS = s.dockBox ? '50%' : (Math.min(rw, rh) / 2).toFixed(1) + 'px',
-      trS = mobSatTransform(s, cx, cy, w, h),
-      st = s.el.style,
-      zS = oi === s.i ? '3' : '1';
-    if (s._w !== wS) {
-      s._w = wS;
-      st.width = wS;
-    }
-    if (s._h !== hS) {
-      s._h = hS;
-      st.height = hS;
-    }
-    if (s._br !== brS) {
-      s._br = brS;
-      st.borderRadius = brS;
+    if (s._br !== '50%') {
+      s._br = '50%';
+      st.borderRadius = '50%';
     }
     if (s._tr !== trS) {
       s._tr = trS;
@@ -550,808 +1650,6 @@ function boot_you(core, PG) {
       s._z = zS;
       st.zIndex = zS;
     }
-    const eQ = (Math.round(eVal * 50) / 50).toFixed(2),
-      mQ = (Math.round(mVal * 50) / 50).toFixed(2),
-      fst = s.face.style;
-    if (s._e !== eQ) {
-      s._e = eQ;
-      fst.setProperty('--e', eQ);
-    }
-    if (s._m !== mQ) {
-      s._m = mQ;
-      fst.setProperty('--m', mQ);
-    }
-    const fTr = mobFaceTransform(s, w, h);
-    if (s._fTr !== fTr) {
-      s._fTr = fTr;
-      fst.transform = fTr;
-    }
-    s.cx = cx;
-    s.cy = cy;
-    s.w = w;
-    s.h = h;
-    s.e = eVal;
-    s.m = mVal;
-    s.faceOp = clamp(1 - eVal * 3.2);
-    s.ttOp = clamp(1 - mVal * 1.4);
-    s.fsOp = 0.55 * clamp(1 - mVal * 1.4);
-  }
-  function applyMobHeader(pmVal) {
-    const hubY = hubY0,
-      avOpenY = Math.round(14 + Math.max(0, stageH - 636) * 0.05),
-      avY = lerp(hubY, avOpenY, pmVal);
-    state.avS = 104 - 56 * pmVal;
-    state.avCX = (state.W / 2 - 52) * (1 - pmVal) + state.avS / 2;
-    state.avCY = avY + state.avS / 2;
-    const nl = lerp(state.W / 2, 62, pmVal),
-      tx = -50 * (1 - pmVal),
-      avTr = `translate3d(${((state.W / 2 - 52) * (1 - pmVal)).toFixed(1)}px,${avY.toFixed(1)}px,0) scale(${(state.avS / 104).toFixed(4)})`;
-    if (_avW !== '104px') {
-      _avW = '104px';
-      av.style.width = '104px';
-      av.style.height = '104px';
-      av.style.transformOrigin = '0 0';
-    }
-    if (_avTr !== avTr) {
-      _avTr = avTr;
-      av.style.transform = avTr;
-    }
-    const baseFs = nmRefW * 1.04 > state.W - 36 ? (52 * (state.W - 36)) / (nmRefW * 1.04) : 52,
-      openMax = state.W - 78,
-      openFs = nmRefW * (24 / 52) * 1.04 > openMax ? (24 * openMax) / (nmRefW * (24 / 52) * 1.04) : 24,
-      sc = lerp(1, openFs / baseFs, pmVal),
-      nmFsS = baseFs.toFixed(1) + 'px',
-      ny = lerp(hubY0 + 118, avOpenY + 12, pmVal),
-      nmTr = `translate3d(${nl.toFixed(1)}px,${ny.toFixed(1)}px,0) translateX(${tx.toFixed(2)}%) scale(${sc.toFixed(4)})`;
-    if (_nmFs !== nmFsS) {
-      _nmFs = nmFsS;
-      nm.style.fontSize = nmFsS;
-    }
-    if (_nmFw !== '800') {
-      _nmFw = '800';
-      nm.style.fontWeight = '800';
-    }
-    if (_nmTr !== nmTr) {
-      _nmTr = nmTr;
-      nm.style.transform = nmTr;
-    }
-    const fo = clamp(1 - pmVal * 2.4),
-      wHalf = (state.W / 2).toFixed(1) + 'px',
-      sbOp = (0.6 * fo).toFixed(3),
-      ebOp = fo.toFixed(3),
-      ebPe = fo > 0.5 ? 'auto' : 'none';
-    if (_sbL !== wHalf) {
-      _sbL = wHalf;
-      sbt.style.left = wHalf;
-    }
-    if (_sbOp !== sbOp) {
-      _sbOp = sbOp;
-      sbt.style.opacity = sbOp;
-    }
-    if (_ebL !== wHalf) {
-      _ebL = wHalf;
-      ebtn.style.left = wHalf;
-    }
-    if (_ebOp !== ebOp) {
-      _ebOp = ebOp;
-      ebtn.style.opacity = ebOp;
-    }
-    if (_ebPe !== ebPe) {
-      _ebPe = ebPe;
-      ebtn.style.pointerEvents = ebPe;
-    }
-  }
-  function snapshotMobTrack(tr, nowMs) {
-    if (!tr) return;
-    const s = sats[tr.idx];
-    if (tr.phase !== undefined && !tr.useReal) {
-      if (tr.phase === 'fadeOut' && nowMs - tr.startTs < tr.fadeDur) {
-        const u1 = tr.fadeDur > 0 ? clamp((nowMs - tr.startTs) / tr.fadeDur) : 1,
-          p1 = sampleBezier(MOB_CLOSE_BEZ[0], MOB_CLOSE_BEZ[1], MOB_CLOSE_BEZ[2], MOB_CLOSE_BEZ[3], u1);
-        s.cx = tr.from.cx;
-        s.cy = tr.from.cy;
-        s.w = tr.from.w;
-        s.h = tr.from.h;
-        s.e = tr.from.e;
-        s.m = tr.from.m;
-        s.faceOp = tr.from.faceOp;
-        s.ttOp = tr.from.ttOp;
-        s.fsOp = tr.from.fsOp;
-        s.op = lerp(tr.from.op, 0, p1);
-      } else {
-        const dockStart = tr.phase === 'dockIn' ? tr.dockStartTs : tr.startTs + tr.fadeDur,
-          u2 = tr.dockDur > 0 ? clamp((nowMs - dockStart) / tr.dockDur) : 1,
-          p2 = sampleBezier(MOB_DOCK_IN_BEZ[0], MOB_DOCK_IN_BEZ[1], MOB_DOCK_IN_BEZ[2], MOB_DOCK_IN_BEZ[3], u2);
-        s.cx = tr.to.cx;
-        s.cy = tr.to.cy;
-        s.w = tr.to.w;
-        s.h = tr.to.h;
-        s.e = tr.to.e;
-        s.m = tr.to.m;
-        s.faceOp = tr.to.faceOp;
-        s.ttOp = tr.to.ttOp;
-        s.fsOp = tr.to.fsOp;
-        s.op = lerp(0, 1, p2);
-      }
-      return;
-    }
-    const u = clamp((nowMs - tr.startTs - (tr.delay || 0)) / Math.max(1, tr.dur)),
-      p = sampleBezier(tr.bez[0], tr.bez[1], tr.bez[2], tr.bez[3], u),
-      uFace = tr.faceDur > 0 ? clamp((nowMs - tr.startTs - tr.faceDelay) / tr.faceDur) : 1,
-      pFace = sampleBezier(0, 0, 0.58, 1, uFace),
-      uTxt = tr.txtDur > 0 ? clamp((nowMs - tr.startTs - tr.txtDelay) / tr.txtDur) : 1,
-      pTxt = sampleBezier(0, 0, 0.58, 1, uTxt),
-      uSvg = tr.svgDur > 0 ? clamp((nowMs - tr.startTs) / tr.svgDur) : 1,
-      pSvg = sampleBezier(tr.bez[0], tr.bez[1], tr.bez[2], tr.bez[3], uSvg);
-    s.cx = lerp(tr.from.cx, tr.to.cx, p);
-    s.cy = lerp(tr.from.cy, tr.to.cy, p);
-    s.w = lerp(tr.from.w, tr.to.w, p);
-    s.h = lerp(tr.from.h, tr.to.h, p);
-    s.e = lerp(tr.from.e, tr.to.e, p);
-    s.m = lerp(tr.from.m, tr.to.m, pSvg);
-    s.faceOp = lerp(tr.from.faceOp, tr.to.faceOp, pFace);
-    s.ttOp = lerp(tr.from.ttOp, tr.to.ttOp, pTxt);
-    s.fsOp = lerp(tr.from.fsOp, tr.to.fsOp, pTxt);
-    s.op = 1;
-  }
-  function snapshotMobLive(nowMs) {
-    if (!mobMorph.active) return;
-    snapshotMobTrack(mobMorph.activeTrack, nowMs);
-    for (let k = 0; k < mobMorph.outs.length; k++) snapshotMobTrack(mobMorph.outs[k], nowMs);
-    for (let k = 0; k < mobMorph.minis.length; k++) snapshotMobTrack(mobMorph.minis[k], nowMs);
-    if (mobMorph.headerFrom && mobMorph.headerTo) {
-      const uH = clamp((nowMs - mobMorph.startTs) / Math.max(1, mobMorph.headerDur)),
-        pH = sampleBezier(mobMorph.headerBez[0], mobMorph.headerBez[1], mobMorph.headerBez[2], mobMorph.headerBez[3], uH);
-      state.pm = lerp(mobMorph.headerFrom.pm, mobMorph.headerTo.pm, pH);
-      applyMobHeader(state.pm);
-    }
-  }
-  function pushMobFaceAnims(s, from, to, easing, faceDelay, faceDur, txtDelay, txtDur, svgDur) {
-    if (reduce) return;
-    if (typeof s.face.animate === 'function' && Math.abs(from.faceOp - to.faceOp) > 0.01) {
-      mobAnims.push(
-        s.face.animate([{ opacity: from.faceOp }, { opacity: to.faceOp }], {
-          duration: faceDur,
-          delay: faceDelay,
-          easing: 'ease-out',
-          fill: 'both'
-        })
-      );
-    }
-    if (s.ttEl && typeof s.ttEl.animate === 'function' && Math.abs(from.ttOp - to.ttOp) > 0.01) {
-      mobAnims.push(
-        s.ttEl.animate([{ opacity: from.ttOp }, { opacity: to.ttOp }], {
-          duration: txtDur,
-          delay: txtDelay,
-          easing: 'ease-out',
-          fill: 'both'
-        })
-      );
-    }
-    if (s.fsEl && typeof s.fsEl.animate === 'function' && Math.abs(from.fsOp - to.fsOp) > 0.01) {
-      mobAnims.push(
-        s.fsEl.animate([{ opacity: from.fsOp }, { opacity: to.fsOp }], {
-          duration: txtDur,
-          delay: txtDelay,
-          easing: 'ease-out',
-          fill: 'both'
-        })
-      );
-    }
-    if (s.svgEl && typeof s.svgEl.animate === 'function' && Math.abs(from.m - to.m) > 0.01) {
-      const y0 = `translate3d(0,${(from.m * s.dy).toFixed(1)}px,0)`,
-        y1 = `translate3d(0,${(to.m * s.dy).toFixed(1)}px,0)`;
-      mobAnims.push(s.svgEl.animate([{ transform: y0 }, { transform: y1 }], { duration: svgDur, easing, fill: 'both' }));
-    }
-  }
-  function finalizeMobMorph(tok) {
-    if (!mobMorph.active || mobMorph.tok !== tok) return;
-    const onDone = mobMorph.onDone,
-      aTr = mobMorph.activeTrack,
-      outs = mobMorph.outs.slice(),
-      minis = mobMorph.minis.slice();
-    mobMorph.active = false;
-    mobMorph.tok++;
-    mobMorph.activeTrack = null;
-    mobMorph.outs.length = 0;
-    mobMorph.minis.length = 0;
-    mobMorph.activeFrom = null;
-    mobMorph.activeTo = null;
-    mobMorph.outFrom = null;
-    mobMorph.outTo = null;
-    mobMorph.activeIdx = -1;
-    mobMorph.outIdx = -1;
-    mobMorph.onDone = null;
-    stage.classList.remove('mob-morph');
-    if (aTr) {
-      const s = sats[aTr.idx];
-      s.dockBox = false;
-      s.el.style.contain = '';
-      applyMobRealBox(s, aTr.to.cx, aTr.to.cy, aTr.to.w, aTr.to.h, aTr.to.e, '3');
-      const fst = s.face.style;
-      s._e = '1.00';
-      s._m = '0.00';
-      s._fTr = 'translate3d(-50%,-50%,0)';
-      fst.setProperty('--e', '1.00');
-      fst.setProperty('--m', '0.00');
-      fst.transform = 'translate3d(-50%,-50%,0)';
-      fst.opacity = '';
-      if (s.ttEl) s.ttEl.style.opacity = '';
-      if (s.fsEl) s.fsEl.style.opacity = '';
-      if (s.svgEl) s.svgEl.style.transform = '';
-      s.m = 0;
-      s.faceOp = 0;
-      s.ttOp = 1;
-      s.fsOp = 0.55;
-    }
-    for (let k = 0; k < outs.length; k++) {
-      const tr = outs[k],
-        s = sats[tr.idx],
-        isDock = oi >= 0 && oi !== tr.idx;
-      s.dockBox = isDock;
-      s.el.style.contain = '';
-      applyMobSatStatic(s, tr.to.cx, tr.to.cy, tr.to.w, tr.to.h, tr.to.e, tr.to.m);
-      s.face.style.opacity = '';
-      if (s.ttEl) s.ttEl.style.opacity = '';
-      if (s.fsEl) s.fsEl.style.opacity = '';
-      if (s.svgEl) s.svgEl.style.transform = '';
-    }
-    for (let k = 0; k < minis.length; k++) {
-      const tr = minis[k],
-        s = sats[tr.idx],
-        isDock = oi >= 0 && oi !== tr.idx;
-      s.dockBox = isDock;
-      s.el.style.contain = '';
-      applyMobSatStatic(s, tr.to.cx, tr.to.cy, tr.to.w, tr.to.h, tr.to.e, tr.to.m);
-      s.face.style.opacity = '';
-      if (s.ttEl) s.ttEl.style.opacity = '';
-      if (s.fsEl) s.fsEl.style.opacity = '';
-      if (s.svgEl) s.svgEl.style.transform = '';
-    }
-    for (let k = 0; k < sats.length; k++) {
-      sats[k]._glPx = -9;
-      sats[k].op = 1;
-      sats[k].el.style.opacity = '';
-      sats[k].el.style.pointerEvents = '';
-    }
-    for (let k = 0; k < otherRects.length; k++) otherRects[k]._glPx = -9;
-    srDirty = true;
-    if (mobMorph.headerTo) {
-      state.pm = mobMorph.headerTo.pm;
-      applyMobHeader(state.pm);
-    }
-    for (let k = 0; k < mobAnims.length; k++) {
-      try {
-        mobAnims[k].onfinish = null;
-        mobAnims[k].oncancel = null;
-        mobAnims[k].cancel();
-      } catch (_) {}
-    }
-    mobAnims.length = 0;
-    if (typeof onDone === 'function') onDone();
-  }
-  function isMobMorphAllDone(nowMs) {
-    const aTr = mobMorph.activeTrack;
-    if (aTr && clamp((nowMs - aTr.startTs - (aTr.delay || 0)) / Math.max(1, aTr.dur)) < 1) return false;
-    for (let k = 0; k < mobMorph.outs.length; k++) {
-      const tr = mobMorph.outs[k];
-      if (tr.useReal) {
-        if (clamp((nowMs - tr.startTs - (tr.delay || 0)) / Math.max(1, tr.dur)) < 1) return false;
-      } else {
-        if (tr.phase !== 'dockIn') return false;
-        if (tr.dockDur > 0 && clamp((nowMs - tr.dockStartTs) / tr.dockDur) < 1) return false;
-      }
-    }
-    for (let k = 0; k < mobMorph.minis.length; k++) {
-      const tr = mobMorph.minis[k];
-      if (clamp((nowMs - tr.startTs - (tr.delay || 0)) / Math.max(1, tr.dur)) < 1) return false;
-    }
-    if (mobMorph.headerFrom && mobMorph.headerTo && clamp((nowMs - mobMorph.startTs) / Math.max(1, mobMorph.headerDur)) < 1) {
-      return false;
-    }
-    return true;
-  }
-  function enterMobOutPhase2(tr, tok, nowMs) {
-    if (!tr || tr.phase2Started || !mobMorph.active || mobMorph.tok !== tok) return;
-    tr.phase2Started = true;
-    tr.phase = 'dockIn';
-    if (tr.fadeAnim) {
-      try {
-        tr.fadeAnim.onfinish = null;
-        tr.fadeAnim.oncancel = null;
-        tr.fadeAnim.cancel();
-      } catch (_) {}
-      tr.fadeAnim = null;
-    }
-    const s = sats[tr.idx],
-      st = s.el.style,
-      fst = s.face.style,
-      isDockTarget = oi >= 0 && oi !== tr.idx,
-      rw = REST[tr.idx][2],
-      rh = REST[tr.idx][3],
-      bw = isDockTarget ? mobDockSide(tr.idx) : rw,
-      bh = isDockTarget ? mobDockSide(tr.idx) : rh,
-      wS = bw.toFixed(1) + 'px',
-      hS = bh.toFixed(1) + 'px',
-      brS = isDockTarget ? '50%' : (Math.min(bw, bh) / 2).toFixed(1) + 'px';
-    s.dockBox = isDockTarget;
-    if (s._w !== wS) {
-      s._w = wS;
-      st.width = wS;
-    }
-    if (s._h !== hS) {
-      s._h = hS;
-      st.height = hS;
-    }
-    if (s._br !== brS) {
-      s._br = brS;
-      st.borderRadius = brS;
-    }
-    if (s._z !== '1') {
-      s._z = '1';
-      st.zIndex = '1';
-    }
-    st.pointerEvents = '';
-    const fTr = mobFaceTransform(s, tr.to.w, tr.to.h);
-    s._e = '0.00';
-    s._m = isDockTarget ? '1.00' : '0.00';
-    s._fTr = fTr;
-    fst.setProperty('--e', s._e);
-    fst.setProperty('--m', s._m);
-    fst.opacity = '1';
-    fst.transform = fTr;
-    if (s.ttEl) s.ttEl.style.opacity = isDockTarget ? '0' : '1';
-    if (s.fsEl) s.fsEl.style.opacity = isDockTarget ? '0' : '0.55';
-    if (s.svgEl) s.svgEl.style.transform = `translate3d(0,${(tr.to.m * s.dy).toFixed(1)}px,0)`;
-    s.cx = tr.to.cx;
-    s.cy = tr.to.cy;
-    s.w = tr.to.w;
-    s.h = tr.to.h;
-    s.e = 0;
-    s.m = tr.to.m;
-    s.faceOp = 1;
-    s.ttOp = tr.to.ttOp;
-    s.fsOp = tr.to.fsOp;
-    s.op = 0;
-    const sc0 = isDockTarget ? 32 / Math.max(1, bw) : 0.78,
-      emergeFromTr = `translate3d(${(tr.to.cx - bw / 2).toFixed(1)}px,${(tr.to.cy - bh / 2 + 10).toFixed(1)}px,0) scale(${sc0.toFixed(4)})`,
-      emergeToTr = mobSatTransform(s, tr.to.cx, tr.to.cy, tr.to.w, tr.to.h);
-    s._tr = emergeToTr;
-    st.transform = emergeToTr;
-    st.opacity = '1';
-    tr.dockStartTs = nowMs;
-    if (!reduce && typeof s.el.animate === 'function') {
-      const a2 = s.el.animate(
-        [
-          { opacity: 0, transform: emergeFromTr },
-          { opacity: 1, transform: emergeToTr }
-        ],
-        { duration: tr.dockDur, easing: MOB_DOCK_IN_EASE, fill: 'both' }
-      );
-      mobAnims.push(a2);
-      tr.dockAnim = a2;
-      a2.onfinish = () => {
-        if (!mobMorph.active || mobMorph.tok !== tok) return;
-        s.op = 1;
-        if (isMobMorphAllDone(performance.now() + 4)) finalizeMobMorph(tok);
-      };
-    } else {
-      s.op = 1;
-      st.opacity = '';
-    }
-  }
-  function stepMobMorph(nowMs) {
-    if (!mobMorph.active) return;
-    const tok = mobMorph.tok;
-    let allDone = true;
-    const aTr = mobMorph.activeTrack;
-    let aCx = 0,
-      aCy = 0,
-      aW = 0,
-      aH = 0,
-      aE = 0;
-    if (aTr) {
-      const s = sats[aTr.idx],
-        u = clamp((nowMs - aTr.startTs - (aTr.delay || 0)) / Math.max(1, aTr.dur)),
-        p = sampleBezier(aTr.bez[0], aTr.bez[1], aTr.bez[2], aTr.bez[3], u);
-      if (u < 1) allDone = false;
-      aCx = lerp(aTr.from.cx, aTr.to.cx, p);
-      aCy = lerp(aTr.from.cy, aTr.to.cy, p);
-      aW = lerp(aTr.from.w, aTr.to.w, p);
-      aH = lerp(aTr.from.h, aTr.to.h, p);
-      aE = lerp(aTr.from.e, aTr.to.e, p);
-      s.cx = aCx;
-      s.cy = aCy;
-      s.w = aW;
-      s.h = aH;
-      s.e = aE;
-    }
-    for (let k = 0; k < mobMorph.outs.length; k++) {
-      const tr = mobMorph.outs[k],
-        s = sats[tr.idx];
-      if (tr.useReal) {
-        const u = clamp((nowMs - tr.startTs - (tr.delay || 0)) / Math.max(1, tr.dur)),
-          p = sampleBezier(tr.bez[0], tr.bez[1], tr.bez[2], tr.bez[3], u);
-        if (u < 1) allDone = false;
-        s.cx = lerp(tr.from.cx, tr.to.cx, p);
-        s.cy = lerp(tr.from.cy, tr.to.cy, p);
-        s.w = lerp(tr.from.w, tr.to.w, p);
-        s.h = lerp(tr.from.h, tr.to.h, p);
-        s.e = lerp(tr.from.e, tr.to.e, p);
-      } else {
-        if (tr.phase === 'fadeOut' && nowMs - tr.startTs >= tr.fadeDur) {
-          enterMobOutPhase2(tr, tok, nowMs);
-        }
-        if (tr.phase === 'fadeOut') {
-          allDone = false;
-          const u1 = tr.fadeDur > 0 ? clamp((nowMs - tr.startTs) / tr.fadeDur) : 1,
-            p1 = sampleBezier(MOB_CLOSE_BEZ[0], MOB_CLOSE_BEZ[1], MOB_CLOSE_BEZ[2], MOB_CLOSE_BEZ[3], u1);
-          s.cx = tr.from.cx;
-          s.cy = tr.from.cy;
-          s.w = tr.from.w;
-          s.h = tr.from.h;
-          s.e = tr.from.e;
-          s.op = lerp(tr.from.op, 0, p1);
-        } else {
-          const u2 = tr.dockDur > 0 ? clamp((nowMs - tr.dockStartTs) / tr.dockDur) : 1,
-            p2 = sampleBezier(MOB_DOCK_IN_BEZ[0], MOB_DOCK_IN_BEZ[1], MOB_DOCK_IN_BEZ[2], MOB_DOCK_IN_BEZ[3], u2);
-          if (u2 < 1) allDone = false;
-          s.cx = tr.to.cx;
-          s.cy = tr.to.cy;
-          s.w = tr.to.w;
-          s.h = tr.to.h;
-          s.e = tr.to.e;
-          s.m = tr.to.m;
-          s.op = lerp(0, 1, p2);
-        }
-      }
-    }
-    for (let k = 0; k < mobMorph.minis.length; k++) {
-      const tr = mobMorph.minis[k],
-        s = sats[tr.idx],
-        u = clamp((nowMs - tr.startTs - (tr.delay || 0)) / Math.max(1, tr.dur)),
-        p = sampleBezier(tr.bez[0], tr.bez[1], tr.bez[2], tr.bez[3], u);
-      if (u < 1) allDone = false;
-      s.cx = lerp(tr.from.cx, tr.to.cx, p);
-      s.cy = lerp(tr.from.cy, tr.to.cy, p);
-      s.w = lerp(tr.from.w, tr.to.w, p);
-      s.h = lerp(tr.from.h, tr.to.h, p);
-      s.e = lerp(tr.from.e, tr.to.e, p);
-      s.m = lerp(tr.from.m, tr.to.m, p);
-    }
-    if (MOB_MORPH_CADENCE_MS > 0 && nowMs - mobMorph.lastStepTs < MOB_MORPH_CADENCE_MS && !allDone) {
-      return;
-    }
-    mobMorph.lastStepTs = nowMs;
-    if (aTr) {
-      applyMobRealBox(sats[aTr.idx], aCx, aCy, aW, aH, aE, aTr.zStr);
-    }
-    for (let k = 0; k < mobMorph.outs.length; k++) {
-      const tr = mobMorph.outs[k];
-      if (!tr.useReal) continue;
-      const s = sats[tr.idx];
-      applyMobRealBox(s, s.cx, s.cy, s.w, s.h, s.e, tr.zStr);
-    }
-    if (allDone) finalizeMobMorph(tok);
-  }
-  function startMobMorph(opts) {
-    const { mode, activeIdx, prevIdx, prevOuts, fromSnaps, fromPm, toPm, nowMs, onDone } = opts;
-    const isOpen = mode === 'open',
-      dur = isOpen ? MOB_OPEN_DUR : MOB_CLOSE_DUR,
-      bez = isOpen ? MOB_OPEN_BEZ : MOB_CLOSE_BEZ,
-      easing = isOpen ? MOB_OPEN_EASE : MOB_CLOSE_EASE;
-    const tok = ++mobMorph.tok;
-    mobMorph.active = true;
-    mobMorph.mode = mode;
-    mobMorph.activeIdx = activeIdx;
-    mobMorph.outIdx = prevIdx;
-    mobMorph.startTs = nowMs;
-    mobMorph.lastStepTs = 0;
-    mobMorph.dur = dur;
-    mobMorph.outDur = MOB_CLOSE_DUR;
-    mobMorph.activeTrack = null;
-    mobMorph.outs = [];
-    mobMorph.minis = [];
-    mobMorph.activeFrom = null;
-    mobMorph.activeTo = null;
-    mobMorph.outFrom = null;
-    mobMorph.outTo = null;
-    mobMorph.onDone = onDone || null;
-    stage.classList.add('mob-morph');
-
-    const prevAvTr = _avTr || av.style.transform,
-      prevNmTr = _nmTr || nm.style.transform,
-      prevSbOp = parseFloat(_sbOp || (fromPm > 0.5 ? '0' : '0.6')),
-      prevEbOp = parseFloat(_ebOp || (fromPm > 0.5 ? '0' : '1'));
-    mobMorph.headerFrom = { pm: fromPm };
-    mobMorph.headerTo = { pm: toPm };
-    mobMorph.headerDur = dur;
-    mobMorph.headerBez = bez;
-    mobMorph.fromAvFloat = lastAvFloat;
-    state.pm = toPm;
-    applyMobHeader(toPm);
-    const toAvTr = _avTr,
-      toNmTr = _nmTr,
-      toSbOp = parseFloat(_sbOp || '0'),
-      toEbOp = parseFloat(_ebOp || '0');
-    state.pm = fromPm;
-    const avOpenY0 = Math.round(14 + Math.max(0, stageH - 636) * 0.05);
-    state.avS = 104 - 56 * state.pm;
-    state.avCX = (state.W / 2 - 52) * (1 - state.pm) + state.avS / 2;
-    state.avCY = lerp(hubY0, avOpenY0, state.pm) + (mobMorph.fromAvFloat || 0) + state.avS / 2;
-
-    const outSet = new Set();
-    if (prevIdx >= 0 && prevIdx !== activeIdx) outSet.add(prevIdx);
-    if (prevOuts && prevOuts.length) {
-      for (let k = 0; k < prevOuts.length; k++) {
-        const idx = prevOuts[k];
-        if (idx >= 0 && idx !== activeIdx) outSet.add(idx);
-      }
-    }
-
-    let mainAnim = null,
-      mainAnimDur = 0;
-    const trackMain = (a, d) => {
-      if (a && (!mainAnim || d > mainAnimDur)) {
-        mainAnim = a;
-        mainAnimDur = d;
-      }
-    };
-
-    if (activeIdx >= 0) {
-      const s = sats[activeIdx],
-        f = fromSnaps[activeIdx],
-        g = layout(s),
-        isSwitch = prevIdx >= 0 && prevIdx !== activeIdx,
-        aDelay = isSwitch ? MOB_SWITCH_IN_DELAY : 0,
-        aDur = isSwitch ? MOB_SWITCH_IN_DUR : MOB_OPEN_DUR,
-        zStr = prevIdx >= 0 ? '4' : '3';
-      s.dockBox = false;
-      s.op = 1;
-      s.el.style.opacity = '';
-      s.el.style.pointerEvents = '';
-      s.vx = s.vy = s.vw = s.vh = 0;
-      const fst = s.face.style;
-      fst.opacity = '';
-      if (s.ttEl) s.ttEl.style.opacity = '';
-      if (s.fsEl) s.fsEl.style.opacity = '';
-      if (s.svgEl) s.svgEl.style.transform = '';
-      if (s._fTr !== 'translate3d(-50%,-50%,0)') {
-        s._fTr = 'translate3d(-50%,-50%,0)';
-        fst.transform = 'translate3d(-50%,-50%,0)';
-      }
-      const from = { cx: f.cx, cy: f.cy, w: f.w, h: f.h, e: f.e, m: f.m, faceOp: f.faceOp, ttOp: f.ttOp, fsOp: f.fsOp, op: 1 },
-        to = { cx: g.cx, cy: g.cy, w: g.w, h: g.h, e: 1, m: f.m, faceOp: 0, ttOp: f.ttOp, fsOp: f.fsOp, op: 1 };
-      mobMorph.activeFrom = from;
-      mobMorph.activeTo = to;
-      mobMorph.activeTrack = {
-        idx: activeIdx,
-        from,
-        to,
-        startTs: nowMs,
-        delay: aDelay,
-        dur: aDur,
-        bez: MOB_OPEN_BEZ,
-        zStr,
-        faceDelay: aDelay,
-        faceDur: 150,
-        txtDelay: 0,
-        txtDur: 0,
-        svgDur: 0
-      };
-      s.el.style.contain = 'layout style paint';
-      applyMobRealBox(s, from.cx, from.cy, from.w, from.h, from.e, zStr);
-      pushMobFaceAnims(s, from, to, MOB_OPEN_EASE, aDelay, 150, 0, 0, 0);
-    }
-
-    outSet.forEach(oIdx => {
-      const s = sats[oIdx],
-        f = fromSnaps[oIdx],
-        g = layout(s),
-        useReal = activeIdx < 0 && oIdx === prevIdx,
-        toM = oi >= 0 ? 1 : 0,
-        toTt = oi >= 0 ? 0 : 1,
-        toFs = oi >= 0 ? 0 : 0.55,
-        zStr = useReal ? '3' : '2',
-        txtDelay = oi >= 0 ? 0 : 140,
-        txtDur = oi >= 0 ? (f.faceOp < 0.05 ? 120 : 240) : 240,
-        svgDur = oi >= 0 && f.faceOp < 0.05 ? 160 : MOB_CLOSE_DUR;
-      s.dockBox = false;
-      s.vx = s.vy = s.vw = s.vh = 0;
-      const fst = s.face.style;
-      const from = { cx: f.cx, cy: f.cy, w: f.w, h: f.h, e: f.e, m: f.m, faceOp: f.faceOp, ttOp: f.ttOp, fsOp: f.fsOp, op: f.op ?? 1 },
-        to = { cx: g.cx, cy: g.cy, w: g.w, h: g.h, e: 0, m: toM, faceOp: 1, ttOp: toTt, fsOp: toFs, op: 1 };
-      if (oIdx === prevIdx) {
-        mobMorph.outFrom = from;
-        mobMorph.outTo = to;
-      }
-      s.el.style.contain = 'layout style paint';
-      if (useReal) {
-        s.op = 1;
-        s.el.style.opacity = '';
-        s.el.style.pointerEvents = '';
-        fst.opacity = '';
-        if (s.ttEl) s.ttEl.style.opacity = '';
-        if (s.fsEl) s.fsEl.style.opacity = '';
-        if (s.svgEl) s.svgEl.style.transform = '';
-        mobMorph.outs.push({
-          idx: oIdx,
-          useReal: true,
-          from,
-          to,
-          startTs: nowMs,
-          dur: MOB_CLOSE_DUR,
-          bez: MOB_CLOSE_BEZ,
-          zStr,
-          faceDelay: 180,
-          faceDur: 220,
-          txtDelay,
-          txtDur,
-          svgDur
-        });
-        if (s._fTr !== 'translate3d(-50%,-50%,0)') {
-          s._fTr = 'translate3d(-50%,-50%,0)';
-          fst.transform = 'translate3d(-50%,-50%,0)';
-        }
-        applyMobRealBox(s, from.cx, from.cy, from.w, from.h, from.e, zStr);
-        pushMobFaceAnims(s, from, to, MOB_CLOSE_EASE, 180, 220, txtDelay, txtDur, svgDur);
-      } else {
-        const fadeDur = from.op <= 0.02 ? 0 : MOB_SWITCH_OUT_DUR,
-          dockDur = MOB_SWITCH_DOCK_DUR,
-          tr = {
-            idx: oIdx,
-            useReal: false,
-            from,
-            to,
-            startTs: nowMs,
-            phase: 'fadeOut',
-            fadeDur,
-            dockDur,
-            dur: fadeDur + dockDur,
-            phase2Started: false,
-            dockStartTs: nowMs + fadeDur,
-            fadeAnim: null,
-            dockAnim: null,
-            bez: MOB_CLOSE_BEZ,
-            zStr,
-            faceDelay: 0,
-            faceDur: 0,
-            txtDelay: 0,
-            txtDur: 0,
-            svgDur: 0
-          };
-        mobMorph.outs.push(tr);
-        s.el.style.pointerEvents = 'none';
-        applyMobRealBox(s, from.cx, from.cy, from.w, from.h, from.e, zStr);
-        s.op = from.op;
-        if (fadeDur === 0) {
-          s.el.style.opacity = '0';
-          enterMobOutPhase2(tr, tok, nowMs);
-        } else {
-          const fromTr = `translate3d(${(from.cx - from.w / 2).toFixed(1)}px,${(from.cy - from.h / 2).toFixed(1)}px,0) scale(1)`,
-            recedeTr = `translate3d(${(from.cx - from.w / 2).toFixed(1)}px,${(from.cy - from.h / 2 - 14).toFixed(1)}px,0) scale(0.93)`;
-          s._tr = recedeTr;
-          s.el.style.opacity = '0';
-          if (!reduce && typeof s.el.animate === 'function') {
-            const a1 = s.el.animate(
-              [
-                { opacity: from.op, transform: fromTr },
-                { opacity: 0, transform: recedeTr }
-              ],
-              { duration: tr.fadeDur, easing: MOB_CLOSE_EASE, fill: 'both' }
-            );
-            mobAnims.push(a1);
-            tr.fadeAnim = a1;
-            a1.onfinish = () => enterMobOutPhase2(tr, tok, performance.now());
-          } else {
-            enterMobOutPhase2(tr, tok, nowMs);
-          }
-        }
-      }
-    });
-
-    for (let k = 0; k < sats.length; k++) {
-      if (k === activeIdx || outSet.has(k)) continue;
-      const s = sats[k],
-        f = fromSnaps[k],
-        g = layout(s),
-        S = mobDockSide(k),
-        toM = oi >= 0 ? 1 : 0,
-        toTt = oi >= 0 ? 0 : 1,
-        toFs = oi >= 0 ? 0 : 0.55,
-        txtDelay = oi >= 0 ? 0 : 140,
-        txtDur = 240;
-      s.dockBox = true;
-      s.op = 1;
-      s.el.style.opacity = '';
-      s.el.style.pointerEvents = '';
-      s.face.style.opacity = '';
-      if (s.ttEl) s.ttEl.style.opacity = '';
-      if (s.fsEl) s.fsEl.style.opacity = '';
-      if (s.svgEl) s.svgEl.style.transform = '';
-      s.vx = s.vy = s.vw = s.vh = 0;
-      s.el.style.contain = 'layout style paint';
-      const from = { cx: f.cx, cy: f.cy, w: f.w, h: f.h, e: f.e, m: f.m, faceOp: f.faceOp, ttOp: f.ttOp, fsOp: f.fsOp },
-        to = { cx: g.cx, cy: g.cy, w: g.w, h: g.h, e: 0, m: toM, faceOp: 1, ttOp: toTt, fsOp: toFs };
-      mobMorph.minis.push({
-        idx: k,
-        from,
-        to,
-        startTs: nowMs,
-        dur,
-        bez,
-        zStr: '1',
-        faceDelay: 0,
-        faceDur: dur,
-        txtDelay,
-        txtDur,
-        svgDur: dur
-      });
-      const st = s.el.style,
-        wS = S.toFixed(1) + 'px',
-        fromTr = mobSatTransform(s, from.cx, from.cy, from.w, from.h),
-        toTr = mobSatTransform(s, to.cx, to.cy, to.w, to.h),
-        toFaceTr = mobFaceTransform(s, to.w, to.h);
-      if (s._w !== wS) {
-        s._w = wS;
-        st.width = wS;
-      }
-      if (s._h !== wS) {
-        s._h = wS;
-        st.height = wS;
-      }
-      if (s._br !== '50%') {
-        s._br = '50%';
-        st.borderRadius = '50%';
-      }
-      if (s._z !== '1') {
-        s._z = '1';
-        st.zIndex = '1';
-      }
-      s._tr = toTr;
-      st.transform = toTr;
-      s._fTr = toFaceTr;
-      s.face.style.transform = toFaceTr;
-      if (!reduce && typeof s.el.animate === 'function' && fromTr !== toTr) {
-        const a = s.el.animate([{ transform: fromTr }, { transform: toTr }], { duration: dur, easing, fill: 'both' });
-        mobAnims.push(a);
-        trackMain(a, dur);
-      }
-      if (!reduce && typeof s.face.animate === 'function' && (Math.abs(from.w - to.w) > 0.2 || Math.abs(from.h - to.h) > 0.2)) {
-        const fFrames = [0, 0.25, 0.5, 0.75, 1].map(o => {
-          const fw = Math.max(8, lerp(from.w, to.w, o)),
-            fh = Math.max(8, lerp(from.h, to.h, o));
-          return { transform: `translate3d(-50%,-50%,0) scale(${(S / fw).toFixed(4)},${(S / fh).toFixed(4)})` };
-        });
-        mobAnims.push(s.face.animate(fFrames, { duration: dur, easing, fill: 'both' }));
-      }
-      pushMobFaceAnims(s, from, to, easing, 0, dur, txtDelay, txtDur, dur);
-    }
-
-    if (!reduce && typeof av.animate === 'function' && prevAvTr && prevAvTr !== toAvTr) {
-      const a = av.animate([{ transform: prevAvTr }, { transform: toAvTr }], { duration: dur, easing, fill: 'both' });
-      mobAnims.push(a);
-      trackMain(a, dur);
-    }
-    if (!reduce && typeof nm.animate === 'function' && prevNmTr && prevNmTr !== toNmTr) {
-      mobAnims.push(nm.animate([{ transform: prevNmTr }, { transform: toNmTr }], { duration: dur, easing, fill: 'both' }));
-    }
-    if (!reduce && typeof sbt.animate === 'function' && Math.abs(prevSbOp - toSbOp) > 0.01) {
-      mobAnims.push(sbt.animate([{ opacity: prevSbOp }, { opacity: toSbOp }], { duration: Math.round(dur * 0.6), easing, fill: 'both' }));
-    }
-    if (!reduce && typeof ebtn.animate === 'function' && Math.abs(prevEbOp - toEbOp) > 0.01) {
-      mobAnims.push(ebtn.animate([{ opacity: prevEbOp }, { opacity: toEbOp }], { duration: Math.round(dur * 0.6), easing, fill: 'both' }));
-    }
-    if (reduce) {
-      finalizeMobMorph(tok);
-      return;
-    }
-    if (mainAnim) {
-      mainAnim.onfinish = () => {
-        if (tok !== mobMorph.tok) return;
-        if (isMobMorphAllDone(performance.now() + 4)) finalizeMobMorph(tok);
-      };
-    }
   }
 
   function openZ(i) {
@@ -1359,180 +1657,80 @@ function boot_you(core, PG) {
     const prevIdx = oi;
     const prev = oi >= 0 ? sats[oi].el : null;
     if (prevIdx === 0 && state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
-    if (isMob) {
-      const nowMs = performance.now();
-      if (mobMorph.active) snapshotMobLive(nowMs);
-      const prevOuts = mobMorph.outs.map(o => o.idx);
-      const fromSnaps = sats.map(s => {
-        if (!s.ready) {
-          const g = layout(s);
-          s.cx = g.cx;
-          s.cy = g.cy;
-          s.w = g.w;
-          s.h = g.h;
-          s.ready = true;
-        }
-        return { cx: s.cx, cy: s.cy, w: s.w, h: s.h, e: s.e, m: s.m, faceOp: s.faceOp, ttOp: s.ttOp, fsOp: s.fsOp, op: s.op ?? 1 };
-      });
-      const fromPm = state.pm;
-      cancelMobAnims(false);
-      sats[i].el.classList.remove('closing');
-      sats[i].fz = false;
-      sats[i].bd.style.transform = '';
-      if (editOpen) setEdit(false);
-      oi = i;
-      lastActiveSat = i;
-      if (typeof PIQPerf !== 'undefined' && PIQPerf.beginExpand) {
-        PIQPerf.beginExpand('you', MOB_OPEN_DUR + 40);
-      }
-      stage.classList.add('has-open');
-      sats.forEach(s => {
-        const on = s.i === i;
-        s.el.classList.toggle('open', on);
-        s.face.inert = on;
-        s.bd.inert = !on;
-        s.face.setAttribute('aria-expanded', on);
-        if (on) {
-          const scEl = s.bd.querySelector('.sc');
-          if (scEl && scEl.scrollTop !== 0) scEl.scrollTop = 0;
-        }
-      });
-      if (prev && prev !== sats[i].el) fadeOut(prev);
-      const s = sats[i],
-        sr = state.sr || stage.getBoundingClientRect();
-      if (core.glassLightPrime) core.glassLightPrime(s.el);
-      setGlassLight(s.el, state.W * 0.35, 86, NaN, state.W, PNH);
-      if (typeof PIQPerf !== 'undefined' && PIQPerf.setOcclusion && sr) {
-        PIQPerf.setOcclusion('you', sr.left, sr.top + PTOP, sr.left + state.W, sr.top + PTOP + PNH);
-      }
-      wave(sr.left + fromSnaps[i].cx, sr.top + fromSnaps[i].cy);
-      core.buzz(10);
-      fxT = -9;
-      startMobMorph({
-        mode: 'open',
-        activeIdx: i,
-        prevIdx,
-        prevOuts,
-        fromSnaps,
-        fromPm,
-        toPm: 1,
-        nowMs,
-        onDone: () => {
-          if (typeof PIQPerf !== 'undefined' && PIQPerf.endExpand) PIQPerf.endExpand('you');
-        }
-      });
-      queueMicrotask(() => {
-        if (oi !== i) return;
-        if (i === 1) {
-          state.ST = core.api.settings().data;
-          state.settings.paintSettings(false);
-        }
-        if (i === 2 && state.transfer.refreshSnapshots) state.transfer.refreshSnapshots();
-        if (i === 3) syncVaultZone();
-      });
-      return;
-    }
-    sats[i].el.classList.remove('closing');
-    sats[i].fz = false;
-    sats[i].bd.style.transform = '';
+    const s = sats[i];
+    clearSatTimers(s);
+    s.el.classList.remove('closing', 'switching-out');
+    s._switchFade = 0;
+    s._switchInAt = -9;
+    s.fz = false;
+    s.bd.style.transform = '';
     if (editOpen) setEdit(false);
     oi = i;
     lastActiveSat = i;
+    const nowMs = performance.now();
+    s._openAt = nowMs;
+    if (prevIdx < 0) yieldStartMs = nowMs;
     stage.classList.add('has-open');
-    sats.forEach(s => {
-      const on = s.i === i;
-      s.el.classList.toggle('open', on);
-      s.face.inert = on;
-      s.bd.inert = !on;
-      s.face.setAttribute('aria-expanded', on);
-      if (on) s.bd.querySelector('.sc').scrollTop = 0;
+    sats.forEach(t => {
+      const on = t.i === i;
+      t.el.classList.toggle('open', on);
+      t.face.inert = on;
+      t.bd.inert = !on;
+      t.face.setAttribute('aria-expanded', on);
+      if (on && t.scEl) {
+        t.scEl.scrollTop = 0;
+        syncScrollCue(t);
+      }
     });
-    if (prev && prev !== sats[i].el) fadeOut(prev);
-    const s = sats[i],
-      sr = stage.getBoundingClientRect();
+    if (prev && prev !== s.el) fadeOut(prev, prevIdx >= 0 && isMob);
+    if (isMob) {
+      runMobMorph(prevIdx >= 0 ? 'switch' : 'open', i, prevIdx);
+    }
+    const sr = state.sr || stage.getBoundingClientRect();
     if (core.glassLightPrime) core.glassLightPrime(s.el);
     setGlassLight(s.el, state.W * 0.35, 86, 0, state.W, PNH);
     wave(sr.left + s.cx, sr.top + s.cy);
     pulseAt(sr.left + s.cx, sr.top + s.cy, 1);
     core.buzz(10);
-    morphStart();
-    if (i === 1) {
-      state.ST = core.api.settings().data;
-      state.settings.paintSettings(false);
-    }
-    if (i === 2 && state.transfer.refreshSnapshots) state.transfer.refreshSnapshots();
-    if (i === 3) syncVaultZone();
+    morphStart(prevIdx >= 0 ? 640 : 740);
+    queueMicrotask(() => {
+      if (oi !== i) return;
+      if (i === 1) {
+        state.ST = core.api.settings().data;
+        state.settings.paintSettings(false);
+      }
+      if (i === 2 && state.transfer.refreshSnapshots) state.transfer.refreshSnapshots();
+      if (i === 3) syncVaultZone();
+      syncScrollCue(s);
+    });
   }
   function closeZ() {
     if (oi < 0) return;
     if (oi === 0 && state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
+    const prevIdx = oi;
     const s = sats[oi];
-    if (isMob) {
-      const nowMs = performance.now();
-      if (mobMorph.active) snapshotMobLive(nowMs);
-      const prevOuts = mobMorph.outs.map(o => o.idx);
-      const closingIdx = oi;
-      const fromSnaps = sats.map(t => ({
-        cx: t.cx,
-        cy: t.cy,
-        w: t.w,
-        h: t.h,
-        e: t.e,
-        m: t.m,
-        faceOp: t.faceOp,
-        ttOp: t.ttOp,
-        fsOp: t.fsOp,
-        op: t.op ?? 1
-      }));
-      const fromPm = state.pm;
-      cancelMobAnims(false);
-      lastActiveSat = closingIdx;
-      oi = -1;
-      if (typeof PIQPerf !== 'undefined' && PIQPerf.beginExpand) {
-        PIQPerf.beginExpand('you', MOB_CLOSE_DUR + 40);
-      }
-      stage.classList.remove('has-open');
-      sats.forEach(t => {
-        t.el.classList.remove('open');
-        t.face.inert = false;
-        t.bd.inert = true;
-        t.face.setAttribute('aria-expanded', false);
-      });
-      const sr = state.sr || stage.getBoundingClientRect();
-      wave(sr.left + state.avCX, sr.top + state.avCY);
-      fadeOut(s.el);
-      startMobMorph({
-        mode: 'close',
-        activeIdx: -1,
-        prevIdx: closingIdx,
-        prevOuts,
-        fromSnaps,
-        fromPm,
-        toPm: 0,
-        nowMs,
-        onDone: () => {
-          if (typeof PIQPerf !== 'undefined') {
-            if (PIQPerf.clearOcclusion) PIQPerf.clearOcclusion('you');
-            if (PIQPerf.endExpand) PIQPerf.endExpand('you');
-          }
-        }
-      });
-      return;
-    }
-    const sr = stage.getBoundingClientRect();
+    const sr = state.sr || stage.getBoundingClientRect();
     lastActiveSat = s.i;
     oi = -1;
+    yieldStartMs = -1;
     stage.classList.remove('has-open');
     sats.forEach(t => {
       t.el.classList.remove('open');
       t.face.inert = false;
       t.bd.inert = true;
       t.face.setAttribute('aria-expanded', false);
+      if (isMob && t !== s) {
+        t.el.style.pointerEvents = '';
+      }
     });
+    if (isMob && typeof PIQPerf !== 'undefined' && PIQPerf.clearOcclusion) {
+      PIQPerf.clearOcclusion('you');
+    }
     pulseAt(sr.left + state.W / 2, sr.top + state.avCY, 0.8);
     wave(sr.left + state.avCX, sr.top + state.avCY);
-    fadeOut(s.el);
-    morphStart();
+    fadeOut(s.el, false);
+    if (isMob) runMobMorph('close', -1, prevIdx);
+    morphStart(680);
   }
   sats.forEach(s => {
     s.face.onclick = () => openZ(s.i);
@@ -1542,7 +1740,11 @@ function boot_you(core, PG) {
     if (e.target === stage || e.target.id === 'pf') closeZ();
   });
   addEventListener('keydown', e => {
-    if (e.key === 'Escape') state.dS ? state.dialog.closeDlg() : closeZ();
+    if (e.key === 'Escape') {
+      if (licOpen) dismissLicenses();
+      else if (state.dS) state.dialog.closeDlg();
+      else closeZ();
+    }
   });
 
   // ---------- profile + avatar sigil
@@ -1763,50 +1965,127 @@ function boot_you(core, PG) {
     avlab = $('#avlab'),
     licBtn = PG.querySelector('#lic-btn'),
     licSheet = PG.querySelector('#lic-sheet'),
+    licInner = licSheet ? licSheet.querySelector('.lic-inner') : null,
     licClose = PG.querySelector('#lic-close'),
     licBody = PG.querySelector('#lic-body');
-  let licReqTok = 0;
+  if (licSheet && PG && typeof PG.appendChild === 'function' && licSheet.parentElement && licSheet.parentElement !== PG) {
+    PG.appendChild(licSheet);
+  }
+  let licReqTok = 0,
+    licOpen = false,
+    licCache = null;
+
+  function restoreLicFocus() {
+    try {
+      licBtn && licBtn.focus && licBtn.focus({ preventScroll: true });
+    } catch (_) {}
+  }
 
   function closeLicenses() {
     licReqTok++;
+    licOpen = false;
+    if (document.body) document.body.classList.remove('lic-open');
     if (licBtn) licBtn.setAttribute('aria-expanded', 'false');
     if (licSheet) {
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.modal === 'function') {
+        PIQMotion.modal(licSheet, licInner, false, { durClose: 0 });
+      }
       licSheet.hidden = true;
       licSheet.inert = true;
       licSheet.setAttribute('aria-hidden', 'true');
     }
-    if (licBody) licBody.textContent = '';
+    if (licBody) {
+      licBody.style.opacity = '';
+      licBody.textContent = '';
+    }
+    if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
+  }
+
+  function dismissLicenses() {
+    if (!licOpen) return;
+    licOpen = false;
+    licReqTok++;
+    if (document.body) document.body.classList.remove('lic-open');
+    if (licBtn) licBtn.setAttribute('aria-expanded', 'false');
+    if (licSheet) {
+      licSheet.inert = true;
+      licSheet.setAttribute('aria-hidden', 'true');
+    }
+    const finishDismiss = () => {
+      if (licOpen) return;
+      if (licBody) {
+        licBody.style.opacity = '';
+        licBody.textContent = '';
+      }
+      restoreLicFocus();
+      if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
+    };
+    if (licSheet && typeof PIQMotion !== 'undefined' && typeof PIQMotion.modal === 'function') {
+      PIQMotion.modal(licSheet, licInner, false, {
+        durClose: 640,
+        onClose: finishDismiss
+      });
+    } else {
+      if (licSheet) licSheet.hidden = true;
+      finishDismiss();
+    }
     if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
   }
 
   async function openLicenses() {
     if (!licSheet || !licBody) return;
     const reqTok = ++licReqTok;
+    licOpen = true;
+    if (document.body) document.body.classList.add('lic-open');
     const isValid =
       core._data && typeof core._data.captureAuthGuard === 'function'
         ? core._data.captureAuthGuard()
         : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
-    licBody.textContent = t('you.licLoading');
-    licSheet.hidden = false;
+    licBody.scrollTop = 0;
+    licBody.style.opacity = '';
+    licBody.textContent = licCache != null ? licCache : t('you.licLoading');
     licSheet.inert = false;
     licSheet.setAttribute('aria-hidden', 'false');
-    if (licBtn) licBtn.setAttribute('aria-expanded', 'true');
+    if (licBtn) {
+      licBtn.setAttribute('aria-expanded', 'true');
+      const r = licBtn.getBoundingClientRect();
+      wave(r.left + r.width / 2, r.top + r.height / 2);
+    }
+    if (licInner && core.glassLightPrime) core.glassLightPrime(licInner);
+    if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.modal === 'function') {
+      PIQMotion.modal(licSheet, licInner, true, { durOpen: 780 });
+    } else {
+      licSheet.hidden = false;
+    }
     if (typeof core.syncBackIntercept === 'function') core.syncBackIntercept();
     try {
       (licClose || licBody).focus && (licClose || licBody).focus({ preventScroll: true });
     } catch (_) {}
+    if (licCache != null) return;
     try {
       const bridge = core.bridge || (typeof PIQCore !== 'undefined' ? PIQCore : null);
       if (!bridge || typeof bridge.invoke !== 'function') {
-        if (reqTok === licReqTok && isValid()) licBody.textContent = t('you.licLoadFail');
+        if (reqTok === licReqTok && licOpen && isValid()) licBody.textContent = t('you.licLoadFail');
         return;
       }
       const res = await bridge.invoke('app.licenses', {});
-      if (reqTok !== licReqTok || !isValid()) return;
+      if (reqTok !== licReqTok || !licOpen || !isValid()) return;
       const txt = res && res.ok && res.result && typeof res.result.text === 'string' ? res.result.text : '';
-      licBody.textContent = txt.trim() ? txt : t('you.licLoadFail');
+      const finalTxt = txt.trim() ? txt : t('you.licLoadFail');
+      if (txt.trim()) licCache = txt;
+      if (reduce) {
+        licBody.textContent = finalTxt;
+      } else {
+        licBody.style.opacity = '0';
+        requestAnimationFrame(() => {
+          if (reqTok !== licReqTok || !licOpen) return;
+          licBody.textContent = finalTxt;
+          licBody.scrollTop = 0;
+          licBody.style.opacity = '1';
+        });
+      }
     } catch (_) {
-      if (reqTok === licReqTok && isValid()) licBody.textContent = t('you.licLoadFail');
+      if (reqTok === licReqTok && licOpen && isValid()) licBody.textContent = t('you.licLoadFail');
     }
   }
 
@@ -1818,25 +2097,19 @@ function boot_you(core, PG) {
   }
   if (licClose) {
     licClose.onclick = () => {
-      closeLicenses();
+      dismissLicenses();
       core.buzz(4);
-      try {
-        licBtn && licBtn.focus && licBtn.focus({ preventScroll: true });
-      } catch (_) {}
     };
   }
   if (licSheet) {
     licSheet.addEventListener('click', e => {
-      if (e.target === licSheet) closeLicenses();
+      if (e.target === licSheet) dismissLicenses();
     });
     licSheet.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        closeLicenses();
-        try {
-          licBtn && licBtn.focus && licBtn.focus({ preventScroll: true });
-        } catch (_) {}
+        dismissLicenses();
       }
     });
   }
@@ -2251,16 +2524,8 @@ function boot_you(core, PG) {
 
   dm = core.dm();
   function drawFx(t, dt) {
-    if (isMob) {
-      if ((oi === 1 || oi === 2) && t - fxT >= 0.032) {
-        fxT = t;
-        if (oi === 1) state.settings.dials.forEach(d => d.draw(t, dt));
-        if (oi === 2) state.transfer.drawAir(t, dt);
-      }
-    } else {
-      if (oi === 1) state.settings.dials.forEach(d => d.draw(t, dt));
-      if (oi === 2) state.transfer.drawAir(t, dt);
-    }
+    if (oi === 1) state.settings.dials.forEach(d => d.draw(t, dt));
+    if (oi === 2) state.transfer.drawAir(t, dt);
     if (state.dS) {
       state.dialog.drawDlg(t, dt);
       if (state.dS.secret) state.dialog.drawSec(t, dt);
@@ -2277,10 +2542,125 @@ function boot_you(core, PG) {
     ed.style.top = _edT;
     stage.style.setProperty('--x-av-cy', _avCy);
   }
+  function snapMobSettledState() {
+    if (!isMob || state.W <= 0 || !sats.length || !sats[0].ready) return;
+    const CW = state.W,
+      wHalf = (CW * 0.5).toFixed(1) + 'px',
+      avOpenY = Math.round(14 + Math.max(0, stageH - 636) * 0.05),
+      { baseFs, openSc } = ensureNmMetrics(),
+      nmFsS = baseFs.toFixed(1) + 'px',
+      avSw = av && av._gl && av._gl.s && av._gl.s.parentElement;
+    youExpandTok++;
+    clearTimeout(morphT);
+    stage.classList.remove('morphing');
+    if (typeof PIQPerf !== 'undefined' && PIQPerf.endExpand) PIQPerf.endExpand('you');
+    if (_avW !== '104px') {
+      _avW = '104px';
+      av.style.width = '104px';
+      av.style.height = '104px';
+      av.style.transformOrigin = '0 0';
+    }
+    _nmFs = nmFsS;
+    nm.style.fontSize = nmFsS;
+    _sbL = wHalf;
+    sbt.style.left = wHalf;
+    _ebL = wHalf;
+    ebtn.style.left = wHalf;
+    if (oi >= 0) {
+      state.pm = 1;
+      state.avS = 48;
+      state.avCX = 24;
+      state.avCY = avOpenY + 24;
+      _avTr = `translate3d(0.0px,${avOpenY.toFixed(1)}px,0) scale(${(48 / 104).toFixed(4)})`;
+      av.style.transform = _avTr;
+      _nmTr = `translate3d(62.0px,${(avOpenY + 12).toFixed(1)}px,0) translateX(0.00%) scale(${openSc.toFixed(4)})`;
+      nm.style.transform = _nmTr;
+      _sbOp = '0.000';
+      sbt.style.opacity = '0.000';
+      _ebOp = '0.000';
+      ebtn.style.opacity = '0.000';
+      _ebPe = 'none';
+      ebtn.style.pointerEvents = 'none';
+      if (avSw) avSw.style.opacity = '0.32';
+      sats.forEach(s => {
+        const g = layout(s);
+        if (s.i === oi) {
+          s.el.classList.remove('closing', 'switching-out');
+          s.chamberMode = false;
+          enterChamberBox(s);
+          const openTr = `translate3d(0.0px,${PTOP.toFixed(1)}px,0)`;
+          s._tr = openTr;
+          s.el.style.transform = openTr;
+          s._elOp = '';
+          s.el.style.opacity = '';
+          s.el.style.pointerEvents = '';
+          s.face.inert = true;
+          s.bd.inert = false;
+          s._z = '3';
+          s.el.style.zIndex = '3';
+          s._fTr = 'translate3d(-50%,-50%,0)';
+          s.face.style.transform = s._fTr;
+          s._fOp = '0.000';
+          s.face.style.opacity = '0';
+          s.face.classList.add('no-ring');
+          s._noRing = true;
+          s.faceOp = 0;
+          s.op = 1;
+          resetFaceSubparts(s, false);
+          const glRw = s.el._gl && s.el._gl.r && s.el._gl.r.parentElement;
+          if (glRw) glRw.style.opacity = '';
+          s._rwOp = '1';
+          s.cx = g.cx;
+          s.cy = g.cy;
+          s.w = g.w;
+          s.h = g.h;
+          s.vx = s.vy = s.vw = s.vh = 0;
+          s.e = 1;
+          s.m = 0;
+        } else {
+          snapMobDockOrb(s, g);
+        }
+      });
+    } else {
+      state.pm = 0;
+      state.avS = 104;
+      state.avCX = CW * 0.5;
+      state.avCY = hubY0 + 52;
+      _avTr = `translate3d(${(CW * 0.5 - 52).toFixed(1)}px,${hubY0.toFixed(1)}px,0)`;
+      av.style.transform = _avTr;
+      _nmTr = `translate3d(${wHalf},${(hubY0 + 118).toFixed(1)}px,0) translateX(-50.00%)`;
+      nm.style.transform = _nmTr;
+      _sbOp = '0.600';
+      sbt.style.opacity = '0.600';
+      _ebOp = '1.000';
+      ebtn.style.opacity = '1.000';
+      _ebPe = 'auto';
+      ebtn.style.pointerEvents = 'auto';
+      if (avSw) {
+        avSw.style.opacity = '';
+        if (av._gl && av._gl.s) {
+          av._gl.px = 52;
+          av._gl.py = 52;
+          av._gl.s.style.transform = 'translate3d(52.0px,52.0px,0) scale(4.0625)';
+        }
+      }
+      sats.forEach(s => {
+        const g = layout(s);
+        snapMobRestOrb(s, g);
+        s.el.style.pointerEvents = '';
+        s.face.inert = false;
+        s.bd.inert = true;
+      });
+    }
+    if (state.glints) state.glints.length = 0;
+  }
+
   function size() {
+    if (isMob) cancelAllMobAnims();
     computeMetrics();
     computeEditClearance();
     applyHubMetrics();
+    syncOrbVars();
     const cw = stage.clientWidth;
     state.dpr = Math.min(devicePixelRatio || 1, 2);
     state.skyDpr = isMob ? 1 : state.dpr;
@@ -2316,23 +2696,113 @@ function boot_you(core, PG) {
       stage.style.setProperty('--x-w', cw + 'px');
       state.dialog.fitCv();
     }
+    if (isMob && cw > 0 && sats.length && sats[0].ready) {
+      snapMobSettledState();
+    }
     srDirty = true;
     nmDirty = true;
     skyOnce = true;
   }
-  const cpRect = r =>
-      r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null,
-    shiftRect = (r, dy) => {
+  const pgi = PG.querySelector('.pgi');
+  let pgiOx = 0,
+    pgiOy = 0,
+    wasEntering = false;
+  const _emOut = { sx: 1, sy: 1, tx: 0, ty: 0 };
+  function parseEnterMatrix(tr) {
+    if (!tr || tr === 'none') return null;
+    let start = 0,
+      is3d = false;
+    if (tr.charCodeAt(6) === 40 && tr.startsWith('matrix(')) {
+      start = 7;
+    } else if (tr.charCodeAt(8) === 40 && tr.startsWith('matrix3d(')) {
+      start = 9;
+      is3d = true;
+    } else {
+      return null;
+    }
+    const end = tr.length - 1;
+    if (tr.charCodeAt(end) !== 41) return null;
+    const need = is3d ? 16 : 6,
+      iSy = is3d ? 5 : 3,
+      iTx = is3d ? 12 : 4,
+      iTy = is3d ? 13 : 5;
+    let sx = NaN,
+      sy = NaN,
+      tx = NaN,
+      ty = NaN,
+      pos = start,
+      idx = 0;
+    while (pos <= end) {
+      let comma = tr.indexOf(',', pos);
+      if (comma < 0 || comma > end) comma = end;
+      if (idx === 0) sx = parseFloat(tr.slice(pos, comma));
+      else if (idx === iSy) sy = parseFloat(tr.slice(pos, comma));
+      else if (idx === iTx) tx = parseFloat(tr.slice(pos, comma));
+      else if (idx === iTy) ty = parseFloat(tr.slice(pos, comma));
+      idx++;
+      if (comma === end) break;
+      pos = comma + 1;
+    }
+    if (idx !== need || !isFinite(sx) || !isFinite(sy) || !isFinite(tx) || !isFinite(ty)) return null;
+    _emOut.sx = sx;
+    _emOut.sy = sy;
+    _emOut.tx = tx;
+    _emOut.ty = ty;
+    return _emOut;
+  }
+  const cpDocRect = (r, sy0) =>
+      r
+        ? {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+            width: r.width,
+            height: r.height,
+            docTop: r.top + sy0,
+            docBottom: r.bottom + sy0
+          }
+        : null,
+    applyScrollRect = (r, sy0) => {
       if (r) {
-        r.top += dy;
-        r.bottom += dy;
+        r.top = r.docTop - sy0;
+        r.bottom = r.docBottom - sy0;
       }
     };
   function syncStageRects() {
-    state.sr = cpRect(stage.getBoundingClientRect());
-    for (let i = 0; i < otherRects.length; i++) otherRects[i].r = cpRect(otherRects[i].el.getBoundingClientRect());
+    const sy0 = state.scrollY;
+    state.sr = cpDocRect(stage.getBoundingClientRect(), sy0);
+    for (let i = 0; i < otherRects.length; i++) otherRects[i].r = cpDocRect(otherRects[i].el.getBoundingClientRect(), sy0);
     srDirty = false;
     lastEmSync = state.now;
+  }
+  function prepareEnter() {
+    state.scrollY = window.scrollY || 0;
+    syncStageRects();
+    if (pgi && typeof getComputedStyle === 'function') {
+      const r = pgi.getBoundingClientRect(),
+        to = getComputedStyle(pgi).transformOrigin || '',
+        spIdx = to.indexOf(' '),
+        ox = spIdx >= 0 ? parseFloat(to.slice(0, spIdx)) : parseFloat(to),
+        oy = spIdx >= 0 ? parseFloat(to.slice(spIdx + 1)) : NaN;
+      pgiOx = r.left + (isFinite(ox) ? ox : 0);
+      pgiOy = r.top + (isFinite(oy) ? oy : 0);
+    } else {
+      pgiOx = 0;
+      pgiOy = 0;
+    }
+    state.pgiOx = pgiOx;
+    state.pgiOy = pgiOy;
+  }
+  function afterEnter() {
+    state.enterM = null;
+    wasEntering = false;
+    state.scrollY = window.scrollY || 0;
+    srDirty = true;
+    syncStageRects();
+    if (state.scene && typeof state.scene.drawSky === 'function') {
+      state.scene.drawSky(state.now);
+    }
   }
   const scene = YouScene(core, PG, state);
   state.scene = scene;
@@ -2378,6 +2848,19 @@ function boot_you(core, PG) {
   applyHubMetrics();
 
   function loop(ts) {
+    const entering =
+      PG.classList.contains('entering') &&
+      typeof PIQPerf !== 'undefined' &&
+      !!(PIQPerf.isTransitioning && PIQPerf.isTransitioning());
+    if (wasEntering && !entering) srDirty = true;
+    wasEntering = entering;
+    let enterM = null;
+    if (entering && pgi && typeof getComputedStyle === 'function') {
+      enterM = parseEnterMatrix(getComputedStyle(pgi).transform);
+    }
+    state.enterM = enterM;
+    state.pgiOx = pgiOx;
+    state.pgiOy = pgiOy;
     const t = ts / 1000,
       rdt = Math.min(0.25, t - last || 0.016),
       dt = Math.min(0.033, rdt);
@@ -2386,7 +2869,7 @@ function boot_you(core, PG) {
     state.intro = reduce ? 3 : state.intro + dt * 0.9;
     const animEm = Math.abs(em - (editOpen ? 1 : 0)) > 0.002 || Math.abs(em - lastEm) > 0.002,
       emSettled = !animEm && Math.abs(lastEm - (editOpen ? 1 : 0)) > 0.002;
-    if (!state.sr || srDirty || emSettled || (animEm && t - lastEmSync >= 0.12)) {
+    if (!entering && (!state.sr || srDirty || emSettled || (animEm && t - lastEmSync >= 0.12))) {
       syncStageRects();
     }
     if (isMob && !dyReady && oi < 0 && !PG.classList.contains('entering') && sats.every(s => s.m < 0.01)) {
@@ -2411,27 +2894,43 @@ function boot_you(core, PG) {
     }
     lastPm = state.pm;
     lastEm = em;
-    if (t - state.lastMove > 2.5) {
-      state.px = 0.5 + 0.3 * Math.sin(t * 0.35);
-      state.py = 0.4 + 0.25 * Math.cos(t * 0.27);
-    }
-    const pEase = t - state.lastMove > 2.5 ? 0.07 : 0.11;
-    state.spx += (state.px - state.spx) * pEase;
-    state.spy += (state.py - state.spy) * pEase;
-    const k1 = 1 - Math.exp(-rdt * 6);
-    let mobPH = 1;
-    if (isMob && mobMorph.active) {
-      const nowMs = Math.max(mobMorph.startTs, performance.now());
-      if (mobMorph.headerFrom && mobMorph.headerTo) {
-        const uH = clamp((nowMs - mobMorph.startTs) / Math.max(1, mobMorph.headerDur));
-        mobPH = sampleBezier(mobMorph.headerBez[0], mobMorph.headerBez[1], mobMorph.headerBez[2], mobMorph.headerBez[3], uH);
-        state.pm = lerp(mobMorph.headerFrom.pm, mobMorph.headerTo.pm, mobPH);
+    if (!isMob) {
+      if (t - state.lastMove > 2.5 && !reduce) {
+        state.px = 0.5 + 0.3 * Math.sin(t * 0.35);
+        state.py = 0.4 + 0.25 * Math.cos(t * 0.27);
       }
-      stepMobMorph(nowMs);
+      const pRate = t - state.lastMove > 2.5 ? 4.4 : 9.5;
+      const pEase = reduce ? 1 : 1 - Math.exp(-dt * pRate);
+      state.spx += (state.px - state.spx) * pEase;
+      state.spy += (state.py - state.spy) * pEase;
+    } else if (reduce) {
+      state.idleMix = 0;
+      state.spx = 0.5;
+      state.spy = 0.5;
+    } else {
+      state.idleMix =
+        t - state.lastMove > 3.2
+          ? Math.min(1, state.idleMix + dt / 2.4)
+          : Math.max(0, state.idleMix - dt / 0.45);
+      const wIdle = state.idleMix * state.idleMix * (3 - 2 * state.idleMix);
+      const ix = 0.5 + 0.22 * Math.sin(t * 0.35),
+        iy = 0.5 + 0.18 * Math.cos(t * 0.27);
+      const tx = state.px + (ix - state.px) * wIdle,
+        ty = state.py + (iy - state.py) * wIdle;
+      const pEase = 1 - Math.exp(-dt * 9.0);
+      const maxStep = 2.4 * dt;
+      state.spx += Math.max(-maxStep, Math.min(maxStep, (tx - state.spx) * pEase));
+      state.spy += Math.max(-maxStep, Math.min(maxStep, (ty - state.spy) * pEase));
+    }
+    const k1 = 1 - Math.exp(-dt * 6),
+      nowMs = performance.now();
+    if (isMob && hubMorph) {
+      const hu = clamp((nowMs - hubMorph.t0) / hubMorph.dur);
+      state.pm = clamp(lerp(hubMorph.fromPm, hubMorph.toPm, hubMorph.curve.evalAt(hu)), 0, 1);
     } else {
       state.pm += ((oi >= 0 ? 1 : 0) - state.pm) * k1;
     }
-    em += ((editOpen ? 1 : 0) - em) * (1 - Math.exp(-rdt * (editOpen ? 5.2 : 4.8)));
+    em += ((editOpen ? 1 : 0) - em) * (1 - Math.exp(-dt * (editOpen ? 5.2 : 4.8)));
     ex = em * edPush;
     const hubY = isMob ? hubY0 : lerp(hubY0, hubEditY, em);
     if (!isMob) {
@@ -2441,26 +2940,24 @@ function boot_you(core, PG) {
         stage.style.height = stH;
       }
     }
-    const avFloat = isMob && oi < 0 && !editOpen && !mobMorph.active && !reduce ? Math.sin(t * 0.65) * 2.5 : 0,
+    const avFloat = isMob && oi < 0 && !editOpen && !reduce ? Math.sin(t * 0.65) * 2.5 : 0,
       avOpenY = isMob ? Math.round(14 + Math.max(0, stageH - 636) * 0.05) : 10;
-    if (isMob && !mobMorph.active) lastAvFloat = avFloat;
+    if (isMob) lastAvFloat = avFloat;
     state.avS = 104 - 56 * state.pm;
     state.avCX = (state.W / 2 - 52) * (1 - state.pm) + state.avS / 2;
-    state.avCY =
-      isMob && mobMorph.active
-        ? lerp(hubY0, avOpenY, state.pm) + (mobMorph.fromAvFloat || 0) * (1 - mobPH) + state.avS / 2
-        : lerp(hubY, avOpenY, state.pm) + avFloat + state.avS / 2;
+    state.avCY = lerp(hubY, avOpenY, state.pm) + avFloat + state.avS / 2;
     const nl = lerp(state.W / 2, 62, state.pm),
       tx = -50 * (1 - state.pm);
     if (isMob) {
-      if (!mobMorph.active) {
-        const avTr = `translate3d(${((state.W / 2 - 52) * (1 - state.pm)).toFixed(1)}px,${(lerp(hubY, avOpenY, state.pm) + avFloat).toFixed(1)}px,0) scale(${(state.avS / 104).toFixed(4)})`;
-        if (_avW !== '104px') {
-          _avW = '104px';
-          av.style.width = '104px';
-          av.style.height = '104px';
-          av.style.transformOrigin = '0 0';
-        }
+      if (_avW !== '104px') {
+        _avW = '104px';
+        av.style.width = '104px';
+        av.style.height = '104px';
+        av.style.transformOrigin = '0 0';
+      }
+      // Pure translate3d at rest (zero scale() SharedImage churn); WAAPI owns #av during morph
+      if (!hubMorph && oi < 0) {
+        const avTr = `translate3d(${(state.W / 2 - 52).toFixed(1)}px,${(hubY + avFloat).toFixed(1)}px,0)`;
         if (_avTr !== avTr) {
           _avTr = avTr;
           av.style.transform = avTr;
@@ -2483,21 +2980,13 @@ function boot_you(core, PG) {
       nmAvail = state.W - 36 - 42 * state.pm,
       estW = nmRefW * (nmFs / nmRefFs) * 1.04;
     if (isMob) {
-      if (!mobMorph.active) {
-        const baseFs = nmRefW * 1.04 > state.W - 36 ? (52 * (state.W - 36)) / (nmRefW * 1.04) : 52,
-          openMax = state.W - 78,
-          openFs = nmRefW * (24 / 52) * 1.04 > openMax ? (24 * openMax) / (nmRefW * (24 / 52) * 1.04) : 24,
-          sc = lerp(1, openFs / baseFs, state.pm),
+      if (!hubMorph && oi < 0) {
+        const { baseFs } = ensureNmMetrics(),
           nmFsS = baseFs.toFixed(1) + 'px',
-          ny = lerp(hubY0 + 118, avOpenY + 12, state.pm),
-          nmTr = `translate3d(${nl.toFixed(1)}px,${ny.toFixed(1)}px,0) translateX(${tx.toFixed(2)}%) scale(${sc.toFixed(4)})`;
+          nmTr = `translate3d(${(state.W / 2).toFixed(1)}px,${(hubY0 + 118).toFixed(1)}px,0) translateX(-50.00%)`;
         if (_nmFs !== nmFsS) {
           _nmFs = nmFsS;
           nm.style.fontSize = nmFsS;
-        }
-        if (_nmFw !== '800') {
-          _nmFw = '800';
-          nm.style.fontWeight = '800';
         }
         if (_nmTr !== nmTr) {
           _nmTr = nmTr;
@@ -2525,12 +3014,8 @@ function boot_you(core, PG) {
         _nmTr = nmTr;
         nm.style.transform = nmTr;
       }
-      if (_nmFw !== '800') {
-        _nmFw = '800';
-        nm.style.fontWeight = '800';
-      }
     }
-    if (!(isMob && mobMorph.active)) {
+    if (!isMob || !hubMorph) {
       const fo = clamp(1 - state.pm * 2.4),
         wHalf = (state.W / 2).toFixed(1) + 'px',
         sbOp = (0.6 * fo).toFixed(3),
@@ -2594,46 +3079,34 @@ function boot_you(core, PG) {
         ed.style.pointerEvents = edPe;
       }
     }
-    const sr = state.sr,
-      mobExpanding = !!(isMob && (mobMorph.active || (typeof PIQPerf !== 'undefined' && PIQPerf.isExpanding && PIQPerf.isExpanding())));
-    if (isMob && mobMorph.active) {
-      const avRatio = clamp(state.avS / 104, 0.2, 1.35),
-        avGlowS = (Math.round(avRatio * 50) / 50).toFixed(2),
-        glowVal = lerp(avRatio, 1, state.pm),
-        glowS = (Math.round(glowVal * 50) / 50).toFixed(2);
-      if (_avYg !== avGlowS) {
-        _avYg = avGlowS;
-        av.style.setProperty('--you-glow', avGlowS);
-      }
-      if (_yg !== glowS) {
-        _yg = glowS;
-        stage.style.setProperty('--you-glow', glowS);
-      }
-      const dlgOpen = !!state.dS;
-      if (skyOnce || (!dlgOpen && t - skyT >= 0.015)) {
-        state.scene.drawSky(t);
-        skyT = t;
-        skyOnce = false;
-      }
-      if (!dlgOpen && t - avT >= 0.032) {
-        state.scene.drawAv(t, dt);
-        avT = t;
-      }
-      if (dlgOpen) drawFx(t, dt);
-      requestAnimationFrame(loop);
-      return;
-    }
+    const sr = state.sr;
     for (let si = 0; si < sats.length; si++) {
       const s = sats[si],
         g = layout(s);
+      if (isMob && s.morphing) {
+        // WAAPI owns DOM transform/opacity; evaluate exact trajectory solely to keep you.scene.js synced!
+        const plan = s._morphPlan;
+        if (plan) {
+          const pu = clamp((nowMs - plan.t0) / plan.dur),
+            pv = plan.curve.evalAt(pu);
+          s.cx = lerp(plan.cx0, plan.cx1, pv);
+          s.cy = lerp(plan.cy0, plan.cy1, pv);
+          s.w = Math.max(8, lerp(plan.w0, plan.w1, pv));
+          s.h = Math.max(8, lerp(plan.h0, plan.h1, pv));
+          s.e = clamp(lerp(plan.e0, plan.e1, clamp(pv, 0, 1)));
+          s.m = clamp(lerp(plan.m0, plan.m1, clamp(pv, 0, 1)));
+        }
+        continue;
+      }
       if (!s.ready) {
         s.cx = state.avCX;
         s.cy = state.avCY;
-        s.w = s.h = 10;
+        s.w = s.h = isMob ? REST[s.i][2] : 10;
         s.ready = true;
         s.vx = (rnd(s.i, 5) - 0.5) * 400;
         s.vy = (rnd(s.i, 6) - 0.5) * 400;
       }
+      if (isMob && oi >= 0) continue;
       const fl = 1 - state.pm,
         pdx = state.spx * state.SW - (sr.left + s.cx),
         pdy = state.spy * state.SH - (sr.top + s.cy),
@@ -2658,17 +3131,18 @@ function boot_you(core, PG) {
       } else {
         const tx = hit <= 0 ? state.avCX : g.cx + fx,
           ty = hit <= 0 ? state.avCY : g.cy + fy,
-          tw = hit <= 0 ? 10 : g.w,
-          th = hit <= 0 ? 10 : g.h;
+          tw = isMob ? REST[s.i][2] : hit <= 0 ? 10 : g.w,
+          th = isMob ? REST[s.i][2] : hit <= 0 ? 10 : g.h;
         s.vx += ((tx - s.cx) * 170 - s.vx * 16) * dt;
         s.cx += s.vx * dt;
         s.vy += ((ty - s.cy) * 170 - s.vy * 16) * dt;
         s.cy += s.vy * dt;
-        s.vw += ((tw - s.w) * 170 - s.vw * 16) * dt;
-        s.w += s.vw * dt;
-        s.vh += ((th - s.h) * 170 - s.vh * 16) * dt;
-        s.h += s.vh * dt;
-        if (isMob && Math.abs(s.w - tw) < 0.7 && Math.abs(s.h - th) < 0.7 && Math.abs(s.vw) < 6 && Math.abs(s.vh) < 6) {
+        if (!isMob) {
+          s.vw += ((tw - s.w) * 170 - s.vw * 16) * dt;
+          s.w += s.vw * dt;
+          s.vh += ((th - s.h) * 170 - s.vh * 16) * dt;
+          s.h += s.vh * dt;
+        } else {
           s.w = tw;
           s.h = th;
           s.vw = 0;
@@ -2677,87 +3151,16 @@ function boot_you(core, PG) {
       }
       const w = Math.max(8, s.w),
         h = Math.max(8, s.h),
-        e = clamp((w - REST[s.i][2]) / (state.W - REST[s.i][2])),
+        e = clamp((w - REST[s.i][2]) / Math.max(1, state.W - REST[s.i][2])),
         mini = oi >= 0 && oi !== s.i ? 1 : 0;
       s.m += (mini - s.m) * k1;
       s.e = e;
       const q5 = v => Math.round(v * 2) / 2,
         st = s.el.style,
-        zS = oi === s.i ? '3' : '1';
+        zS = oi === s.i ? '3' : s.chamberMode ? '2' : '1';
       if (isMob) {
-        const rw = REST[s.i][2],
-          rh = REST[s.i][3],
-          S = mobDockSide(s.i);
-        if (oi < 0 || oi === s.i) s.dockBox = false;
-        if (oi === s.i) {
-          applyMobRealBox(s, s.cx, s.cy, w, h, 1, zS);
-          const fst = s.face.style;
-          if (s._e !== '1.00') {
-            s._e = '1.00';
-            fst.setProperty('--e', '1.00');
-          }
-          if (s._m !== '0.00') {
-            s._m = '0.00';
-            fst.setProperty('--m', '0.00');
-          }
-          if (s._fTr !== 'translate3d(-50%,-50%,0)') {
-            s._fTr = 'translate3d(-50%,-50%,0)';
-            fst.transform = 'translate3d(-50%,-50%,0)';
-          }
-          s.faceOp = 0;
-          s.ttOp = 1;
-          s.fsOp = 0.55;
-        } else {
-          const bw = s.dockBox ? S : rw,
-            bh = s.dockBox ? S : rh,
-            wS = bw.toFixed(1) + 'px',
-            hS = bh.toFixed(1) + 'px',
-            brS = s.dockBox ? '50%' : (Math.min(rw, rh) / 2).toFixed(1) + 'px',
-            sx = w / bw,
-            sy = h / bh,
-            trS =
-              Math.abs(sx - 1) < 0.002 && Math.abs(sy - 1) < 0.002
-                ? `translate3d(${(s.cx - bw / 2).toFixed(1)}px,${(s.cy - bh / 2).toFixed(1)}px,0)`
-                : `translate3d(${(s.cx - bw / 2).toFixed(1)}px,${(s.cy - bh / 2).toFixed(1)}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
-          if (s._w !== wS) {
-            s._w = wS;
-            st.width = wS;
-          }
-          if (s._h !== hS) {
-            s._h = hS;
-            st.height = hS;
-          }
-          if (s._br !== brS) {
-            s._br = brS;
-            st.borderRadius = brS;
-          }
-          if (s._tr !== trS) {
-            s._tr = trS;
-            st.transform = trS;
-          }
-          const eQ = (Math.round(e * 50) / 50).toFixed(2),
-            mQ = (Math.round(s.m * 50) / 50).toFixed(2),
-            fst = s.face.style;
-          if (s._e !== eQ) {
-            s._e = eQ;
-            fst.setProperty('--e', eQ);
-          }
-          if (s._m !== mQ) {
-            s._m = mQ;
-            fst.setProperty('--m', mQ);
-          }
-          const fTr =
-            Math.abs(sx - 1) >= 0.002 || Math.abs(sy - 1) >= 0.002
-              ? `translate3d(-50%,-50%,0) scale(${(1 / Math.max(0.15, sx)).toFixed(4)},${(1 / Math.max(0.15, sy)).toFixed(4)})`
-              : 'translate3d(-50%,-50%,0)';
-          if (s._fTr !== fTr) {
-            s._fTr = fTr;
-            fst.transform = fTr;
-          }
-          s.faceOp = clamp(1 - e * 3.2);
-          s.ttOp = clamp(1 - s.m * 1.4);
-          s.fsOp = 0.55 * clamp(1 - s.m * 1.4);
-        }
+        if (s.chamberMode) exitChamberBox(s);
+        applyMobOrb(s, w, h, e, s.m, zS);
       } else {
         const base = lerp(Math.min(w, h) / 2, 44, Math.pow(e, 0.7)),
           wb = 1 - e,
@@ -2809,42 +3212,31 @@ function boot_you(core, PG) {
     if (typeof PIQPerf !== 'undefined') {
       if (state.dS && sr) {
         PIQPerf.setOcclusion('you', sr.left, sr.top, sr.right, sr.bottom);
-      } else if (oi >= 0 && sr && (isMob || state.pm > 0.15)) {
-        if (isMob) {
-          PIQPerf.setOcclusion('you', sr.left, sr.top + PTOP, sr.left + state.W, sr.top + PTOP + PNH);
-        } else {
-          const os = sats[oi],
-            ol = sr.left + os.cx - os.w / 2,
-            ot = sr.top + os.cy - os.h / 2;
-          PIQPerf.setOcclusion('you', ol, ot, ol + os.w, ot + os.h);
-        }
-      } else if (oi < 0 && state.pm < (isMob ? 0.15 : 0.05) && !state.dS) {
+      } else if (oi >= 0 && sr && state.pm > 0.85) {
+        const os = sats[oi],
+          ol = sr.left + os.cx - os.w / 2,
+          ot = sr.top + os.cy - os.h / 2;
+        PIQPerf.setOcclusion('you', ol, ot, ol + os.w, ot + os.h);
+      } else if (state.pm <= 0.85 && !state.dS) {
         PIQPerf.clearOcclusion('you');
       }
     }
 
-    const avRatio = clamp(state.avS / 104, 0.2, 1.35),
-      glowVal = lerp(avRatio, 1, state.pm),
-      glowS = isMob ? (Math.round(glowVal * 50) / 50).toFixed(2) : glowVal.toFixed(3);
-    if (isMob) {
-      const avGlowS = (Math.round(avRatio * 50) / 50).toFixed(2);
-      if (_avYg !== avGlowS) {
-        _avYg = avGlowS;
-        av.style.setProperty('--you-glow', avGlowS);
+    if (!isMob) {
+      const avRatio = clamp(state.avS / 104, 0.2, 1.35),
+        glowS = lerp(avRatio, 1, state.pm).toFixed(3);
+      if (_yg !== glowS) {
+        _yg = glowS;
+        stage.style.setProperty('--you-glow', glowS);
       }
-    }
-    if (_yg !== glowS && !(isMob && mobExpanding)) {
-      _yg = glowS;
-      stage.style.setProperty('--you-glow', glowS);
     }
     const scrolling = Math.abs(state.scrollY - lsy) > 2;
     lsy = state.scrollY;
-    if (!scrolling) {
+    if (!scrolling && !isMob) {
       const avX = sr.left + state.avCX,
         avY = sr.top + state.avCY,
         gx = lerp(avX, state.spx * state.SW, state.pm),
         gy = lerp(avY, state.spy * state.SH, state.pm),
-        skipRim = isMob && oi >= 0,
         fullyOpen = oi >= 0 && state.pm > 0.92;
       let ol = 0,
         ot = 0,
@@ -2857,18 +3249,24 @@ function boot_you(core, PG) {
         or2 = ol + os.w;
         ob = ot + os.h;
       }
-      const activeSat = oi >= 0 ? oi : lastActiveSat;
       const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
       const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
       if (!inTrans) {
         for (let i = 0; i < sats.length; i++) {
-          if (mobExpanding) continue;
           const s = sats[i],
             glThr = oi >= 0 && i === oi ? 0.003 : 0.008;
-          if (isMob && Math.abs(state.spx - (s._glPx ?? -9)) < glThr && Math.abs(state.spy - (s._glPy ?? -9)) < glThr) continue;
-          const l = sr.left + s.cx - s.w / 2,
-            tp = sr.top + s.cy - s.h / 2;
-          if (tp + s.h < 0 || tp > state.SH) continue;
+          if (
+            isMob &&
+            Math.abs(state.spx - (s._glPx ?? -9)) < glThr &&
+            Math.abs(state.spy - (s._glPy ?? -9)) < glThr &&
+            Math.abs(state.pm - (s._glPm ?? -9)) < 0.01
+          )
+            continue;
+          const gw = isMob && s.chamberMode ? state.W : s.w,
+            gh = isMob && s.chamberMode ? PNH : s.h,
+            l = sr.left + s.cx - gw / 2,
+            tp = sr.top + s.cy - gh / 2;
+          if (tp + gh < 0 || tp > state.SH) continue;
           if (fullyOpen && i !== oi) {
             const scx = sr.left + s.cx,
               scy = sr.top + s.cy;
@@ -2876,12 +3274,19 @@ function boot_you(core, PG) {
           }
           s._glPx = state.spx;
           s._glPy = state.spy;
-          setGlassLight(s.el, gx - l, gy - tp, skipRim ? NaN : Math.atan2(gy - tp - s.h / 2, gx - l - s.w / 2) * 57.3 + 90, s.w, s.h);
+          s._glPm = state.pm;
+          setGlassLight(s.el, gx - l, gy - tp, Math.atan2(gy - tp - gh / 2, gx - l - gw / 2) * 57.3 + 90, gw, gh);
         }
         for (let i = 0; i < otherRects.length; i++) {
           const oRec = otherRects[i],
             { el, r } = oRec;
-          if (isMob && Math.abs(state.spx - (oRec._glPx ?? -9)) < 0.008 && Math.abs(state.spy - (oRec._glPy ?? -9)) < 0.008) continue;
+          if (
+            isMob &&
+            Math.abs(state.spx - (oRec._glPx ?? -9)) < 0.008 &&
+            Math.abs(state.spy - (oRec._glPy ?? -9)) < 0.008 &&
+            Math.abs(state.pm - (oRec._glPm ?? -9)) < 0.01
+          )
+            continue;
           const isMobAv = isMob && el === av,
             rl = isMobAv ? sr.left + state.avCX - state.avS / 2 : r ? r.left : 0,
             rt = isMobAv ? sr.top + state.avCY - state.avS / 2 : r ? r.top : 0,
@@ -2895,7 +3300,13 @@ function boot_you(core, PG) {
           }
           oRec._glPx = state.spx;
           oRec._glPy = state.spy;
-          setGlassLight(el, gx - rl, gy - rt, Math.atan2(gy - rt - rh / 2, gx - rl - rw / 2) * 57.3 + 90, rw, rh);
+          oRec._glPm = state.pm;
+          const invAv = isMobAv && state.avS > 1 ? 104 / state.avS : 1,
+            lx = (gx - rl) * invAv,
+            ly = (gy - rt) * invAv,
+            lw = isMobAv ? 104 : rw,
+            lh = isMobAv ? 104 : rh;
+          setGlassLight(el, lx, ly, Math.atan2(ly - lh / 2, lx - lw / 2) * 57.3 + 90, lw, lh);
         }
       }
     }
@@ -2917,14 +3328,13 @@ function boot_you(core, PG) {
     }
     const age = t - state.wipeT;
     state.imp = age >= 0 && age < 1.9 ? (age < 0.8 ? Math.pow(age / 0.8, 2) : Math.max(0, 1 - (age - 0.8) / 1.1)) : 0;
-    const dlgOpen = !!state.dS,
-      mobCadence = 0.032;
-    if (skyOnce || (!dlgOpen && ((!isMob && oi < 0) || t - skyT >= (isMob ? mobCadence : 0.032)))) {
+    const dlgOpen = !!state.dS;
+    if (skyOnce || !dlgOpen) {
       state.scene.drawSky(t);
       skyT = t;
       skyOnce = false;
     }
-    if (!dlgOpen && (state.avForm < 1 || !isMob || t - avT >= mobCadence)) {
+    if (!dlgOpen) {
       state.scene.drawAv(t, dt);
       avT = t;
     }
@@ -2984,28 +3394,30 @@ function boot_you(core, PG) {
     dyReady = false;
   });
   core.on('tilt', e => {
-    if (!e || !core.isCur(PGID) || oi >= 0 || state.dS) return;
-    state.px = clamp(e.x, 0.04, 0.96);
-    state.py = clamp(e.y, 0.04, 0.96);
+    if (!e || !core.isCur(PGID) || state.dS) return;
+    if (oi >= 0 && oi !== 0) return;
+    const k = oi === 0 ? 0.45 : 1;
+    state.px = clamp(0.5 + (e.x - 0.5) * k, 0.04, 0.96);
+    state.py = clamp(0.5 + (e.y - 0.5) * k, 0.04, 0.96);
     state.lastMove = state.now;
   });
 
   function resetView() {
+    if (isMob) cancelAllMobAnims();
     closeLicenses();
     if (state.dS) state.dialog.closeDlg();
     if (state.settings && state.settings.closeTiltInfo) state.settings.closeTiltInfo(true);
+    youExpandTok++;
     clearTimeout(morphT);
-    clearTimeout(closeT);
     clearTimeout(stHT);
-    stage.classList.remove('morphing', 'has-open', 'ed-on', 'mob-morph');
+    stage.classList.remove('morphing', 'has-open', 'ed-on');
     ed.classList.remove('open');
+    const avSw = av && av._gl && av._gl.s && av._gl.s.parentElement;
+    if (avSw) avSw.style.opacity = '';
     const wasEdit = editOpen;
     oi = -1;
     lastActiveSat = -1;
-    cancelMobAnims(true);
-    sats.forEach(s => {
-      s.dockBox = false;
-    });
+    yieldStartMs = -1;
     if (isMob && typeof PIQPerf !== 'undefined') {
       if (PIQPerf.endExpand) PIQPerf.endExpand('you');
       if (PIQPerf.clearOcclusion) PIQPerf.clearOcclusion('you');
@@ -3076,7 +3488,7 @@ function boot_you(core, PG) {
     state.avCY = hubY0 + 52;
     if (isMob) {
       _avW = '104px';
-      _avTr = `translate3d(${(state.W / 2 - 52).toFixed(1)}px,${hubY0.toFixed(1)}px,0) scale(1.0000)`;
+      _avTr = `translate3d(${(state.W / 2 - 52).toFixed(1)}px,${hubY0.toFixed(1)}px,0)`;
       av.style.width = '104px';
       av.style.height = '104px';
       av.style.transformOrigin = '0 0';
@@ -3096,11 +3508,10 @@ function boot_you(core, PG) {
     }
     const baseFs = isMob && nmRefW > 0 && nmRefW * 1.04 > state.W - 36 ? (52 * (state.W - 36)) / (nmRefW * 1.04) : 52;
     _nmFs = baseFs.toFixed(1) + 'px';
-    _nmFw = '800';
     if (isMob) {
       _nmL = '0px';
       _nmT = '0px';
-      _nmTr = `translate3d(${wH},${(hubY0 + 118).toFixed(1)}px,0) translateX(-50.00%) scale(1.0000)`;
+      _nmTr = `translate3d(${wH},${(hubY0 + 118).toFixed(1)}px,0) translateX(-50.00%)`;
     } else {
       _nmL = wH;
       _nmT = (hubY0 + 118).toFixed(1) + 'px';
@@ -3109,17 +3520,24 @@ function boot_you(core, PG) {
     nm.style.left = _nmL;
     nm.style.top = _nmT;
     nm.style.fontSize = _nmFs;
-    nm.style.fontWeight = '800';
     nm.style.transform = _nmTr;
     sats.forEach(s => {
-      s.el.classList.remove('open', 'closing');
+      clearSatTimers(s);
+      s.el.classList.remove('open', 'closing', 'switching-out');
+      s._switchFade = 0;
+      s._switchInAt = -9;
+      s._openAt = -9;
+      s._closeAt = -9;
       s.face.inert = false;
       s.bd.inert = true;
       s.face.setAttribute('aria-expanded', 'false');
       s.fz = false;
       s.bd.style.transform = '';
-      const sc = s.bd.querySelector('.sc');
-      if (sc) sc.scrollTop = 0;
+      if (s.scEl) {
+        s.scEl.scrollTop = 0;
+        s.scEl.classList.remove('has-more');
+        s._lastScMore = false;
+      }
       const g = layout(s),
         st = s.el.style;
       s.ready = true;
@@ -3141,21 +3559,29 @@ function boot_you(core, PG) {
       st.height = s._h;
       st.borderRadius = s._br;
       st.zIndex = '1';
+      st.setProperty('--orb-d', REST[s.i][2] + 'px');
       if (isMob) {
-        s.dockBox = false;
+        exitChamberBox(s);
         s.op = 1;
         s.faceOp = 1;
         s.ttOp = 1;
         s.fsOp = 0.55;
+        s._fOp = '1.000';
+        s._elOp = '';
+        s._rwOp = '1';
+        s._noRing = false;
+        s._svgTr = '';
+        s._ttOpS = '';
+        s._fsOpS = '';
         s._fTr = 'translate3d(-50%,-50%,0)';
-        s.face.style.setProperty('--e', '0.00');
-        s.face.style.setProperty('--m', '0.00');
+        s.face.classList.remove('no-ring');
         s.face.style.transform = 'translate3d(-50%,-50%,0)';
         s.face.style.opacity = '';
-        st.contain = '';
         st.opacity = '';
         st.pointerEvents = '';
         s._glPx = -9;
+        const glRw = s.el._gl && s.el._gl.r && s.el._gl.r.parentElement;
+        if (glRw) glRw.style.opacity = '';
         if (s.ttEl) s.ttEl.style.opacity = '';
         if (s.fsEl) s.fsEl.style.opacity = '';
         if (s.svgEl) s.svgEl.style.transform = '';
@@ -3170,8 +3596,11 @@ function boot_you(core, PG) {
     if (state.W > 0) stage.style.setProperty('--ph', PNH + 'px');
     state.scrollY = 0;
     lsy = 0;
+    state.enterM = null;
+    wasEntering = false;
+    if (state.glints) state.glints.length = 0;
     srDirty = true;
-    syncStageRects();
+    if (!PG.classList.contains('entering')) syncStageRects();
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('you');
     state.scene.drawSky(state.now);
     state.scene.drawAv(state.now, 0);
@@ -3180,6 +3609,7 @@ function boot_you(core, PG) {
   }
 
   function scrubLock() {
+    licCache = null;
     closeLicenses();
     DB.records = [];
     customSeed = null;
@@ -3216,18 +3646,16 @@ function boot_you(core, PG) {
     size,
     cacheInk,
     setSY: v => {
-      const prev = state.scrollY;
       state.scrollY = v;
       if (!srDirty && state.sr) {
-        const dy = prev - v;
-        if (dy) {
-          shiftRect(state.sr, dy);
-          for (let i = 0; i < otherRects.length; i++) shiftRect(otherRects[i].r, dy);
-        }
+        applyScrollRect(state.sr, v);
+        for (let i = 0; i < otherRects.length; i++) applyScrollRect(otherRects[i].r, v);
       } else {
         srDirty = true;
       }
     },
+    prepareEnter,
+    afterEnter,
     wave,
     resetView,
     refresh

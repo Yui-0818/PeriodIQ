@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner_zh.png" alt="PeriodIQ v4.1.1 Banner" width="100%" />
+<img src="assets/banner_zh.png" alt="PeriodIQ v4.1.2 Banner" width="100%" />
 
 <br />
 
@@ -9,9 +9,9 @@
 **私密、离线、全库加密。**
 一款面向 **Android** 与 **Windows** 的本地优先、零联网经期节律时计与双体制预测工具。
 
-[![Release](https://img.shields.io/badge/版本-v4.1.1-111111)](#下载与校验)
-[![Android](https://img.shields.io/badge/Android-4.1.1%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#下载与校验)
-[![Windows](https://img.shields.io/badge/Windows-4.1.1%20(x64)-0078D6?logo=windows&logoColor=white)](#下载与校验)
+[![Release](https://img.shields.io/badge/版本-v4.1.2-111111)](#下载与校验)
+[![Android](https://img.shields.io/badge/Android-4.1.2%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#下载与校验)
+[![Windows](https://img.shields.io/badge/Windows-4.1.2%20(x64)-0078D6?logo=windows&logoColor=white)](#下载与校验)
 [![Encryption](https://img.shields.io/badge/加密-SQLCipher%20v4%20(sqlite3mc)-0F766E)](#安全与架构)
 [![Network](https://img.shields.io/badge/网络-零%20INTERNET%20权限-18181B)](PRIVACY.md)
 [![License](https://img.shields.io/badge/协议-PolyForm%20Noncommercial%201.0.0-E11D48)](LICENSE)
@@ -25,7 +25,7 @@
 ## 界面预览
 
 <div align="center">
-  <img src="assets/demo_zh.gif" alt="PeriodIQ v4.1.1 升级亮点演示" width="820" />
+  <img src="assets/demo_zh.gif" alt="PeriodIQ v4.1.2 升级亮点演示" width="820" />
 </div>
 
 ### Android 端
@@ -62,9 +62,9 @@
 
 ## 为什么选择 PeriodIQ？
 
-市面上绝大多数经期工具将最私密的健康记录上传至云端服务器，夹带广告或行为追踪，并要求强制登录。**PeriodIQ v4.1.1 从底层架构确保你的数据始终加密留在自己的设备上，彻底脱离网络。**
+市面上绝大多数经期工具将最私密的健康记录上传至云端服务器，夹带广告或行为追踪，并要求强制登录。**PeriodIQ v4.1.2 从底层架构确保你的数据始终加密留在自己的设备上，彻底脱离网络。**
 
-| 隐私与安全承诺 | PeriodIQ v4.1.1 | 常见云端经期应用 |
+| 隐私与安全承诺 | PeriodIQ v4.1.2 | 常见云端经期应用 |
 |---|---|---|
 | **存储与加密** | 100% 本机 SQLite，`sqlite3mc` SQLCipher v4 全库加密 + `VaultMeta v2` AAD/HMAC + `Schema v3` 防回滚（`600,000` 次 PBKDF2-HMAC-SHA256） | 远程云端服务器（通常对服务商可见） |
 | **Android 联网权限** | **无**（不声明 `INTERNET`，`usesCleartextTraffic="false"`，`allowBackup="false"`，全域 D2D XML 排除，Privacy Gate v3 核验） | 完整联网与后台同步 |
@@ -97,9 +97,9 @@
 - **安全导入导出与加密快照**：
   - 支持向下兼容 v3 的 JSON/CSV 整包导入导出，内置 `8 MiB` 读前预检与 `G1–G5` 异常门禁。
   - 任何覆写导入前强制写入以当前 Vault DEK 加密的 **AES-256-GCM 快照**（滚动保留最新 **15 份**，磁盘零明文旁路）。
-- **120Hz 硬件光学合成与原生端体验**：
-  - 极简黑白 **星穹·夜 / 昼** 双主题（本地打包 4 个 `Inter` woff2 子集 + 系统原生 CJK 无衬线回退），真硬件 `backdrop-filter` 液态玻璃、刻度标尺、行星系设置与三段引力波转场；页面隐藏/锁屏时立即暂停 `rAF` 并注销体感传感器。
-  - **Android 端**：零存储权限 SAF 导入导出与单 URI 只读分享、三级降级体感微视差、三层无打扰防窥护盾（API 33+ `setRecentsScreenshotEnabled(false)` + `onPause` 纯黑白遮罩 + API 26–32 动态 `FLAG_SECURE`，保留用户手动截屏）、全域 D2D 备份阻断、`AndroidKeyStore` 独立加密中性离线提醒槽位（`slots.enc` + `AlarmManager.setAndAllowWhileIdle` + 四广播重挂）、R8 压缩、`--split-per-abi` 分架构瘦身、v2+v3 签名与 Android 15 **16KB 页对齐**。
+- **60/120Hz 硬件光学合成、舒缓星轨节律与原生端体验**：
+  - 极简黑白 **星穹·夜 / 昼** 双主题（本地打包 4 个 `Inter` woff2 子集 + 系统原生 CJK 无衬线回退），真硬件 `backdrop-filter` 液态玻璃、刻度标尺、行星系设置（**零透明奇点交接**）、单布局 GPU FLIP 卡片与锁步 44% 光学回中、对称**舒缓星轨节律（`660–780ms`）**及三段引力波转场，兼顾 4GB–6GB 运存手机 `>=60fps` 稳定流畅度与旗舰/桌面端 `120Hz` 丝滑体验；页面隐藏/锁屏时立即暂停 `rAF` 并注销体感传感器。
+  - **Android 端**：零存储权限 SAF 导入导出与单 URI 只读分享、冷启动确定性握手体感微视差（`window.syncTiltPort` + 三级传感器降级 + 余弦预热防跳变单点滤波）、三层无打扰防窥护盾（API 33+ `setRecentsScreenshotEnabled(false)` + `onPause` 纯黑白遮罩 + API 26–32 动态 `FLAG_SECURE`，保留用户手动截屏）、全域 D2D 备份阻断、`AndroidKeyStore` 独立加密中性离线提醒槽位（`slots.enc` + `AlarmManager.setAndAllowWhileIdle` + 四广播重挂）、R8 压缩、`--split-per-abi` 分架构瘦身、v2+v3 签名与 Android 15 **16KB 页对齐**。
   - **Windows 端**：原生 Win32/DWM 无边框八向自由缩放纯黑白壳（零系统白线）、WebView2 **InPrivate** 离线隔离、PE `/guard:cf` 控制流防护、单实例保护、`Shell_NotifyIconW` 系统托盘常驻（`exit` / `tray` 二态关闭策略）与睡眠唤醒重算的进程内中性离线提醒。
 - **三语即时切换（`简体中文` / `English` / `Español`）**：
   - 支持运行期热切换，并内置 6 重自动化 i18n 门禁（键集一致、占位符一致、E 层品牌词锁定、中文混排空格规范、去两性化禁词拦截及领域错误码全覆盖）。
@@ -112,12 +112,12 @@
 
 | 平台 | 版本 | 成品文件 | 系统要求 |
 |---|---|---|---|
-| **Android（armeabi-v7a）** | `4.1.1`（`versionCode 1042`） | `app-armeabi-v7a-release.apk` | Android 8.0+（API 26+），32 位 ARM |
-| **Android（arm64-v8a）** | `4.1.1`（`versionCode 2042`） | `app-arm64-v8a-release.apk` | Android 8.0+（API 26+），64 位 ARM（推荐） |
-| **Android（x86_64）** | `4.1.1`（`versionCode 4042`） | `app-x86_64-release.apk` | Android 8.0+（API 26+），x86_64 / 模拟器 |
-| **Windows（x64 绿色包）** | `4.1.1` | `PeriodIQ-v4.1.1-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 运行库 |
+| **Android（armeabi-v7a）** | `4.1.2`（`versionCode 1043`） | `app-armeabi-v7a-release.apk` | Android 8.0+（API 26+），32 位 ARM |
+| **Android（arm64-v8a）** | `4.1.2`（`versionCode 2043`） | `app-arm64-v8a-release.apk` | Android 8.0+（API 26+），64 位 ARM（推荐） |
+| **Android（x86_64）** | `4.1.2`（`versionCode 4043`） | `app-x86_64-release.apk` | Android 8.0+（API 26+），x86_64 / 模拟器 |
+| **Windows（x64 绿色包）** | `4.1.2` | `PeriodIQ-v4.1.2-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 运行库 |
 
-> Android 分架构 APK 的 `versionCode` 遵循 `abiBase + pubspecBuildNumber`（`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64；例如 `v4.1.0+41` 为 `1041` / `2041` / `4041`，`v4.1.1+42` 为 `1042` / `2042` / `4042`）。
+> Android 分架构 APK 的 `versionCode` 遵循 `abiBase + pubspecBuildNumber`（`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64；例如 `v4.1.1+42` 为 `1042` / `2042` / `4042`，`v4.1.2+43` 为 `1043` / `2043` / `4043`）。
 
 ### 完整性校验
 
@@ -125,7 +125,7 @@
 
 ```powershell
 # Windows（PowerShell）
-Get-FileHash .\PeriodIQ-v4.1.1-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\PeriodIQ-v4.1.2-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash

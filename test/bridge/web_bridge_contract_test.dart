@@ -649,7 +649,7 @@ void main() {
       expect(motionJs, contains('const DEF_OPEN_POP_SHELL = 680;'));
       expect(motionJs, contains('const DEF_OPEN_CARD_MOB = 800;'));
       final String appJs = readRepoFile('web_frontend/js/core/app.js');
-      expect(appJs, contains('mob ? 660 : 820'));
+      expect(appJs, contains('mob ? 780 : 880'));
       expect(appJs, contains("getElementById('tilt-info-pop')"));
       expect(appJs, contains("getElementById('tilt-info-btn')"));
 

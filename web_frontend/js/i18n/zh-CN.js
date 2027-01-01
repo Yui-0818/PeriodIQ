@@ -475,7 +475,8 @@ const I18N_ZH_CN = {
   'hist.rhythmCanvas': '经期体感声谱，每次经期的逐日流量与痛感标记',
   'hist.rhythmNoRec': '暂无经期记录',
   'hist.rhythmNone': '记录一次经期后即可查看体感声谱',
-  'hist.rhythmCap': '{p} · {r}',
+  'hist.rhythmCap': '最近{p} · {r}',
+  'hist.rhythmCapSingle': '{p} · {r}',
   'hist.wPeriodCnt.one': '{n}次经期',
   'hist.wPeriodCnt.other': '{n}次经期',
   'hist.rhythmAvgTag': '均期{n}天',
@@ -484,10 +485,10 @@ const I18N_ZH_CN = {
   'hist.rhythmFlowNone': '当日未记录流量',
   'hist.rhythmPain': '{a}/{b} 次有痛感',
   'hist.rhythmNoPain': '无痛感',
-  'hist.rhythmActive': '{a}/{b} 次仍在进行',
+  'hist.rhythmActive': '{a}/{b} 次持续至此日',
   'hist.rhythmDrag1': '横向滑动 · 点按日期跳转',
   'hist.rhythmDragN': '横向滑动对比{n}次经期 · 点按日期跳转',
-  'hist.rhythmAria': '经期体感声谱，共{n}次经期：{list}',
+  'hist.rhythmAria': '经期体感声谱，最近{n}次经期：{list}',
   'hist.anomalousGap': '超常间隔（不计入均值）',
 
   // ---- ins

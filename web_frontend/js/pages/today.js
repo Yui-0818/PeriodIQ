@@ -57,6 +57,7 @@ function boot_today(core, PG) {
     px = 0.5,
     py = 0.35,
     lastMove = -9,
+    idleMix = 0,
     last = 0,
     _mc = '',
     _mo = '',
@@ -131,12 +132,17 @@ function boot_today(core, PG) {
             o.remove();
           }
         },
-        du = young ? 180 : 680;
+        du = isMob ? (young ? 220 : 520) : young ? 180 : 680;
       o.animate(
-        [
-          { transform: 'none', opacity: 1, filter: 'blur(0)' },
-          { transform: `translateY(${-dir * 38}%) scale(.9)`, opacity: 0, filter: 'blur(9px)' }
-        ],
+        isMob
+          ? [
+              { transform: 'none', opacity: 1 },
+              { transform: `translate3d(0,${-dir * 26}%,0) scale(.96)`, opacity: 0 }
+            ]
+          : [
+              { transform: 'none', opacity: 1, filter: 'blur(0)' },
+              { transform: `translateY(${-dir * 38}%) scale(.9)`, opacity: 0, filter: 'blur(9px)' }
+            ],
         { duration: du, easing: 'cubic-bezier(.5,0,.2,1)', fill: 'forwards' }
       ).onfinish = kill;
       setTimeout(kill, du + 120);
@@ -144,11 +150,16 @@ function boot_today(core, PG) {
     el.append(n);
     if (had && !reduce) {
       n.animate(
-        [
-          { transform: `translateY(${dir * 38}%) scale(1.1)`, opacity: 0, filter: 'blur(12px)' },
-          { transform: 'none', opacity: 1, filter: 'blur(0)' }
-        ],
-        { duration: 1000, easing: 'cubic-bezier(.2,.9,.1,1)' }
+        isMob
+          ? [
+              { transform: `translate3d(0,${dir * 26}%,0) scale(1.04)`, opacity: 0 },
+              { transform: 'none', opacity: 1 }
+            ]
+          : [
+              { transform: `translateY(${dir * 38}%) scale(1.1)`, opacity: 0, filter: 'blur(12px)' },
+              { transform: 'none', opacity: 1, filter: 'blur(0)' }
+            ],
+        { duration: isMob ? 780 : 1000, easing: isMob ? 'cubic-bezier(.22,.61,.36,1)' : 'cubic-bezier(.2,.9,.1,1)' }
       );
     }
   }
@@ -750,10 +761,16 @@ function boot_today(core, PG) {
       sky.width = sw;
       sky.height = sh;
     }
-    const r = stage.getBoundingClientRect();
-    state.sr = r;
-    state.W = r.width;
-    state.H = r.height;
+    const inTrans = PG.classList.contains('entering') || !!(perf && perf.isTransitioning && perf.isTransitioning());
+    if (inTrans) {
+      state.W = stage.offsetWidth || state.W || state.SW;
+      state.H = stage.offsetHeight || state.H || 340;
+    } else {
+      const r = stage.getBoundingClientRect();
+      state.sr = cpRect(r);
+      state.W = r.width;
+      state.H = r.height;
+    }
     const bw = Math.round(state.W * state.dpr),
       bh = Math.round(state.H * state.dpr);
     for (const c of [B, F]) {
@@ -769,7 +786,7 @@ function boot_today(core, PG) {
 
   function loop(ts) {
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
-    const inTrans = !!(perf && perf.isTransitioning && perf.isTransitioning());
+    const inTrans = PG.classList.contains('entering') || !!(perf && perf.isTransitioning && perf.isTransitioning());
     const t = ts / 1000;
     const dt_ = Math.min(0.05, t - last || 0.016);
     last = t;
@@ -789,13 +806,30 @@ function boot_today(core, PG) {
     state.warp = Math.max(0, state.warp - dt_ * 1.7);
     state.pulse = Math.max(0, state.pulse - dt_ * 1.4);
     state.intro = reduce ? 1 : state.intro + dt_ * 0.55;
-    if (t - lastMove > 2.5 && !reduce) {
-      px = 0.5 + 0.3 * Math.sin(t * 0.35);
-      py = 0.4 + 0.25 * Math.cos(t * 0.27);
+    if (!isMob) {
+      if (t - lastMove > 2.5 && !reduce) {
+        px = 0.5 + 0.3 * Math.sin(t * 0.35);
+        py = 0.4 + 0.25 * Math.cos(t * 0.27);
+      }
+      const pEase = 1 - Math.exp(-dt_ * 9.5);
+      state.spx += (px - state.spx) * pEase;
+      state.spy += (py - state.spy) * pEase;
+    } else if (reduce) {
+      idleMix = 0;
+      state.spx = 0.5;
+      state.spy = 0.5;
+    } else {
+      idleMix = t - lastMove > 3.2 ? Math.min(1, idleMix + dt_ / 2.4) : Math.max(0, idleMix - dt_ / 0.45);
+      const wIdle = idleMix * idleMix * (3 - 2 * idleMix);
+      const ix = 0.5 + 0.22 * Math.sin(t * 0.35),
+        iy = 0.5 + 0.18 * Math.cos(t * 0.27);
+      const tx = px + (ix - px) * wIdle,
+        ty = py + (iy - py) * wIdle;
+      const pEase = 1 - Math.exp(-dt_ * 9.0);
+      const maxStep = 2.4 * dt_;
+      state.spx += Math.max(-maxStep, Math.min(maxStep, (tx - state.spx) * pEase));
+      state.spy += Math.max(-maxStep, Math.min(maxStep, (ty - state.spy) * pEase));
     }
-    const pEase = t - lastMove > 2.5 ? 0.07 : 0.11;
-    state.spx += (px - state.spx) * pEase;
-    state.spy += (py - state.spy) * pEase;
     state.cur += (state.sel - state.cur) * (1 - Math.exp(-dt_ * 10));
     for (const k of KEYS) fxS[k] += ((focus == null ? 1 : k == focus ? 1.6 : 0.28) - fxS[k]) * (1 - Math.exp(-dt_ * 8));
     tt = t;
@@ -818,18 +852,18 @@ function boot_today(core, PG) {
       sqS = (1 + Math.min(0.4, Math.abs(v) * 0.1)).toFixed(3);
     if (_mc !== mcS) {
       _mc = mcS;
-      root.style.setProperty('--m', mcS);
+      PG.style.setProperty('--m', mcS);
       const ikS = (1 - mc).toFixed(3);
       uEls.forEach(e => e.style.setProperty('--k', mcS));
       dEls.forEach(e => e.style.setProperty('--k', ikS));
     }
     if (_mo !== moS) {
       _mo = moS;
-      root.style.setProperty('--mo', moS);
+      PG.style.setProperty('--mo', moS);
     }
     if (_sq !== sqS) {
       _sq = sqS;
-      root.style.setProperty('--sq', sqS);
+      PG.style.setProperty('--sq', sqS);
     }
     const gx = state.spx * state.SW,
       gy = state.spy * state.SH;
@@ -1346,8 +1380,17 @@ function boot_today(core, PG) {
   core.on('tilt', e => {
     if (!e || !core.isCur(PGID)) return;
     px = Math.max(0.02, Math.min(0.98, 0.5 + (e.x - 0.5) * 1.45));
-    py = Math.max(0.02, Math.min(0.98, 0.4 + (e.y - 0.5) * 1.45));
+    py = Math.max(0.02, Math.min(0.98, 0.5 + (e.y - 0.5) * 1.45));
     lastMove = last;
+  });
+  core.on('reduce', r => {
+    reduce = !!r;
+    state.reduce = reduce;
+    if (reduce) {
+      idleMix = 0;
+      px = 0.5;
+      py = 0.5;
+    }
   });
 
   function resetView() {
@@ -1400,6 +1443,15 @@ function boot_today(core, PG) {
 
   return {
     size,
+    afterEnter: () => {
+      rectDirty = true;
+      if (!PG.classList.contains('entering')) {
+        state.sr = cpRect(stage.getBoundingClientRect());
+        state.nr = cpRect(nwEl.getBoundingClientRect());
+        glassRects = $$('.glass').map(el => ({ el, r: cpRect(el.getBoundingClientRect()) }));
+        rectDirty = false;
+      }
+    },
     cacheInk,
     setSY: val => {
       const prev = state.scrollY;

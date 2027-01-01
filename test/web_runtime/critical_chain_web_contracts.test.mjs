@@ -1479,3 +1479,233 @@ test('Gate 2C (x): M6 rollover, SEAM2-008 shift, chart/ring guards, CJK tokens, 
   }
   assert.ok(readWeb('css/you.css').includes('#pg-you .lic-sheet'), 'TRD-003 you.css must style #lic-sheet');
 });
+
+// ---------------------------------------------------------------------------
+// (xi) Tilt port cold-boot / x-gated / lock recovery + piq:tilt-ack + mapping
+// ---------------------------------------------------------------------------
+test('Gate 2C (xi): tilt port recovers on unlock, accepts authed x-gated noPassphrase boot with piq:tilt-ack, and maps [-1,1] -> [0.04,0.96]', () => {
+  const h = createHarness();
+  loadCoreStack(h);
+  const events = [];
+  h.eval(`
+    core.on('tilt', e => __onTilt(e));
+    core.register([
+      { id: 'today', factory: () => ({ size(){}, setSY(){}, resetView(){}, refresh(){}, cacheInk(){} }) }
+    ]);
+  `);
+  h.sandbox.__onTilt = e => events.push({ x: e.x, y: e.y });
+
+  // 1) Locked cold boot rejects port and emits no tilt.
+  let lockedClosed = false;
+  let lockedAcked = false;
+  h.sandbox.dispatchEvent({
+    type: 'message',
+    origin: 'https://appassets.androidplatform.net',
+    data: 'piq:tilt-port',
+    ports: [{
+      onmessage: null,
+      start() {},
+      postMessage() { lockedAcked = true; },
+      close() { lockedClosed = true; }
+    }]
+  });
+  assert.equal(lockedClosed, true, 'locked cold boot must close incoming tilt port');
+  assert.equal(lockedAcked, false, 'locked cold boot must not ack tilt port');
+
+  // 2) noPassphrase boot: authed=true while html.x-gated is still set -> port MUST be accepted & acked, samples suppressed while gated.
+  h.eval(`
+    document.documentElement.classList.add('x-gated');
+    applyVaultStatus({ vaultState: 'unlocked', nickname: 'Luna' }, { silent: true });
+  `);
+  let gatedClosed = false;
+  const acks = [];
+  const gatedPort = {
+    onmessage: null,
+    start() {},
+    postMessage(m) { acks.push(m); },
+    close() { gatedClosed = true; }
+  };
+  h.sandbox.dispatchEvent({
+    type: 'message',
+    origin: 'https://appassets.androidplatform.net',
+    data: 'piq:tilt-port',
+    ports: [gatedPort]
+  });
+  assert.equal(gatedClosed, false, 'authed x-gated noPassphrase boot must accept tilt port');
+  assert.deepEqual(acks, ['piq:tilt-ack'], 'accepted tilt port must reply piq:tilt-ack');
+
+  // While x-gated is still set, tilt samples must be dropped.
+  gatedPort.onmessage({ data: '1.0,-1.0' });
+  assert.equal(events.length, 0, 'x-gated must suppress tilt emissions until gate clears');
+
+  // Clear x-gated -> coordinate mapping [-1,1] -> [0.04,0.96] centered at (0.5,0.5).
+  h.eval(`document.documentElement.classList.remove('x-gated');`);
+  events.length = 0;
+  gatedPort.onmessage({ data: '0,0' });
+  gatedPort.onmessage({ data: '-1,-1' });
+  gatedPort.onmessage({ data: '1,1' });
+  assert.equal(events.length, 3, 'unlocked un-gated tilt samples must emit');
+  assert.equal(Number(events[0].x.toFixed(2)), 0.5);
+  assert.equal(Number(events[0].y.toFixed(2)), 0.5);
+  assert.equal(Number(events[1].x.toFixed(2)), 0.04);
+  assert.equal(Number(events[1].y.toFixed(2)), 0.04);
+  assert.equal(Number(events[2].x.toFixed(2)), 0.96);
+  assert.equal(Number(events[2].y.toFixed(2)), 0.96);
+
+  // Lock closes port & resets to center; subsequent unlock accepts a fresh port cleanly.
+  h.sandbox.PIQCore.__onNativeEvent(JSON.stringify({ event: 'vault:locked', payload: { reason: 'manual' } }));
+  assert.equal(gatedClosed, true, 'vault:locked must close active tiltPort');
+  const lastReset = events[events.length - 1];
+  assert.equal(lastReset.x, 0.5);
+  assert.equal(lastReset.y, 0.5);
+
+  h.eval(`applyVaultStatus({ vaultState: 'unlocked', nickname: 'Luna' }, { silent: true });`);
+  let reopenClosed = false;
+  const reopenAcks = [];
+  const reopenPort = {
+    onmessage: null,
+    start() {},
+    postMessage(m) { reopenAcks.push(m); },
+    close() { reopenClosed = true; }
+  };
+  h.sandbox.dispatchEvent({
+    type: 'message',
+    origin: 'https://appassets.androidplatform.net',
+    data: 'piq:tilt-port',
+    ports: [reopenPort]
+  });
+  assert.equal(reopenClosed, false, 're-unlock must accept a fresh tilt port');
+  assert.deepEqual(reopenAcks, ['piq:tilt-ack']);
+  reopenPort.onmessage({ data: '0,0' });
+  assert.equal(Number(events[events.length - 1].x.toFixed(2)), 0.5);
+});
+
+// ---------------------------------------------------------------------------
+// (xii) #lic-sheet animated dismissLicenses() idempotency & instant closeLicenses()
+// ---------------------------------------------------------------------------
+test('Gate 2C (xii): #lic-sheet wires PIQMotion.modal, idempotent dismissLicenses(), instant zero-arg closeLicenses(), and radial scrim without fullscreen blur', () => {
+  const youSrc = readWeb('js/pages/you.js');
+  const youCss = readWeb('css/you.css');
+
+  assert.ok(youSrc.includes('PIQMotion.modal('), 'you.js must animate #lic-sheet with PIQMotion.modal()');
+  const closeIdx = youSrc.indexOf('function closeLicenses()');
+  const dismissIdx = youSrc.indexOf('function dismissLicenses()');
+  assert.ok(closeIdx > -1 && dismissIdx > -1, 'you.js must define both zero-arg closeLicenses() and dismissLicenses()');
+  const closeBody = youSrc.slice(closeIdx, dismissIdx);
+  assert.ok(closeBody.includes('durClose: 0'), 'closeLicenses() must cancel/close synchronously via durClose: 0');
+  const dismissBody = youSrc.slice(dismissIdx, youSrc.indexOf('function openLicenses()'));
+  assert.ok(dismissBody.includes('if (!licOpen) return;'), 'dismissLicenses() must be idempotent when already closing/closed');
+  assert.ok(dismissBody.includes('licReqTok++;'), 'dismissLicenses() must invalidate in-flight app.licenses responses');
+
+  const licSheetMatch = /#pg-you\s+\.lic-sheet\s*\{([^}]*)\}/.exec(youCss);
+  assert.ok(licSheetMatch, '#pg-you .lic-sheet rule must exist');
+  assert.ok(!/backdrop-filter\s*:/.test(licSheetMatch[1]), '#lic-sheet backdrop must not apply fullscreen backdrop-filter blur');
+  assert.ok(licSheetMatch[1].includes('radial-gradient'), '#lic-sheet backdrop must use cosmic radial-gradient scrim');
+  assert.ok(licSheetMatch[1].includes('var(--sai-top)'), '#lic-sheet must use var(--sai-top) instead of raw env(safe-area-inset-*)');
+});
+
+// ---------------------------------------------------------------------------
+// (xiii) History doc-space syncRects()/setSY(), o.first real dates & V4-I03 isolation
+// ---------------------------------------------------------------------------
+test('Gate 2C (xiii): history.js eliminates setSY phantom shift, keeps o.first real dates, and isolates ongoing cycles per V4-I03', () => {
+  const h = createHarness();
+  loadCoreStack(h);
+  const histRows = h.eval(`
+    CYC.length = 0;
+    CYC.push(
+      { id: 1, s: toN(2026, 3, 28), e: toN(2026, 4, 3), disruptorFlags: 0 },
+      { id: 2, s: toN(2026, 4, 31), e: toN(2026, 5, 6), disruptorFlags: 0 }
+    );
+    recompute();
+    hist().map(r => ({ first: r.first, dn: r.dn, eb: r.eb, per: r.per }));
+  `);
+  const origin = histRows.find(r => r.first);
+  assert.ok(origin, 'oldest cycle must have first: true');
+  assert.equal(origin.dn, '28', 'state.js must preserve real day-of-month on o.first');
+  assert.ok(origin.eb.includes('28') && origin.eb.includes('·'), 'state.js must preserve full date & weekday on o.first');
+
+  const histSrc = readWeb('js/pages/history.js');
+  const setSyMatch = /setSY:\s*v\s*=>\s*\{([\s\S]*?)\n\s*\},/.exec(histSrc);
+  assert.ok(setSyMatch, 'history.js must export setSY');
+  assert.ok(!setSyMatch[1].includes('shiftRect'), 'setSY must not mutate cached rects with incremental dy = prev - v shift');
+  assert.ok(!setSyMatch[1].includes('prev - v'), 'setSY must not compute phantom prev - v delta');
+  assert.ok(histSrc.includes('cpDocRect(') && histSrc.includes('docTop - scrollY'), 'history.js must store docTop and derive viewport coords as docTop - scrollY');
+  assert.ok(!histSrc.includes('o.first && !logged(o)'), 'history.js must not suppress o.first period days when !logged(o)');
+  assert.ok(histSrc.includes('const closedDur = DUR.filter((_, idx) => !IS_ONG[idx]);'), 'history.js must exclude ongoing cycles from closed duration stats (V4-I03)');
+  assert.ok(histSrc.includes('AVP = closedDur.length ?'), 'history.js must compute AVP strictly over displayed closed periods');
+
+  // Verify boot_hist() executes multiple loop() frames with zero uncaught errors (e.g. undeclared isShell).
+  const rafQueue = [];
+  const mkCtx = () => new Proxy({}, {
+    get: (_t, prop) => {
+      if (prop === 'measureText') return () => ({ width: 24 });
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => ({ addColorStop() {} });
+      return () => {};
+    }
+  });
+  const mkEl = (tag = 'div') => {
+    const cls = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      style: { setProperty() {}, removeProperty() {} },
+      dataset: {},
+      children: [],
+      childNodes: [],
+      classList: {
+        add: (...k) => k.forEach(x => cls.add(x)),
+        remove: (...k) => k.forEach(x => cls.delete(x)),
+        toggle: (x, f) => (f === undefined ? (cls.has(x) ? (cls.delete(x), false) : (cls.add(x), true)) : (f ? cls.add(x) : cls.delete(x), !!f)),
+        contains: x => cls.has(x)
+      },
+      append() {},
+      appendChild(c) { return c; },
+      remove() {},
+      addEventListener() {},
+      removeEventListener() {},
+      setAttribute() {},
+      removeAttribute() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 390, bottom: 200, width: 390, height: 200 }),
+      querySelector: () => mkEl(),
+      querySelectorAll: () => [],
+      getContext: () => mkCtx(),
+      closest: () => null,
+      cloneNode: () => mkEl(),
+      clientWidth: 390,
+      clientHeight: 200,
+      offsetWidth: 390,
+      offsetHeight: 200,
+      width: 390,
+      height: 200,
+      textContent: '',
+      innerHTML: ''
+    };
+    return el;
+  };
+  h.ctx.PIQStarAtlas = { sync() {}, ik: (_ink, a) => `rgba(255,255,255,${a})`, drawGlow() {}, drawDotFast() {}, drawFlareFast() {} };
+  h.ctx.boot_hist = undefined;
+  h.load('js/pages/history.js');
+  const histCore = {
+    m: h.eval('core.m'),
+    i18n: h.eval('core.i18n'),
+    hist: h.eval('hist'),
+    stats: () => ({}),
+    dm: () => mkEl('svg'),
+    dummy: () => mkEl(),
+    isCur: () => true,
+    raf: (_id, cb) => { rafQueue.push(cb); return rafQueue.length; },
+    on() {},
+    buzz() {},
+    glassLight() {},
+    glassLightPrime() {},
+    canvasFont: (w, s, f) => `${w} ${s}px ${f}`,
+    registerLockScrub() {}
+  };
+  const pgHist = mkEl('section');
+  h.ctx.boot_hist(histCore, pgHist);
+  assert.ok(rafQueue.length > 0, 'boot_hist must schedule initial rAF loop');
+  for (let frame = 1; frame <= 2; frame++) {
+    const cb = rafQueue.shift();
+    assert.ok(typeof cb === 'function', `expected rAF callback for frame ${frame}`);
+    cb(frame * 16.67);
+  }
+});
