@@ -475,7 +475,8 @@ const I18N_EN = {
   'hist.rhythmCanvas': 'Period rhythm, daily flow and pain across recent periods',
   'hist.rhythmNoRec': 'No period records yet',
   'hist.rhythmNone': 'Log a period to compare daily rhythm',
-  'hist.rhythmCap': '{p} · {r}',
+  'hist.rhythmCap': 'Last {p} · {r}',
+  'hist.rhythmCapSingle': '{p} · {r}',
   'hist.wPeriodCnt.one': '{n} period',
   'hist.wPeriodCnt.other': '{n} periods',
   'hist.rhythmAvgTag': 'AVG {n}D',
@@ -484,10 +485,10 @@ const I18N_EN = {
   'hist.rhythmFlowNone': 'No flow logged',
   'hist.rhythmPain': 'Pain in {a}/{b}',
   'hist.rhythmNoPain': 'No pain',
-  'hist.rhythmActive': '{a}/{b} active',
+  'hist.rhythmActive': '{a}/{b} reached this day',
   'hist.rhythmDrag1': 'Swipe to inspect · tap a date to jump',
   'hist.rhythmDragN': 'Swipe across {n} periods · tap a date to jump',
-  'hist.rhythmAria': 'Period rhythm across {n} periods: {list}',
+  'hist.rhythmAria': 'Period rhythm across the last {n} periods: {list}',
   'hist.anomalousGap': 'Out-of-range interval (excluded from averages)',
 
   // ---- ins

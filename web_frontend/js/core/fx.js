@@ -402,9 +402,7 @@ const ensureGl = el => {
 };
 const glassLightPrime = function glassLightPrime(el) {
   if (!el || !glMob()) return;
-  if (el.classList && el.classList.contains('chip')) return;
-  syncGlSprites();
-  ensureGl(el);
+  return;
 };
 const glassLight = function glassLight(el, px, py, ang, w, h) {
   if (!el) return;
@@ -414,46 +412,7 @@ const glassLight = function glassLight(el, px, py, ang, w, h) {
     el.style.setProperty('--ang', ang.toFixed(0) + 'deg');
     return;
   }
-  if (el.classList && el.classList.contains('chip')) return;
-  if (
-    typeof PIQPerf !== 'undefined' &&
-    (PIQPerf.isTransitioning() || (PIQPerf.isExpanding && PIQPerf.isExpanding()))
-  ) {
-    return;
-  }
-  syncGlSprites();
-  const g = ensureGl(el);
-  let dChg = false;
-  if (w && h) {
-    const need = Math.ceil(Math.hypot(w, h)) + 16;
-    if (need > g.d) {
-      g.d = need;
-      dChg = true;
-    }
-  }
-  const hasPos = isFinite(px) && isFinite(py),
-    hasAng = isFinite(ang),
-    posNaN = isNaN(g.px) || isNaN(g.py),
-    angNaN = isNaN(g.ang),
-    dpx = hasPos && !posNaN ? Math.abs(px - g.px) : 0,
-    dpy = hasPos && !posNaN ? Math.abs(py - g.py) : 0,
-    dang = hasAng && !angNaN ? Math.abs(ang - g.ang) : 0,
-    bigMove = (hasPos && posNaN) || (hasAng && angNaN) || dChg || dpx > 6 || dpy > 6 || dang > 4,
-    now = performance.now();
-  if (!bigMove && now - g.lastT < 32) return;
-  let wrote = false;
-  if (hasPos && (posNaN || dpx >= 1.2 || dpy >= 1.2)) {
-    g.px = px;
-    g.py = py;
-    g.s.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0) scale(4.0625)`;
-    wrote = true;
-  }
-  if (hasAng && (dChg || angNaN || dang >= 0.8)) {
-    g.ang = ang;
-    g.r.style.transform = `scale(${(g.d / 128).toFixed(3)}) rotate(${ang.toFixed(1)}deg)`;
-    wrote = true;
-  }
-  if (wrote) g.lastT = now;
+  return;
 };
 
 const glassLightReset = function glassLightReset(el) {

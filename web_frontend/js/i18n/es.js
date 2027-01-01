@@ -475,7 +475,8 @@ const I18N_ES = {
   'hist.rhythmCanvas': 'Ritmo menstrual, flujo diario y dolor en los períodos recientes',
   'hist.rhythmNoRec': 'Aún no hay registros',
   'hist.rhythmNone': 'Registra un período para comparar el ritmo',
-  'hist.rhythmCap': '{p} · {r}',
+  'hist.rhythmCap': 'Últimos {p} · {r}',
+  'hist.rhythmCapSingle': '{p} · {r}',
   'hist.wPeriodCnt.one': '{n} período',
   'hist.wPeriodCnt.other': '{n} períodos',
   'hist.rhythmAvgTag': 'PROM {n}D',
@@ -484,10 +485,10 @@ const I18N_ES = {
   'hist.rhythmFlowNone': 'Sin flujo registrado',
   'hist.rhythmPain': 'Dolor en {a}/{b}',
   'hist.rhythmNoPain': 'Sin dolor',
-  'hist.rhythmActive': '{a}/{b} activos',
+  'hist.rhythmActive': '{a}/{b} llegaron a este día',
   'hist.rhythmDrag1': 'Desliza para ver · toca una fecha',
   'hist.rhythmDragN': 'Desliza entre {n} períodos · toca una fecha',
-  'hist.rhythmAria': 'Ritmo menstrual en {n} períodos: {list}',
+  'hist.rhythmAria': 'Ritmo menstrual en los últimos {n} períodos: {list}',
   'hist.anomalousGap': 'Intervalo atípico (excluido de la media)',
 
   // ---- ins

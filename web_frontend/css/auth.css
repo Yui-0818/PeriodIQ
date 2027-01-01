@@ -73,6 +73,7 @@ html.x-gated :is(#dock,#app){visibility:hidden;pointer-events:none}
 #pg-auth #auth-sub{margin:12px auto 0;max-width:31ch;min-height:2.9em;font-size:14px;font-weight:var(--fw-med);line-height:1.45;opacity:.62}
 #pg-auth #auth-form,#pg-auth .x-form{display:contents}
 #pg-auth.x-on .eb,#pg-auth.x-on #auth-title,#pg-auth.x-on #auth-sub{animation:x-blur .9s var(--e) .4s backwards}
+body:not(.piq-shell) #pg-auth.x-on .eb,body:not(.piq-shell) #pg-auth.x-on #auth-title,body:not(.piq-shell) #pg-auth.x-on #auth-sub{animation:x-blur-mob .9s var(--e) .4s backwards}
 
 /* ---------- fields: label on a hairline, the focus bar draws in from the left */
 #pg-auth .x-row{order:1;position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;margin-top:8px;padding-top:12px;padding-bottom:8px;text-align:left}
@@ -124,6 +125,7 @@ html.x-gated :is(#dock,#app){visibility:hidden;pointer-events:none}
 @keyframes x-gone{to{opacity:0}}
 @keyframes x-pop{from{scale:.62;opacity:0}}
 @keyframes x-blur{from{opacity:0;filter:blur(8px)}}
+@keyframes x-blur-mob{from{opacity:0;transform:translate3d(0,8px,0)}}
 @keyframes x-draw{from{opacity:0;clip-path:inset(0 100% 0 0)}to{opacity:1;clip-path:inset(0 0 0 0)}}
 @media(prefers-reduced-motion:reduce){#pg-auth,#pg-auth *,#pg-auth *::before,#pg-auth *::after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-delay:0s!important}}
 

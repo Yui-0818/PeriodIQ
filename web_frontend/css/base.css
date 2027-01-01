@@ -48,9 +48,12 @@ html.lens body.piq-shell .glass{backdrop-filter:url(#lens) blur(4px) saturate(1.
 .glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(260px circle at var(--px,30%) var(--py,0),rgba(var(--hl),.26),transparent 62%),linear-gradient(180deg,rgba(var(--hl),.11),transparent 26%),var(--grain);background-size:auto,auto,64px 64px}
 .glass::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;background:conic-gradient(from var(--ang,0deg),rgba(var(--ink),.95),rgba(var(--ink),0) 20%,rgba(var(--ink),.34) 50%,rgba(var(--ink),0) 70%,rgba(var(--ink),.95));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
 .glass>*{position:relative}
-body:not(.piq-shell) .glass{isolation:isolate;box-shadow:inset 0 2px 2px -1px rgba(var(--hl),.88),inset 0 0 0 1px rgba(var(--hl),.16),0 0 0 .5px rgba(var(--ink),.28),0 20px 38px -22px rgba(var(--sh),var(--ds));-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);background:linear-gradient(rgba(var(--bg),.07),rgba(var(--bg),.07)),linear-gradient(155deg,rgba(var(--ink),calc(var(--gl) + .045)),rgba(var(--ink),calc(var(--gl) + .008)) 42%,rgba(var(--ink),var(--gl)) 72%,rgba(var(--ink),calc(var(--gl) + .028)))}
+body:not(.piq-shell) .glass{isolation:isolate;box-shadow:inset 0 0 0 1px rgba(var(--hl),.16),inset 0 1.5px 0 rgba(var(--hl),.58),inset 0 -1.5px 0 rgba(var(--ink),.28),0 0 0 .5px rgba(var(--ink),.28);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);background:linear-gradient(rgba(var(--bg),.09),rgba(var(--bg),.09)),linear-gradient(155deg,rgba(var(--ink),calc(var(--gl) + .045)),rgba(var(--ink),calc(var(--gl) + .008)) 42%,rgba(var(--ink),var(--gl)) 72%,rgba(var(--ink),calc(var(--gl) + .028)))}
+body:not(.piq-shell) .sat:is(.open,.closing).glass{background:linear-gradient(rgba(var(--bg),.40),rgba(var(--bg),.40)),linear-gradient(155deg,rgba(var(--ink),calc(var(--gl) + .045)),rgba(var(--ink),calc(var(--gl) + .008)) 42%,rgba(var(--ink),var(--gl)) 72%,rgba(var(--ink),calc(var(--gl) + .028)));-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+html:is([data-theme="astral_day"],[data-theme="light"]) body:not(.piq-shell) .sat:is(.open,.closing).glass{background:linear-gradient(rgba(var(--bg),.56),rgba(var(--bg),.56)),linear-gradient(155deg,rgba(var(--ink),calc(var(--gl) + .045)),rgba(var(--ink),calc(var(--gl) + .008)) 42%,rgba(var(--ink),var(--gl)) 72%,rgba(var(--ink),calc(var(--gl) + .028)))}
 body:not(.piq-shell) .glass::before{background:linear-gradient(180deg,rgba(var(--hl),.11),transparent 26%),var(--grain);background-size:auto,64px 64px}
-body:not(.piq-shell) .glass.gl-gpu::after{display:none}
+body:not(.piq-shell) .glass::after{display:none}
+html:is([data-theme="astral_day"],[data-theme="light"]) body:not(.piq-shell) .glass{box-shadow:inset 0 0 0 1px rgba(var(--ink),.08),inset 0 1.5px 0 rgba(var(--hl),.75),inset 0 -1.5px 0 rgba(var(--ink),.16),0 0 0 .5px rgba(var(--ink),.24)}
 body:not(.piq-shell).busy .page.leaving .glass{-webkit-backdrop-filter:none;backdrop-filter:none}
 body:not(.piq-shell).busy .page.leaving .gl-sw,body:not(.piq-shell).busy .page.leaving .gl-rw{visibility:hidden}
 body:not(.piq-shell).busy .gl-s,body:not(.piq-shell).busy .gl-r{will-change:auto}
@@ -62,7 +65,7 @@ html,body{margin:0;background:rgb(var(--bg));color:rgb(var(--ink));font:var(--fw
 body.piq-shell:lang(zh){--fw-med:400;--fw-semi:400;--fw-bold:700;--fw-heavy:700;font-weight:400}
 body.piq-shell:lang(zh) :is(b,strong,h1,h2,h3,h4,h5,h6,th,.tb){font-weight:var(--fw-bold)}
 body:not(.piq-shell)::before{content:"";position:fixed;top:0;left:0;right:0;height:calc(var(--sai-top) + 10px);z-index:18;pointer-events:none;background:linear-gradient(to bottom,rgba(var(--bg),.72) 0%,rgba(var(--bg),.34) 55%,rgba(var(--bg),0) 100%)}
-.dock{position:fixed;z-index:20;left:50%;transform:translateX(-50%);bottom:max(14px,var(--sai-bottom));width:min(394px,calc(100% - 28px));height:68px;border-radius:34px;display:grid;grid-template-columns:repeat(5,1fr);padding:6px;overflow:hidden;transition:transform .32s var(--e),opacity .26s ease}
+.dock{position:fixed;z-index:20;left:50%;transform:translateX(-50%);bottom:max(14px,var(--sai-bottom));width:min(394px,calc(100% - 28px));height:68px;border-radius:34px;display:grid;grid-template-columns:repeat(5,1fr);padding:6px;overflow:hidden;transition:transform .56s var(--e),opacity .46s ease}
 body.piq-ime .dock{bottom:14px;opacity:0;pointer-events:none;transform:translate(-50%,calc(100% + 48px))}
 body.piq-ime #pg-cal main,body.piq-ime #pg-journal main,body.piq-ime #pg-you main{padding-bottom:calc(20px + var(--sai-bottom) + var(--piq-inset-ime,0px))}
 .tb{border:0;background:none;-webkit-appearance:none;appearance:none;display:grid;justify-items:center;align-items:center;align-content:center;gap:3px;font-weight:700;font-size:10.5px;line-height:1.1;opacity:.5;cursor:pointer;transition:opacity .54s;min-height:48px;min-width:0;padding:0 2px;text-shadow:0 0 14px rgba(var(--bg),.55)}
@@ -99,9 +102,10 @@ html.lens body.piq-shell :is(.piq-callout,.ppg-info-pop)::before,body:not(.piq-s
 .piq-disc-grid>*{min-height:0;overflow:hidden}
 .piq-disc-grid[hidden]{display:none!important}
 /* ---- Strict Monochrome PPG Capture Sheet (var(--ink), var(--bg), var(--hl), var(--sh) only) ---- */
-body.ppg-open{overflow:hidden}
-#pg-today .pgi,#dock{transition:opacity 720ms cubic-bezier(.22,1,.36,1)}
+body.ppg-open,body.lic-open{overflow:hidden}
+#pg-today .pgi,#pg-you .pgi,#dock{transition:opacity 720ms cubic-bezier(.22,1,.36,1)}
 body.ppg-open #pg-today .pgi,body.ppg-open #dock{opacity:.04;pointer-events:none}
+body.lic-open #pg-you .pgi,body.lic-open #dock{opacity:.04;pointer-events:none}
 #ppg-sheet{position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:max(20px,var(--sai-top)) 18px max(24px,var(--sai-bottom));background:radial-gradient(circle at 50% 48%,rgba(var(--bg),.56) 0%,rgba(var(--bg),.34) 54%,rgba(var(--bg),.18) 100%);opacity:0;transition:opacity 840ms cubic-bezier(.22,1,.36,1)}
 #ppg-sheet[data-open="true"]{opacity:1}
 #ppg-sheet[data-closing="true"]{opacity:0;transition:opacity 740ms cubic-bezier(.32,0,.2,1)}

@@ -50,9 +50,9 @@ function boot_cal(core, PG) {
     SH: 0,
     now: 0,
     px: 0.5,
-    py: 0.4,
+    py: isMob ? 0.5 : 0.4,
     spx: 0.5,
-    spy: 0.4,
+    spy: isMob ? 0.5 : 0.4,
     lastMove: -9,
     waves: [],
     motes: [],
@@ -118,24 +118,34 @@ function boot_cal(core, PG) {
             o.remove();
           }
         },
-        du = young ? 180 : 680;
+        du = isMob ? (young ? 280 : 640) : young ? 180 : 680;
       o.animate(
-        [
-          { transform: 'none', opacity: 1, filter: 'blur(0)' },
-          { transform: `translateY(${-dir * 34}%) scale(.94)`, opacity: 0, filter: 'blur(9px)' }
-        ],
-        { duration: du, easing: 'cubic-bezier(.5,0,.2,1)', fill: 'forwards' }
+        isMob
+          ? [
+              { transform: 'translate3d(0,0,0) scale(1)', opacity: 1 },
+              { transform: `translate3d(0,${-dir * 28}%,0) scale(.96)`, opacity: 0 }
+            ]
+          : [
+              { transform: 'none', opacity: 1, filter: 'blur(0)' },
+              { transform: `translateY(${-dir * 34}%) scale(.94)`, opacity: 0, filter: 'blur(9px)' }
+            ],
+        { duration: du, easing: isMob ? 'cubic-bezier(.22,.61,.36,1)' : 'cubic-bezier(.5,0,.2,1)', fill: 'forwards' }
       ).onfinish = kill;
       setTimeout(kill, du + 120);
     });
     el.append(n);
     if (had && !reduce) {
       n.animate(
-        [
-          { transform: `translateY(${dir * 34}%) scale(1.06)`, opacity: 0, filter: 'blur(12px)' },
-          { transform: 'none', opacity: 1, filter: 'blur(0)' }
-        ],
-        { duration: 960, easing: 'cubic-bezier(.2,.9,.1,1)' }
+        isMob
+          ? [
+              { transform: `translate3d(0,${dir * 28}%,0) scale(.96)`, opacity: 0 },
+              { transform: 'translate3d(0,0,0) scale(1)', opacity: 1 }
+            ]
+          : [
+              { transform: `translateY(${dir * 34}%) scale(1.06)`, opacity: 0, filter: 'blur(12px)' },
+              { transform: 'none', opacity: 1, filter: 'blur(0)' }
+            ],
+        { duration: isMob ? 780 : 960, easing: isMob ? 'cubic-bezier(.22,.61,.36,1)' : 'cubic-bezier(.2,.9,.1,1)' }
       );
     }
   }
@@ -169,12 +179,13 @@ function boot_cal(core, PG) {
       sg = Math.sign(state.warpV),
       nWaves = trans ? 0 : state.waves.length;
     PIQStarAtlas.sync(state.ink);
+    const starPar = isMob ? 38 : 24;
     for (let i = 0; i < S.length; i++) {
       const s = S[i],
-        x = ((((s.x * state.SW + state.drift * s.z * 0.35 - (state.spx - 0.5) * 24 * s.z) % state.SW) + state.SW) % state.SW),
+        x = ((((s.x * state.SW + state.drift * s.z * 0.35 - (state.spx - 0.5) * starPar * s.z) % state.SW) + state.SW) % state.SW),
         y =
           (((s.y * state.SH - scrollY * (0.05 + 0.22 * s.z)) % state.SH) + state.SH) % state.SH -
-          (state.spy - 0.5) * 24 * s.z;
+          (state.spy - 0.5) * starPar * s.z;
       SPX[i] = x;
       SPY[i] = y;
       const tw = 0.55 + 0.45 * Math.sin(t * (0.6 + s.z) + s.p);
@@ -327,6 +338,10 @@ function boot_cal(core, PG) {
   state.unm = unm;
   state.scrollBy = scrollBy;
   state.addEventListener = addEventListener;
+  state.syncCalRects = syncCalRects;
+  state.startCalScrollGlide = startCalScrollGlide;
+  state.cancelCalScrollGlide = cancelCalScrollGlide;
+  state.finishCalScrollGlide = finishCalScrollGlide;
   state.S = S;
   state.$ = $;
   state.$$ = $$;
@@ -1028,7 +1043,8 @@ function boot_cal(core, PG) {
     nextRectAt = 0,
     glassRects = [],
     lastPOpen = false,
-    lastCfOpen = false;
+    lastCfOpen = false,
+    idleMix = 1;
   const cfEl = PG.querySelector('#cf');
   core.on('tilt', ({ x, y }) => {
     if (core.isCur(PGID)) {
@@ -1036,6 +1052,100 @@ function boot_cal(core, PG) {
       state.py = clamp(y, 0.04, 0.96);
       state.lastMove = state.now;
     }
+  });
+  core.on('reduce', r => {
+    reduce = !!r;
+    state.reduce = reduce;
+    if (reduce) {
+      cancelCalScrollGlide();
+      state.px = 0.5;
+      state.py = 0.5;
+      idleMix = 0;
+    }
+  });
+
+  const sampleBezier = (x1, y1, x2, y2, u) => {
+    const t0 = clamp(u, 0, 1);
+    if (t0 <= 0) return 0;
+    if (t0 >= 1) return 1;
+    let t = t0;
+    for (let i = 0; i < 5; i++) {
+      const it = 1 - t;
+      const x = 3 * it * it * t * x1 + 3 * it * t * t * x2 + t * t * t - t0;
+      const dx = 3 * it * it * x1 + 6 * it * t * (x2 - x1) + 3 * t * t * (1 - x2);
+      if (Math.abs(dx) < 1e-6) break;
+      t = clamp(t - x / dx, 0, 1);
+    }
+    const it = 1 - t;
+    return 3 * it * it * t * y1 + 3 * it * t * t * y2 + t * t * t;
+  };
+  const calScrollGlide = {
+    active: false,
+    from: 0,
+    to: 0,
+    startTs: 0,
+    dur: 0,
+    easeKind: 'open',
+    guardUntil: 0
+  };
+  function cancelCalScrollGlide() {
+    calScrollGlide.active = false;
+    calScrollGlide.dur = 0;
+  }
+  function applyInstantScroll(dest) {
+    const prev = scrollY;
+    const maxSY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    const clampedDest = clamp(Number.isFinite(dest) ? dest : 0, 0, maxSY);
+    try {
+      window.scrollTo({ top: clampedDest, behavior: 'instant' });
+    } catch (_) {
+      window.scrollTo(0, clampedDest);
+    }
+    scrollY = window.scrollY || 0;
+    if (!rectDirty && state.calRect) {
+      const dy = prev - scrollY;
+      if (dy) {
+        shiftRect(state.calRect, dy);
+        for (let i = 0; i < glassRects.length; i++) shiftRect(glassRects[i].r, dy);
+        syncCalOcclusion();
+      }
+    }
+  }
+  function finishCalScrollGlide() {
+    if (!calScrollGlide.active) return;
+    const dest = calScrollGlide.to;
+    calScrollGlide.active = false;
+    calScrollGlide.dur = 0;
+    if (!core.isCur(PGID)) return;
+    if (Math.abs((window.scrollY || 0) - dest) > 0.25) applyInstantScroll(dest);
+  }
+  function startCalScrollGlide(targetSY, durMs, easeKind = 'open') {
+    cancelCalScrollGlide();
+    if (!core.isCur(PGID)) return;
+    const maxSY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    const dest = clamp(Number.isFinite(targetSY) ? targetSY : 0, 0, maxSY);
+    const cur = window.scrollY || 0;
+    if (reduce || !durMs || durMs <= 0 || Math.abs(dest - cur) < 0.5) {
+      if (Math.abs(dest - cur) >= 0.5) applyInstantScroll(dest);
+      else scrollY = cur;
+      return;
+    }
+    const nowMs = performance.now();
+    calScrollGlide.active = true;
+    calScrollGlide.from = cur;
+    calScrollGlide.to = dest;
+    calScrollGlide.startTs = nowMs;
+    calScrollGlide.dur = durMs;
+    calScrollGlide.easeKind = easeKind === 'close' ? 'close' : 'open';
+    calScrollGlide.guardUntil = nowMs + 40;
+  }
+  const cancelGlideOnInput = ev => {
+    if (!calScrollGlide.active) return;
+    if ((ev.type === 'pointerdown' || ev.type === 'touchstart') && performance.now() < calScrollGlide.guardUntil) return;
+    cancelCalScrollGlide();
+  };
+  ['touchstart', 'touchmove', 'wheel', 'pointerdown'].forEach(evName => {
+    addEventListener(evName, cancelGlideOnInput, { passive: true });
   });
 
   function size() {
@@ -1106,12 +1216,52 @@ function boot_cal(core, PG) {
       dt = Math.min(0.033, rdt);
     last = t;
     state.now = t;
-    if (!reduce && t - state.lastMove > 2.5) {
-      state.px = 0.5 + 0.3 * Math.sin(t * 0.35);
-      state.py = 0.4 + 0.25 * Math.cos(t * 0.27);
+    if (calScrollGlide.active) {
+      if (!core.isCur(PGID)) {
+        cancelCalScrollGlide();
+      } else if (reduce) {
+        finishCalScrollGlide();
+      } else {
+        const u = clamp((ts - calScrollGlide.startTs) / calScrollGlide.dur, 0, 1);
+        const e =
+          calScrollGlide.easeKind === 'close'
+            ? sampleBezier(0.22, 0.68, 0.32, 1, u)
+            : sampleBezier(0.22, 0.61, 0.36, 1, u);
+        const nextY = u >= 1 ? calScrollGlide.to : calScrollGlide.from + (calScrollGlide.to - calScrollGlide.from) * e;
+        if (u >= 1) calScrollGlide.active = false;
+        applyInstantScroll(nextY);
+      }
     }
-    state.spx += (state.px - state.spx) * 0.07;
-    state.spy += (state.py - state.spy) * 0.07;
+    if (isMob) {
+      if (reduce) {
+        state.spx = 0.5;
+        state.spy = 0.5;
+      } else {
+        const idleAge = t - state.lastMove;
+        if (idleAge > 3.2) {
+          idleMix = Math.min(1, idleMix + dt / 2.4);
+        } else {
+          idleMix = Math.max(0, idleMix - dt / 0.45);
+        }
+        const sm = idleMix * idleMix * (3 - 2 * idleMix);
+        const idleX = 0.5 + 0.22 * Math.sin(t * 0.32);
+        const idleY = 0.5 + 0.18 * Math.cos(t * 0.25);
+        const tgtX = state.px + (idleX - state.px) * sm;
+        const tgtY = state.py + (idleY - state.py) * sm;
+        const pEase = 1 - Math.exp(-dt * 9.0);
+        const maxStep = 2.4 * dt;
+        state.spx += clamp((tgtX - state.spx) * pEase, -maxStep, maxStep);
+        state.spy += clamp((tgtY - state.spy) * pEase, -maxStep, maxStep);
+      }
+    } else {
+      if (!reduce && t - state.lastMove > 2.5) {
+        state.px = 0.5 + 0.3 * Math.sin(t * 0.35);
+        state.py = 0.4 + 0.25 * Math.cos(t * 0.27);
+      }
+      const pEase = 1 - Math.exp(-dt * 9.5);
+      state.spx += (state.px - state.spx) * pEase;
+      state.spy += (state.py - state.spy) * pEase;
+    }
     if (!state.dragging) {
       state.offV += ((state.tgt - state.off) * 150 - state.offV * 19) * dt;
       state.off += state.offV * dt;
@@ -1134,11 +1284,17 @@ function boot_cal(core, PG) {
       gy = state.spy * state.SH,
       cfOpen = !!(cfEl && !cfEl.hidden);
     if (state.pOpen !== lastPOpen || cfOpen !== lastCfOpen) {
+      const cfChanged = cfOpen !== lastCfOpen;
       lastPOpen = state.pOpen;
       lastCfOpen = cfOpen;
-      rectDirty = true;
-      rectUntil = t + 1.05;
-      nextRectAt = 0;
+      if (!isMob) {
+        rectDirty = true;
+        rectUntil = t + 1.05;
+        nextRectAt = 0;
+      } else if (cfChanged) {
+        rectDirty = true;
+        nextRectAt = 0;
+      }
     }
     const moving = state.dragging || Math.abs(state.offV) > 1;
     const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
@@ -1180,21 +1336,15 @@ function boot_cal(core, PG) {
       }
     }
     if (state.pOpen) {
-      const perf = typeof PIQPerf !== 'undefined' ? PIQPerf : null;
-      const mobExpanding =
-        !document.body.classList.contains('piq-shell') &&
-        !!(perf && perf.isExpanding && perf.isExpanding());
       dpSubDt += dt;
-      if (!mobExpanding || !lastDpSubMs || ts - lastDpSubMs >= 32) {
-        const subDt = Math.min(0.05, dpSubDt || dt);
-        dpSubDt = 0;
-        lastDpSubMs = ts;
-        state.detail.RF.draw(t, subDt);
-        state.detail.RP.draw(t, subDt);
-        state.detail.RM.draw(t, subDt);
-        drawGate(t);
-        state.detail.drawNote(t, subDt);
-      }
+      const subDt = Math.min(0.05, dpSubDt || dt);
+      dpSubDt = 0;
+      lastDpSubMs = ts;
+      state.detail.RF.draw(t, subDt);
+      state.detail.RP.draw(t, subDt);
+      state.detail.RM.draw(t, subDt);
+      drawGate(t);
+      state.detail.drawNote(t, subDt);
     } else {
       dpSubDt = 0;
       lastDpSubMs = 0;
@@ -1236,6 +1386,7 @@ function boot_cal(core, PG) {
   });
 
   function resetView() {
+    cancelCalScrollGlide();
     state.detail && state.detail.cancelQlTimer && state.detail.cancelQlTimer();
     syncTodayAnchor();
     if (state.pOpen) state.detail.closeP();
@@ -1249,6 +1400,7 @@ function boot_cal(core, PG) {
       cf.hidden = true;
       cf.setAttribute('aria-hidden', 'true');
     }
+    document.body.classList.remove('cf-open');
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('cal');
     state.off = 0;
     state.offV = 0;
@@ -1269,6 +1421,7 @@ function boot_cal(core, PG) {
   }
 
   function scrubLock() {
+    cancelCalScrollGlide();
     clearTimeout(orbSaveTm);
     orbSaveTm = 0;
     orbDays = null;
@@ -1314,6 +1467,9 @@ function boot_cal(core, PG) {
 
   return {
     size,
+    afterEnter: () => {
+      rectDirty = true;
+    },
     cacheInk,
     setSY: v => {
       const prev = scrollY;

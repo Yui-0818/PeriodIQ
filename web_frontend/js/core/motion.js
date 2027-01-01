@@ -473,7 +473,7 @@ const PIQMotion = (() => {
         p0 = Math.max(0, Math.min(0.98, p0));
       }
 
-      const clipParent = o.clipParent && !isShell ? o.clipParent : null;
+      const clipParent = o.clipParent && isShell ? o.clipParent : null;
       const sibCandidates = collectSibs(o.siblings, el, clipParent);
 
       // Cancel running WAAPI transforms BEFORE measuring true rest positions
@@ -616,7 +616,6 @@ const PIQMotion = (() => {
           ? [
               {
                 offset: 0,
-                clipPath: buildClipInset('100%', br, false),
                 opacity: 0,
                 transform: 'translate3d(0,' + travelY + 'px,0) scale(' + fromScale + ')'
               },
@@ -624,14 +623,12 @@ const PIQMotion = (() => {
               { offset: 0.72, opacity: 1 },
               {
                 offset: 1,
-                clipPath: buildClipInset('0%', br, false),
                 opacity: 1,
                 transform: 'translate3d(0,0,0) scale(1)'
               }
             ]
           : [
               {
-                clipPath: buildClipInset(((1 - p0) * 100).toFixed(2) + '%', br, false),
                 opacity: p0,
                 transform:
                   'translate3d(0,' +
@@ -641,7 +638,6 @@ const PIQMotion = (() => {
                   ')'
               },
               {
-                clipPath: buildClipInset('0%', br, false),
                 opacity: 1,
                 transform: 'translate3d(0,0,0) scale(1)'
               }
@@ -649,7 +645,7 @@ const PIQMotion = (() => {
       const anim = el.animate(openKeyframes, { duration: dur, easing: openEase, fill: 'both' });
 
       let clipAnim = null;
-      if (activeClipParent && typeof activeClipParent.animate === 'function' && clipHDelta > 0.5) {
+      if (isShell && activeClipParent && typeof activeClipParent.animate === 'function' && clipHDelta > 0.5) {
         const fromB = (clipHDelta * (1 - p0)).toFixed(2) + 'px';
         const fromFrame = { clipPath: buildClipInset(fromB, pbr, true) };
         const toFrame = { clipPath: buildClipInset('0px', pbr, true) };
@@ -822,7 +818,7 @@ const PIQMotion = (() => {
       PIQPerf.beginExpand(perfTag, dur + 60);
     }
 
-    const clipParent = o.clipParent && !isShell && totalH > 0.5 ? o.clipParent : null;
+    const clipParent = o.clipParent && isShell && totalH > 0.5 ? o.clipParent : null;
     const pbr = clipParent ? getComputedStyle(clipParent).borderRadius || '28px' : '28px';
     const sibCandidates = collectSibs(o.siblings, el, clipParent);
     const sibVis = [];
@@ -894,7 +890,6 @@ const PIQMotion = (() => {
       : [
           {
             offset: 0,
-            clipPath: buildClipInset(((1 - p0) * 100).toFixed(2) + '%', br, false),
             opacity: p0,
             transform:
               'translate3d(0,' +
@@ -906,7 +901,6 @@ const PIQMotion = (() => {
           { offset: 0.62, opacity: p0 * 0.12 },
           {
             offset: 1,
-            clipPath: buildClipInset('100%', br, false),
             opacity: 0,
             transform: 'translate3d(0,' + travelY + 'px,0) scale(' + fromScale + ')'
           }
@@ -914,7 +908,7 @@ const PIQMotion = (() => {
     const anim = el.animate(closeKeyframes, { duration: dur, easing: closeEase, fill: 'both' });
 
     let clipAnim = null;
-    if (clipParent && typeof clipParent.animate === 'function' && clipHDelta > 0.5) {
+    if (isShell && clipParent && typeof clipParent.animate === 'function' && clipHDelta > 0.5) {
       const fromB = (clipHDelta * (1 - p0)).toFixed(2) + 'px';
       const toB = clipHDelta.toFixed(2) + 'px';
       const fromFrame = { clipPath: buildClipInset(fromB, pbr, true) };
@@ -1040,7 +1034,7 @@ const PIQMotion = (() => {
       backdrop.dataset.motionState = 'opening';
       clearModalStyles(backdrop, panel);
 
-      const durOpen = clampOpenDur(o.durOpen, isShell ? 680 : 720);
+      const durOpen = clampOpenDur(o.durOpen, 780);
       if (reduced() || typeof backdrop.animate !== 'function') {
         backdrop.dataset.motionState = 'open';
         backdrop._piqModal = { animBg: null, animPanel: null, state: 'open', token };
@@ -1048,7 +1042,7 @@ const PIQMotion = (() => {
         return;
       }
 
-      const bgDur = Math.min(isShell ? 560 : 600, durOpen);
+      const bgDur = Math.min(560, durOpen);
       const easeOpen = isShell ? EASE_OUT : MOB_EASE_OPEN_LIGHT;
       const animBg = backdrop.animate(
         [{ opacity: fromBgO }, { opacity: 1 }],
@@ -1101,7 +1095,7 @@ const PIQMotion = (() => {
     cancelAnim(prev.animBg);
     cancelAnim(prev.animPanel);
 
-    const durClose = clampCloseDur(o.durClose, isShell ? 580 : 600);
+    const durClose = clampCloseDur(o.durClose, 640);
     if (reduced() || typeof backdrop.animate !== 'function' || durClose <= 50) {
       backdrop.hidden = true;
       clearModalStyles(backdrop, panel);

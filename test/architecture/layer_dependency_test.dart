@@ -670,30 +670,40 @@ void main() {
       final youJs = File(
               _join(_join(_join(webDir.path, 'js'), 'pages'), 'you.js'))
           .readAsStringSync();
-      expect(youJs.contains('mobDockSide'), isTrue,
-          reason: 'you.js must define square mobDockSide() dock geometry');
-      expect(youJs.contains('dockBox'), isTrue,
-          reason: 'you.js must use dockBox for circular dock morphing');
-      expect(youJs.contains("'50%'"), isTrue,
-          reason: "you.js must enforce border-radius '50%' on square dock");
-      expect(youJs.contains('cubic-bezier(.22,.72,.24,1)') || youJs.contains('0.22, 0.72, 0.24, 1'), isTrue,
-          reason: 'you.js must use smooth symmetric close curve');
+      expect(youJs.contains('function enterChamberBox('), isTrue,
+          reason: 'you.js must define 1B++ enterChamberBox() fixed-chamber morph');
+      expect(youJs.contains('function runMobMorph('), isTrue,
+          reason: 'you.js must drive mobile morph via compositor WAAPI runMobMorph()');
+      expect(youJs.contains('st.clipPath = cpS'), isFalse,
+          reason: 'you.js must not animate per-frame clipPath on mobile (prevents +357 SharedImage churn)');
+      expect(youJs.contains('function pulseAt('), isTrue,
+          reason: 'you.js must preserve gravitational pulseAt() recoil');
+      expect(youJs.contains('MOB_MORPH_CADENCE_MS'), isFalse,
+          reason: 'you.js must not reintroduce 32ms mobile morph cadence throttling (V4-D12)');
+      expect(youJs.contains('mobCadence'), isFalse,
+          reason: 'you.js must not reintroduce 32ms mobile sky/av cadence throttling (V4-D12)');
+      expect(youJs.contains('dockBox'), isFalse,
+          reason: 'you.js must not reintroduce legacy stadium dockBox flipping');
+      final youCss = File(_join(_join(webDir.path, 'css'), 'you.css'))
+          .readAsStringSync();
+      expect(
+        youJs.contains('* 170 - s.vx * 16') &&
+            youCss.contains('cubic-bezier(.22,.72,.24,1)'),
+        isTrue,
+        reason:
+            'you.js must drive continuous spring (k=170, c=16) and you.css must use smooth symmetric close curve',
+      );
       expect(youJs.contains('.34,.08,.24,1'), isFalse,
           reason: 'you.js must not use abrupt .34,.08,.24,1 close curve');
-      expect(youJs.contains('MOB_SWITCH_OUT_DUR'), isTrue,
-          reason:
-              'you.js must define MOB_SWITCH_OUT_DUR for 2-phase mobile switch');
-      final mobDrawStart = youJs.lastIndexOf('if (isMob && mobMorph.active)');
-      expect(mobDrawStart, greaterThan(-1),
-          reason: 'if (isMob && mobMorph.active) draw block missing in you.js');
-      final mobDrawEnd =
-          youJs.indexOf('requestAnimationFrame(loop);', mobDrawStart);
-      expect(mobDrawEnd, greaterThan(mobDrawStart),
-          reason: 'Could not bound mobile morph draw block in you.js');
-      final mobDrawBody = youJs.substring(mobDrawStart, mobDrawEnd);
-      expect(mobDrawBody.contains('state.scene.drawSky('), isTrue,
-          reason:
-              'you.js must invoke state.scene.drawSky(t) inside if (isMob && mobMorph.active)');
+      final drawSkyStart = youJs.indexOf('if (skyOnce || !dlgOpen)');
+      expect(drawSkyStart, greaterThan(-1),
+          reason: 'full-rAF drawSky block missing in you.js');
+      final drawSkyEnd = youJs.indexOf('requestAnimationFrame(loop);', drawSkyStart);
+      expect(drawSkyEnd, greaterThan(drawSkyStart),
+          reason: 'Could not bound drawSky block in you.js');
+      final drawSkyBody = youJs.substring(drawSkyStart, drawSkyEnd);
+      expect(drawSkyBody.contains('state.scene.drawSky(t);'), isTrue,
+          reason: 'you.js must invoke state.scene.drawSky(t) at full rAF without cadence throttling');
 
       final calGridJs = File(
               _join(_join(_join(webDir.path, 'js'), 'pages'), 'calendar.grid.js'))
@@ -719,8 +729,6 @@ void main() {
             'calendar.grid.js jump(v) must not reuse stale L3[1] as middle layer',
       );
 
-      final youCss = File(_join(_join(webDir.path, 'css'), 'you.css'))
-          .readAsStringSync();
       expect(
         RegExp(r'\.sat[^}]*backdrop-filter\s*:\s*none').hasMatch(youCss),
         isFalse,
@@ -756,11 +764,13 @@ void main() {
           reason: 'history.js must define prepareEnter()');
       expect(historyJs.contains('function parseEnterMatrix('), isTrue,
           reason: 'history.js must define zero-alloc parseEnterMatrix()');
+      expect(historyJs.contains('cpDocRect(') && historyJs.contains('docTop'), isTrue,
+          reason: 'history.js must store document-space docTop coordinates in syncRects()');
       expect(
         historyJs.contains(
-            'if (!entering && !histFlip.active && (rectDirty || (now < rectUntil && now - lastRectSync >= 0.11))) syncRects();'),
+            'if (!entering && (rectDirty || (!activeTransitions.size && now < rectUntil && now - lastRectSync >= 0.11))) {'),
         isTrue,
-        reason: 'history.js must skip syncRects() while entering transition runs',
+        reason: 'history.js must skip syncRects() while entering transition runs and honor activeTransitions',
       );
       expect(historyJs.contains('drawRuler(t, enterM);'), isTrue,
           reason: 'history.js must pass enterM matrix into drawRuler()');

@@ -125,12 +125,25 @@ function boot_journal(core, PG) {
     if (stEl.textContent !== txt) stEl.textContent = txt;
   }
   const settle = () => mark(base.trim() ? 'saved' : 'empty');
+  let fitLen = 0;
   function fit() {
     if (!nt.offsetParent) return;
+    const len = nt.value.length;
     const prevH = nt.style.height;
+    const curH = nt.clientHeight;
+    if (prevH && len >= fitLen && curH > 0) {
+      fitLen = len;
+      const sh = nt.scrollHeight;
+      if (sh > curH) nt.style.height = sh + 'px';
+      return;
+    }
+    fitLen = len;
+    const lockH = td.offsetHeight;
+    if (lockH > 0) td.style.minHeight = lockH + 'px';
     nt.style.height = 'auto';
     const h = nt.scrollHeight;
     nt.style.height = h > 0 ? h + 'px' : prevH;
+    if (lockH > 0) td.style.minHeight = '';
   }
   function count() {
     const L = J.limit,
@@ -407,11 +420,10 @@ function boot_journal(core, PG) {
     last = 0,
     lt = 0,
     fr = 0,
-    ema = 0.016,
-    lvl = 0,
     charge = 0,
     ink = '255,255,255',
     paneRect = null,
+    wasEntering = false,
     jpx = 0.5,
     jpy = 0.4,
     jspx = 0.5,
@@ -439,15 +451,14 @@ function boot_journal(core, PG) {
     if (!ctx) return;
     const c = ctx,
       still = reduce,
-      n = stars.length,
-      step = 1 + lvl;
+      n = stars.length;
     c.setTransform(D, 0, 0, D, 0, 0);
     c.clearRect(0, 0, W, H);
     if (!still) {
       waves = waves.filter(w => t - w.t < 2.2);
       charge = Math.max(0, charge - dt * 0.7);
     }
-    for (let i = 0; i < n; i += step) {
+    for (let i = 0; i < n; i++) {
       const s = stars[i];
       let x = s.u * W,
         y = still ? s.v * H : (((s.v * H - sy * 0.14 * s.z) % H) + H) % H,
@@ -492,25 +503,22 @@ function boot_journal(core, PG) {
     lt = t;
     fr++;
     if (fr % 45 === 0) readInk();
-    ema = ema * 0.92 + iv * 0.08;
-    if (fr > 90 && ema > 0.027 && lvl < 2) {
-      lvl++;
-      ema = 0.016;
-      fr = 0;
+    const isEnt = entering();
+    if (wasEntering && !isEnt && pane) {
+      paneRect = cpRect(pane.getBoundingClientRect());
     }
-    const calm = !waves.length && charge < 0.02 && Math.abs(sy - sy0) < 0.5;
-    if (!calm || fr % 2 === 0) {
-      paint(t, Math.min(0.1, last ? t - last : 0.016));
-      last = t;
-      sy0 = sy;
-    }
+    wasEntering = isEnt;
+    paint(t, Math.min(0.1, last ? t - last : 0.016));
+    last = t;
+    sy0 = sy;
     if (!reduce && t - jLastMove > 2.5) {
       jpx = 0.5 + 0.3 * Math.sin(t * 0.35);
       jpy = 0.4 + 0.25 * Math.cos(t * 0.27);
     }
-    jspx += (jpx - jspx) * 0.07;
-    jspy += (jpy - jspy) * 0.07;
-    if (paneRect && paneRect.bottom > 0 && paneRect.top < H && typeof core.glassLight === 'function') {
+    const pEase = 1 - Math.exp(-iv * 9.5);
+    jspx += (jpx - jspx) * pEase;
+    jspy += (jpy - jspy) * pEase;
+    if (!isEnt && paneRect && paneRect.bottom > 0 && paneRect.top < H && typeof core.glassLight === 'function') {
       const gx = jspx * W,
         gy = jspy * H;
       core.glassLight(
@@ -576,6 +584,9 @@ function boot_journal(core, PG) {
   }
 
   const act = () => PG.classList.contains('cur') || PG.classList.contains('entering');
+  const entering = () =>
+    PG.classList.contains('entering') ||
+    !!(typeof PIQPerf !== 'undefined' && PIQPerf.isTransitioning && PIQPerf.isTransitioning());
   const cpRect = r =>
     r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null;
   function size() {
@@ -588,8 +599,14 @@ function boot_journal(core, PG) {
     seed();
     readInk();
     fit();
-    paneRect = cpRect(pane.getBoundingClientRect());
+    const isEnt = entering();
+    wasEntering = isEnt;
+    paneRect = isEnt ? null : cpRect(pane.getBoundingClientRect());
     if (on) paint(performance.now() / 1000, 0);
+  }
+  function afterEnter() {
+    wasEntering = false;
+    paneRect = on && pane ? cpRect(pane.getBoundingClientRect()) : null;
   }
   function enter() {
     on = true;
@@ -692,6 +709,13 @@ function boot_journal(core, PG) {
       jpy = clamp(e.y, 0.04, 0.96);
       jLastMove = performance.now() / 1000;
     });
+    core.on('reduce', r => {
+      reduce = !!r;
+      if (reduce) {
+        jpx = 0.5;
+        jpy = 0.5;
+      }
+    });
   } catch (_) {}
 
   render();
@@ -747,6 +771,7 @@ function boot_journal(core, PG) {
 
   return {
     size,
+    afterEnter,
     setSY(y) {
       const v = +y;
       if (isFinite(v)) {
@@ -755,7 +780,7 @@ function boot_journal(core, PG) {
         if (paneRect) {
           paneRect.top += dy;
           paneRect.bottom += dy;
-        } else {
+        } else if (!entering() && pane) {
           paneRect = cpRect(pane.getBoundingClientRect());
         }
       }
@@ -763,6 +788,7 @@ function boot_journal(core, PG) {
     resetView() {
       sy = 0;
       sy0 = 0;
+      wasEntering = false;
       paneRect = null;
     },
     refresh: render
