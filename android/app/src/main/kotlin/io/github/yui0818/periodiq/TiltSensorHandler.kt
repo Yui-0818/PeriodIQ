@@ -16,6 +16,7 @@ import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.Display
 import android.view.Surface
 import io.flutter.plugin.common.BinaryMessenger
@@ -49,6 +50,38 @@ object TiltSensorMath {
     const val DEADZONE_DELTA = 0.008f
     const val ACCEL_DEADZONE_DELTA = 0.014f
     const val MIN_EMIT_INTERVAL_MS = 16L
+
+    // Android SDK Sensor.TYPE_* integer constants (kept pure Kotlin for JVM tests).
+    const val SENSOR_TYPE_ACCELEROMETER = 1
+    const val SENSOR_TYPE_ROTATION_VECTOR = 11
+    const val SENSOR_TYPE_GAME_ROTATION_VECTOR = 15
+
+    const val WATCHDOG_TIMEOUT_MS = 650L
+    const val MAX_CONSECUTIVE_INVALID = 6
+
+    val DEFAULT_SENSOR_TIERS = intArrayOf(
+        SENSOR_TYPE_GAME_ROTATION_VECTOR,
+        SENSOR_TYPE_ROTATION_VECTOR,
+        SENSOR_TYPE_ACCELEROMETER,
+    )
+
+    fun isValidQuaternion(q: FloatArray): Boolean {
+        if (q.size < 4) return false
+        for (i in 0..3) {
+            if (!q[i].isFinite()) return false
+        }
+        val normSq = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]
+        return normSq.isFinite() && normSq >= 1e-6f
+    }
+
+    fun isValidAccel(values: FloatArray): Boolean {
+        if (values.size < 3) return false
+        for (i in 0..2) {
+            if (!values[i].isFinite()) return false
+        }
+        val normSq = values[0] * values[0] + values[1] * values[1] + values[2] * values[2]
+        return normSq.isFinite() && normSq >= 1e-6f
+    }
 
     fun dtAlpha(dtSec: Float, tauSec: Float): Float {
         if (!dtSec.isFinite() || dtSec <= 0f || !tauSec.isFinite() || tauSec <= 0f) {
@@ -380,6 +413,95 @@ class TiltFilterEngine(
 }
 
 /**
+ * Pure Kotlin session-scoped sensor tier selector with first-valid-event watchdog
+ * and dead-tier blacklist (persists across OFF->ON toggles so broken virtual sensors
+ * are never re-selected in the same session).
+ */
+class TiltSensorTierSelector(
+    private val tiers: IntArray = TiltSensorMath.DEFAULT_SENSOR_TIERS,
+    private val watchdogTimeoutMs: Long = TiltSensorMath.WATCHDOG_TIMEOUT_MS,
+    private val maxConsecutiveInvalid: Int = TiltSensorMath.MAX_CONSECUTIVE_INVALID,
+) {
+    private val blacklistedTiers = mutableSetOf<Int>()
+
+    var activeTier: Int? = null
+        private set
+    var registeredAtMs: Long = 0L
+        private set
+    var validSampleCount: Int = 0
+        private set
+    var consecutiveInvalidCount: Int = 0
+        private set
+
+    fun hasAvailableTier(availableTiers: Set<Int>): Boolean =
+        selectNextTier(availableTiers) != null
+
+    fun selectNextTier(availableTiers: Set<Int>): Int? {
+        for (tier in tiers) {
+            if (tier in availableTiers && tier !in blacklistedTiers) {
+                return tier
+            }
+        }
+        return null
+    }
+
+    fun isBlacklisted(tier: Int): Boolean = tier in blacklistedTiers
+
+    fun onTierRegistered(tier: Int, nowMs: Long) {
+        activeTier = tier
+        registeredAtMs = nowMs
+        validSampleCount = 0
+        consecutiveInvalidCount = 0
+    }
+
+    fun onTierCleared() {
+        activeTier = null
+        registeredAtMs = 0L
+        validSampleCount = 0
+        consecutiveInvalidCount = 0
+    }
+
+    fun blacklistTier(tier: Int) {
+        blacklistedTiers.add(tier)
+        if (activeTier == tier) {
+            onTierCleared()
+        }
+    }
+
+    /**
+     * Records a raw sensor callback sample validity.
+     * Returns `true` when the active tier emitted [maxConsecutiveInvalid] invalid samples
+     * before ever delivering a valid one, signaling caller to blacklist & fall back.
+     */
+    fun recordRawSample(tier: Int, valid: Boolean): Boolean {
+        if (activeTier != tier) return false
+        if (valid) {
+            validSampleCount += 1
+            consecutiveInvalidCount = 0
+            return false
+        }
+        consecutiveInvalidCount += 1
+        return validSampleCount == 0 && consecutiveInvalidCount >= maxConsecutiveInvalid
+    }
+
+    /**
+     * Returns `true` if the active tier has delivered zero valid samples for at least
+     * [watchdogTimeoutMs], signaling caller to blacklist & fall back to the next tier.
+     */
+    fun checkWatchdog(nowMs: Long): Boolean {
+        val tier = activeTier ?: return false
+        if (validSampleCount > 0) return false
+        val elapsed = nowMs - registeredAtMs
+        return tier !in blacklistedTiers && elapsed >= watchdogTimeoutMs
+    }
+
+    fun clearAllBlacklists() {
+        blacklistedTiers.clear()
+        onTierCleared()
+    }
+}
+
+/**
  * Zero-permission Android tilt parallax stream on
  * `io.github.yui0818.periodiq/tilt_sensor`.
  *
@@ -400,12 +522,20 @@ class TiltSensorHandler(
 ) : EventChannel.StreamHandler, SensorEventListener {
 
     companion object {
+        private const val TAG = "PIQ_TILT"
         const val CHANNEL_NAME = "io.github.yui0818.periodiq/tilt_sensor"
         private const val SAMPLING_PERIOD_US = 16_667 // ~60 Hz max
 
         private fun defaultDisplayRotation(appContext: Context): Int {
             val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
             return dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        }
+
+        private fun tierName(type: Int): String = when (type) {
+            Sensor.TYPE_GAME_ROTATION_VECTOR -> "GAME_ROTATION_VECTOR"
+            Sensor.TYPE_ROTATION_VECTOR -> "ROTATION_VECTOR"
+            Sensor.TYPE_ACCELEROMETER -> "ACCELEROMETER"
+            else -> "TYPE_$type"
         }
     }
 
@@ -414,6 +544,7 @@ class TiltSensorHandler(
     private val channel: EventChannel = EventChannel(messenger, CHANNEL_NAME)
     private val mainHandler: Handler = Handler(Looper.getMainLooper())
     private val filterEngine = TiltFilterEngine()
+    private val tierSelector = TiltSensorTierSelector()
     private val quatScratch = FloatArray(4)
     private val outScratch = FloatArray(2)
 
@@ -423,6 +554,15 @@ class TiltSensorHandler(
     private var directEnabled: Boolean = false
     private var hostForeground: Boolean = true
     private var listenerRegistered: Boolean = false
+    private var firstValidLogged: Boolean = false
+
+    private val watchdogRunnable = Runnable {
+        if (!listenerRegistered) return@Runnable
+        val tier = tierSelector.activeTier ?: return@Runnable
+        if (!tierSelector.checkWatchdog(SystemClock.elapsedRealtime())) return@Runnable
+        Log.w(TAG, "watchdog_timeout tier=${tierName(tier)} sensor=${activeSensor?.name ?: "unknown"}")
+        blacklistAndCascade(tier, "watchdog_timeout")
+    }
 
     var onTiltSample: ((Double, Double) -> Unit)? = null
 
@@ -503,6 +643,15 @@ class TiltSensorHandler(
         filterEngine.reset()
     }
 
+    /**
+     * Returns `true` only when at least one non-blacklisted fallback sensor tier
+     * exists on this Android device.
+     */
+    fun hasAnyTiltSensor(): Boolean {
+        val mgr = sensorManager ?: return false
+        return tierSelector.hasAvailableTier(availableSensorTiers(mgr))
+    }
+
     fun shutdown() {
         listeningRequested = false
         directEnabled = false
@@ -510,6 +659,7 @@ class TiltSensorHandler(
         eventSink = null
         onTiltSample = null
         unregisterHardware()
+        tierSelector.clearAllBlacklists()
         channel.setStreamHandler(null)
     }
 
@@ -520,28 +670,56 @@ class TiltSensorHandler(
         if (eventSink == null && (!directEnabled || onTiltSample == null)) {
             return
         }
+        val sensorType = event.sensor.type
+        if (sensorType != tierSelector.activeTier) {
+            return
+        }
         val rotation = runCatching { displayRotationProvider() }.getOrDefault(Surface.ROTATION_0)
         val nowMs = SystemClock.elapsedRealtime()
-        val emitted = when (event.sensor.type) {
+
+        val rawValid: Boolean
+        val emitted: Boolean
+        when (sensorType) {
             Sensor.TYPE_GAME_ROTATION_VECTOR,
             Sensor.TYPE_ROTATION_VECTOR,
             -> {
                 SensorManager.getQuaternionFromVector(quatScratch, event.values)
-                filterEngine.processQuaternion(quatScratch, event.timestamp, rotation, nowMs, outScratch)
+                rawValid = TiltSensorMath.isValidQuaternion(quatScratch)
+                emitted = if (rawValid) {
+                    filterEngine.processQuaternion(quatScratch, event.timestamp, rotation, nowMs, outScratch)
+                } else {
+                    false
+                }
             }
             Sensor.TYPE_ACCELEROMETER -> {
-                if (event.values.size < 3) return
-                filterEngine.processAccelerometer(
-                    event.values[0],
-                    event.values[1],
-                    event.values[2],
-                    event.timestamp,
-                    rotation,
-                    nowMs,
-                    outScratch,
-                )
+                rawValid = TiltSensorMath.isValidAccel(event.values)
+                emitted = if (rawValid) {
+                    filterEngine.processAccelerometer(
+                        event.values[0],
+                        event.values[1],
+                        event.values[2],
+                        event.timestamp,
+                        rotation,
+                        nowMs,
+                        outScratch,
+                    )
+                } else {
+                    false
+                }
             }
             else -> return
+        }
+
+        val shouldFallback = tierSelector.recordRawSample(sensorType, rawValid)
+        if (shouldFallback) {
+            Log.w(TAG, "invalid_samples tier=${tierName(sensorType)} sensor=${event.sensor.name}")
+            blacklistAndCascade(sensorType, "consecutive_invalid")
+            return
+        }
+        if (rawValid && !firstValidLogged) {
+            firstValidLogged = true
+            mainHandler.removeCallbacks(watchdogRunnable)
+            Log.i(TAG, "first_valid_sample tier=${tierName(sensorType)} name=${event.sensor.name}")
         }
         if (!emitted) return
 
@@ -559,6 +737,24 @@ class TiltSensorHandler(
         // No-op: orientation tilt parallax does not require magnetometer calibration prompts.
     }
 
+    private fun availableSensorTiers(mgr: SensorManager): Set<Int> {
+        val available = mutableSetOf<Int>()
+        for (sensorType in TiltSensorMath.DEFAULT_SENSOR_TIERS) {
+            if (mgr.getDefaultSensor(sensorType) != null) {
+                available.add(sensorType)
+            }
+        }
+        return available
+    }
+
+    private fun blacklistAndCascade(deadTier: Int, reason: String) {
+        unregisterHardware()
+        tierSelector.blacklistTier(deadTier)
+        filterEngine.reset()
+        Log.w(TAG, "tier_blacklisted tier=${tierName(deadTier)} reason=$reason")
+        syncRegistration()
+    }
+
     private fun syncRegistration() {
         val wantsSensor = (listeningRequested && eventSink != null) || (directEnabled && onTiltSample != null)
         if (!wantsSensor || !hostForeground) {
@@ -569,31 +765,49 @@ class TiltSensorHandler(
             return
         }
         val mgr = sensorManager ?: return
-        val sensorTiers = intArrayOf(
-            Sensor.TYPE_GAME_ROTATION_VECTOR,
-            Sensor.TYPE_ROTATION_VECTOR,
-            Sensor.TYPE_ACCELEROMETER,
-        )
-        for (sensorType in sensorTiers) {
-            val candidate = mgr.getDefaultSensor(sensorType) ?: continue
+        val available = availableSensorTiers(mgr)
+        while (true) {
+            val nextTier = tierSelector.selectNextTier(available)
+            if (nextTier == null) {
+                activeSensor = null
+                listenerRegistered = false
+                Log.w(TAG, "no_usable_tier available=$available")
+                return
+            }
+            val candidate = mgr.getDefaultSensor(nextTier)
+            if (candidate == null) {
+                tierSelector.blacklistTier(nextTier)
+                continue
+            }
+            firstValidLogged = false
+            tierSelector.onTierRegistered(nextTier, SystemClock.elapsedRealtime())
             val registered = try {
-                mgr.registerListener(this, candidate, SAMPLING_PERIOD_US)
+                mgr.registerListener(this, candidate, SAMPLING_PERIOD_US, 0)
             } catch (_: Throwable) {
                 false
             }
             if (registered) {
                 activeSensor = candidate
                 listenerRegistered = true
+                mainHandler.removeCallbacks(watchdogRunnable)
+                mainHandler.postDelayed(watchdogRunnable, TiltSensorMath.WATCHDOG_TIMEOUT_MS)
+                Log.i(
+                    TAG,
+                    "registered tier=${tierName(nextTier)} name=${candidate.name} vendor=${candidate.vendor}",
+                )
                 return
             }
+            Log.w(TAG, "register_failed tier=${tierName(nextTier)} name=${candidate.name}")
+            tierSelector.blacklistTier(nextTier)
         }
-        activeSensor = null
-        listenerRegistered = false
     }
 
     private fun unregisterHardware() {
+        mainHandler.removeCallbacks(watchdogRunnable)
         mainHandler.removeCallbacks(emitRunnable)
         dispatchPending.set(false)
+        firstValidLogged = false
+        tierSelector.onTierCleared()
         if (listenerRegistered) {
             sensorManager?.unregisterListener(this)
             listenerRegistered = false

@@ -744,6 +744,7 @@ const I18N_ES = {
   'you.tiltB': 'Paralaje del cielo',
   'you.tiltInfoAria': 'Nota de paralaje del cielo',
   'you.tiltS': 'Al inclinar el teléfono, el cielo, el anillo 3D y la luz del cristal se desplazan suavemente; sin permisos, reposa en segundo plano.',
+  'you.tiltReducedNote': 'En pausa mientras Reducir movimiento está activo.',
   'you.notifications': 'Avisos',
   'you.remindOn': 'Activado',
   'you.remindOff': 'Desactivado',

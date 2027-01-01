@@ -64,6 +64,10 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
     companion object {
         private const val TAG = "PIQ_ANDROID"
+        private const val TILT_TAG = "PIQ_TILT"
+        private const val TILT_ACK_TIMEOUT_MS = 800L
+        private const val TILT_EVAL_MIN_INTERVAL_MS = 16L
+        private const val MAX_TILT_PORT_ATTEMPTS = 2
         private const val ORIGIN = "https://appassets.androidplatform.net"
         private const val HOST = "appassets.androidplatform.net"
         private const val PATH_WWW = "/www/"
@@ -148,6 +152,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private var tiltHostPort: WebMessagePortCompat? = null
     private var tiltDirectEnabled: Boolean = false
     private var tiltPortReady: Boolean = false
+    private var tiltEvalFallbackActive: Boolean = false
+    private var tiltPortAttempts: Int = 0
+    private var lastTiltEvalElapsedMs: Long = 0L
     private val tiltDispatchPending = AtomicBoolean(false)
     @Volatile
     private var pendingTiltX: Double = 0.0
@@ -156,6 +163,17 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private val tiltPushRunnable = Runnable {
         tiltDispatchPending.set(false)
         emitTiltOnMain(pendingTiltX, pendingTiltY)
+    }
+    private val tiltAckTimeoutRunnable = Runnable {
+        if (!tiltDirectEnabled || !pageLoaded || tiltPortReady) return@Runnable
+        if (tiltPortAttempts < MAX_TILT_PORT_ATTEMPTS && isTrustedOrigin(currentPageUrl)) {
+            Log.w(TILT_TAG, "tilt_port_ack_timeout attempt=$tiltPortAttempts action=retry")
+            setupTiltMessagePort(resetAttempts = false)
+        } else {
+            Log.w(TILT_TAG, "tilt_port_ack_timeout attempts=$tiltPortAttempts action=eval_fallback")
+            closeTiltPort(notifyJs = true)
+            tiltEvalFallbackActive = true
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -573,7 +591,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 navEpoch.incrementAndGet()
                 pendingRpcQueue.clear()
                 setBackInterceptEnabled(false)
-                closeTiltPort()
+                tiltEvalFallbackActive = false
+                tiltPortAttempts = 0
+                closeTiltPort(notifyJs = false)
                 currentPageUrl = url
                 pageLoaded = false
                 lastBarInsets = null
@@ -586,7 +606,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 currentPageUrl = url
                 pageLoaded = true
                 if (tiltDirectEnabled && tiltHostPort == null) {
-                    setupTiltMessagePort()
+                    setupTiltMessagePort(resetAttempts = true)
                 }
                 lastInsets?.let { pushInsetsAndIme(it) }
                 pendingNavTarget?.let { target ->
@@ -639,17 +659,23 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 }
                 result.success(null)
             }
+            "hasAnyTiltSensor" -> {
+                result.success(tiltSensorHandler?.hasAnyTiltSensor() ?: false)
+            }
             "setTiltEnabled" -> {
                 val enabled = (call.arguments as? Boolean) ?: false
                 tiltDirectEnabled = enabled
                 tiltSensorHandler?.setDirectEnabled(enabled)
                 if (enabled) {
+                    tiltEvalFallbackActive = false
                     if (pageLoaded && isTrustedOrigin(currentPageUrl) && (tiltHostPort == null || !tiltPortReady)) {
-                        setupTiltMessagePort()
+                        setupTiltMessagePort(resetAttempts = true)
                     }
                 } else {
+                    tiltEvalFallbackActive = false
+                    tiltPortAttempts = 0
                     pushTilt(0.0, 0.0)
-                    closeTiltPort()
+                    closeTiltPort(notifyJs = true)
                 }
                 result.success(null)
             }
@@ -764,7 +790,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 isTrustedOrigin(activeUrl) &&
                 (tiltHostPort == null || !tiltPortReady)
             ) {
-                setupTiltMessagePort()
+                tiltEvalFallbackActive = false
+                setupTiltMessagePort(resetAttempts = true)
             }
             if (reqId.isNotEmpty()) {
                 val resJson = JSONObject()
@@ -774,7 +801,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                         "result",
                         JSONObject()
                             .put("enabled", tiltDirectEnabled)
-                            .put("ready", tiltPortReady),
+                            .put("ready", tiltPortReady)
+                            .put("fallback", tiltEvalFallbackActive),
                     )
                     .toString()
                 deliverJsBridgeCallback("__onNativeResponse", resJson, "response")
@@ -895,53 +923,81 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
-    private fun setupTiltMessagePort() {
-        closeTiltPort()
+    private fun setupTiltMessagePort(resetAttempts: Boolean = true) {
+        closeTiltPort(notifyJs = false)
         if (!::webView.isInitialized || !isTrustedOrigin(currentPageUrl)) return
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL) ||
-            !WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
-        ) {
+        if (resetAttempts) {
+            tiltPortAttempts = 0
+        }
+        val canUseChannel =
+            WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
+        if (!canUseChannel) {
+            tiltEvalFallbackActive = true
+            Log.w(TILT_TAG, "web_message_channel_unsupported action=eval_fallback")
             return
         }
+        tiltPortAttempts += 1
         runCatching {
             val ports = WebViewCompat.createWebMessageChannel(webView)
-            if (ports.size >= 2) {
-                val hostPort = ports[0]
-                tiltHostPort = hostPort
-                tiltPortReady = false
-                hostPort.setWebMessageCallback(
-                    mainHandler,
-                    object : WebMessagePortCompat.WebMessageCallbackCompat() {
-                        override fun onMessage(
-                            port: WebMessagePortCompat,
-                            message: WebMessageCompat?,
-                        ) {
-                            if (hostPort !== tiltHostPort) return
-                            if (message?.data == "piq:tilt-ack") {
-                                tiltPortReady = true
-                                Log.i(TAG, "tilt_port_ack ready=true")
-                            }
-                        }
-                    },
-                )
-                WebViewCompat.postWebMessage(
-                    webView,
-                    WebMessageCompat("piq:tilt-port", arrayOf(ports[1])),
-                    Uri.parse(ORIGIN),
-                )
-                Log.i(TAG, "tilt_port_sent")
+            if (ports.size < 2) {
+                throw IllegalStateException("createWebMessageChannel returned ${ports.size} ports")
             }
-        }.onFailure {
-            closeTiltPort()
+            val hostPort = ports[0]
+            tiltHostPort = hostPort
+            tiltPortReady = false
+            hostPort.setWebMessageCallback(
+                mainHandler,
+                object : WebMessagePortCompat.WebMessageCallbackCompat() {
+                    override fun onMessage(
+                        port: WebMessagePortCompat,
+                        message: WebMessageCompat?,
+                    ) {
+                        if (hostPort !== tiltHostPort) return
+                        if (message?.data == "piq:tilt-ack") {
+                            mainHandler.removeCallbacks(tiltAckTimeoutRunnable)
+                            tiltPortReady = true
+                            tiltEvalFallbackActive = false
+                            tiltPortAttempts = 0
+                            Log.i(TILT_TAG, "tilt_port_ack ready=true")
+                        }
+                    }
+                },
+            )
+            WebViewCompat.postWebMessage(
+                webView,
+                WebMessageCompat("piq:tilt-port", arrayOf(ports[1])),
+                Uri.parse(ORIGIN),
+            )
+            mainHandler.removeCallbacks(tiltAckTimeoutRunnable)
+            mainHandler.postDelayed(tiltAckTimeoutRunnable, TILT_ACK_TIMEOUT_MS)
+            Log.i(TILT_TAG, "tilt_port_sent attempt=$tiltPortAttempts")
+        }.onFailure { err ->
+            Log.w(TILT_TAG, "tilt_port_setup_failed err=${err.message} action=eval_fallback")
+            closeTiltPort(notifyJs = true)
+            tiltEvalFallbackActive = true
         }
     }
 
-    private fun closeTiltPort() {
+    private fun closeTiltPort(notifyJs: Boolean = true) {
+        mainHandler.removeCallbacks(tiltAckTimeoutRunnable)
         val port = tiltHostPort
         tiltHostPort = null
         tiltPortReady = false
         if (port != null) {
             runCatching { port.close() }
+        }
+        if (notifyJs && ::webView.isInitialized && pageLoaded) {
+            val resetJs = "window.__piqTiltReset&&window.__piqTiltReset();"
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                runCatching { webView.evaluateJavascript(resetJs, null) }
+            } else {
+                mainHandler.post {
+                    if (::webView.isInitialized && pageLoaded) {
+                        runCatching { webView.evaluateJavascript(resetJs, null) }
+                    }
+                }
+            }
         }
     }
 
@@ -961,12 +1017,27 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
     private fun emitTiltOnMain(x: Double, y: Double) {
         if (!::webView.isInitialized || !pageLoaded) return
-        val port = tiltHostPort ?: return
-        val msg = String.format(Locale.US, "%.3f,%.3f", x, y)
-        val result = runCatching { port.postMessage(WebMessageCompat(msg)) }
-        if (result.isFailure) {
-            closeTiltPort()
+        val port = tiltHostPort
+        if (port != null && !tiltEvalFallbackActive) {
+            val msg = String.format(Locale.US, "%.3f,%.3f", x, y)
+            val result = runCatching { port.postMessage(WebMessageCompat(msg)) }
+            if (result.isSuccess) {
+                return
+            }
+            Log.w(TILT_TAG, "tilt_port_post_failed err=${result.exceptionOrNull()?.message} action=eval_fallback")
+            closeTiltPort(notifyJs = true)
+            tiltEvalFallbackActive = true
         }
+        if (!tiltEvalFallbackActive) return
+        val isZeroReset = (x == 0.0 && y == 0.0)
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (!isZeroReset && lastTiltEvalElapsedMs > 0L && nowMs - lastTiltEvalElapsedMs < TILT_EVAL_MIN_INTERVAL_MS) {
+            return
+        }
+        lastTiltEvalElapsedMs = nowMs
+        val rx = String.format(Locale.US, "%.3f", x)
+        val ry = String.format(Locale.US, "%.3f", y)
+        runCatching { webView.evaluateJavascript("window.__piqTilt&&window.__piqTilt($rx,$ry);", null) }
     }
 
     private fun dispatchNavTarget(target: String) {
@@ -1157,7 +1228,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             privacyCurtainView.visibility = View.GONE
         }
         if (tiltDirectEnabled && pageLoaded && isTrustedOrigin(currentPageUrl) && (tiltHostPort == null || !tiltPortReady)) {
-            setupTiltMessagePort()
+            tiltEvalFallbackActive = false
+            setupTiltMessagePort(resetAttempts = true)
         }
         tiltSensorHandler?.onHostStart()
     }
@@ -1196,7 +1268,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
         tiltSensorHandler?.onHostStop()
         pushTilt(0.0, 0.0)
-        closeTiltPort()
+        tiltEvalFallbackActive = false
+        tiltPortAttempts = 0
+        closeTiltPort(notifyJs = true)
         if (::webView.isInitialized) {
             webView.pauseTimers()
             webView.onPause()
@@ -1254,7 +1328,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         mainHandler.removeCallbacksAndMessages(null)
         tiltDispatchPending.set(false)
         tiltDirectEnabled = false
-        closeTiltPort()
+        tiltEvalFallbackActive = false
+        tiltPortAttempts = 0
+        closeTiltPort(notifyJs = false)
         pendingRpcQueue.clear()
         bridgeReady = false
         pageLoaded = false

@@ -227,4 +227,110 @@ class TiltSensorMathTest {
             abs(out[0] - firstX) <= 0.065f,
         )
     }
+
+    @Test
+    fun watchdogCascadesDeadGameRotationVectorToRotationVectorAndAccelerometer() {
+        val selector = TiltSensorTierSelector(watchdogTimeoutMs = 650L)
+        val available = setOf(
+            TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR,
+            TiltSensorMath.SENSOR_TYPE_ROTATION_VECTOR,
+            TiltSensorMath.SENSOR_TYPE_ACCELEROMETER,
+        )
+
+        val first = selector.selectNextTier(available)
+        assertEquals(TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR, first)
+        selector.onTierRegistered(first!!, nowMs = 1_000L)
+        assertFalse(selector.checkWatchdog(1_500L))
+        assertTrue(selector.checkWatchdog(1_650L))
+
+        selector.blacklistTier(first)
+        val second = selector.selectNextTier(available)
+        assertEquals(TiltSensorMath.SENSOR_TYPE_ROTATION_VECTOR, second)
+        selector.onTierRegistered(second!!, nowMs = 1_650L)
+        assertTrue(selector.checkWatchdog(2_300L))
+
+        selector.blacklistTier(second)
+        val third = selector.selectNextTier(available)
+        assertEquals(TiltSensorMath.SENSOR_TYPE_ACCELEROMETER, third)
+        assertTrue(selector.hasAvailableTier(available))
+    }
+
+    @Test
+    fun sessionBlacklistPersistsAcrossOffOnToggles() {
+        val selector = TiltSensorTierSelector(watchdogTimeoutMs = 650L)
+        val available = setOf(
+            TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR,
+            TiltSensorMath.SENSOR_TYPE_ROTATION_VECTOR,
+            TiltSensorMath.SENSOR_TYPE_ACCELEROMETER,
+        )
+
+        selector.onTierRegistered(TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR, 1_000L)
+        selector.blacklistTier(TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR)
+
+        // Simulate user toggling tilt OFF then ON multiple times.
+        selector.onTierCleared()
+        assertEquals(
+            TiltSensorMath.SENSOR_TYPE_ROTATION_VECTOR,
+            selector.selectNextTier(available),
+        )
+        assertTrue(selector.isBlacklisted(TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR))
+        selector.onTierRegistered(TiltSensorMath.SENSOR_TYPE_ROTATION_VECTOR, 2_000L)
+        selector.onTierCleared()
+        assertEquals(
+            TiltSensorMath.SENSOR_TYPE_ROTATION_VECTOR,
+            selector.selectNextTier(available),
+        )
+    }
+
+    @Test
+    fun allBlacklistedReturnsNullAndHasAvailableFalse() {
+        val selector = TiltSensorTierSelector()
+        val available = setOf(
+            TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR,
+            TiltSensorMath.SENSOR_TYPE_ACCELEROMETER,
+        )
+        assertTrue(selector.hasAvailableTier(available))
+        selector.blacklistTier(TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR)
+        assertTrue(selector.hasAvailableTier(available))
+        selector.blacklistTier(TiltSensorMath.SENSOR_TYPE_ACCELEROMETER)
+        assertFalse(selector.hasAvailableTier(available))
+        assertEquals(null, selector.selectNextTier(available))
+    }
+
+    @Test
+    fun consecutiveZeroAndNaNQuaternionsRejectAndTriggerFallback() {
+        val engine = TiltFilterEngine()
+        val out = FloatArray(2)
+        val zeroQuat = floatArrayOf(0f, 0f, 0f, 0f)
+        val nanQuat = floatArrayOf(Float.NaN, 0f, 0f, 0f)
+        val infQuat = floatArrayOf(Float.POSITIVE_INFINITY, 0f, 0f, 0f)
+        assertFalse(TiltSensorMath.isValidQuaternion(zeroQuat))
+        assertFalse(TiltSensorMath.isValidQuaternion(nanQuat))
+        assertFalse(TiltSensorMath.isValidQuaternion(infQuat))
+        assertFalse(engine.processQuaternion(zeroQuat, 1_000_000_000L, 0, 1000L, out))
+        assertFalse(engine.processQuaternion(nanQuat, 1_020_000_000L, 0, 1020L, out))
+        assertFalse(engine.processQuaternion(infQuat, 1_040_000_000L, 0, 1040L, out))
+
+        val selector = TiltSensorTierSelector(maxConsecutiveInvalid = 6)
+        val tier = TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR
+        selector.onTierRegistered(tier, 1_000L)
+        repeat(5) {
+            assertFalse(selector.recordRawSample(tier, valid = false))
+        }
+        assertTrue(selector.recordRawSample(tier, valid = false))
+    }
+
+    @Test
+    fun validRawSampleCancelsWatchdogEvenWhenPhoneIsStationary() {
+        val selector = TiltSensorTierSelector(watchdogTimeoutMs = 650L)
+        val tier = TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR
+        selector.onTierRegistered(tier, 1_000L)
+        assertFalse(selector.recordRawSample(tier, valid = true))
+        assertEquals(1, selector.validSampleCount)
+        assertFalse(selector.checkWatchdog(5_000L))
+        // Occasional invalid packet after valid stream does not falsely kill healthy tier.
+        repeat(10) {
+            assertFalse(selector.recordRawSample(tier, valid = false))
+        }
+    }
 }

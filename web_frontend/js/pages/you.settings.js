@@ -70,6 +70,33 @@ const YouSettings = (core, PG, state) => {
     tiltBtn = state.$('#s-tilt'),
     tiltInfoBtn = state.$('#tilt-info-btn'),
     tiltInfoPop = state.$('#tilt-info-pop');
+  let tiltReducedNote = state.$('#tilt-reduced-note');
+  if (tiltReducedNote && tiltReducedNote.id !== 'tilt-reduced-note') tiltReducedNote = null;
+
+  function isReducedMotionActive() {
+    if (typeof core.state === 'object' && core.state && 'reduce' in core.state) {
+      return !!core.state.reduce;
+    }
+    try {
+      return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function ensureTiltReducedNote() {
+    if (tiltReducedNote && tiltReducedNote.isConnected) return tiltReducedNote;
+    if (!tiltRow || typeof document === 'undefined' || !document.createElement) return null;
+    const el = document.createElement('div');
+    el.id = 'tilt-reduced-note';
+    el.className = 'tilt-pop piq-callout';
+    el.setAttribute('role', 'status');
+    el.setAttribute('data-i18n', 'you.tiltReducedNote');
+    el.hidden = true;
+    tiltRow.appendChild(el);
+    tiltReducedNote = el;
+    return el;
+  }
 
   function closeTiltInfo(instant) {
     if (!tiltInfoPop) return;
@@ -110,10 +137,22 @@ const YouSettings = (core, PG, state) => {
     tiltRow.hidden = !supported;
     if (!supported) {
       closeTiltInfo(true);
+      if (tiltReducedNote) tiltReducedNote.hidden = true;
       return;
     }
     const dp = core.api.devicePrefs();
-    tiltBtn.setAttribute('aria-checked', dp.tiltParallaxEnabled !== false ? 'true' : 'false');
+    const enabled = dp.tiltParallaxEnabled !== false;
+    tiltBtn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+    const suppressedByReduce = enabled && isReducedMotionActive();
+    if (suppressedByReduce) {
+      const note = ensureTiltReducedNote();
+      if (note) {
+        note.textContent = t('you.tiltReducedNote');
+        note.hidden = false;
+      }
+    } else if (tiltReducedNote) {
+      tiltReducedNote.hidden = true;
+    }
   }
 
   if (tiltInfoBtn && tiltInfoPop) {
@@ -595,6 +634,12 @@ const YouSettings = (core, PG, state) => {
   paintTilt();
   try {
     core.on('model', () => {
+      paintTilt();
+    });
+    core.on('reduce', () => {
+      paintTilt();
+    });
+    core.on('lang', () => {
       paintTilt();
     });
   } catch (_) {}
