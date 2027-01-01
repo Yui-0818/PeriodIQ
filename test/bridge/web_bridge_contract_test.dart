@@ -559,7 +559,8 @@ void main() {
       expect(mainAct, contains('window.navigationBarColor = Color.TRANSPARENT'));
       expect(mainAct, contains('isStatusBarContrastEnforced = false'));
       expect(mainAct, contains('isNavigationBarContrastEnforced = false'));
-      expect(mainAct, contains('ViewCompat.requestApplyInsets(webView)'));
+      expect(mainAct, contains('ViewCompat.setOnApplyWindowInsetsListener(rootView)'));
+      expect(mainAct, contains('ViewCompat.requestApplyInsets(rootView)'));
 
       // Today #sw cross-OEM alignment hardening + satellite wordmark + PPG star-wave & 18 time-beads.
       final String todayCss = readRepoFile('web_frontend/css/today.css');

@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private var lastInsets: InsetsState? = null
     private var lastBarInsets: IntArray? = null
     private var lastImeVisible: Boolean? = null
+    private var lastImeBottom: Int? = null
     private var lastNightMode: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
     private var currentThemeMode: String = "astral_night"
     private var currentIsDark: Boolean = true
@@ -207,7 +208,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
         startHeadlessEngine()
         setupInsets()
-        ViewCompat.requestApplyInsets(webView)
+        ViewCompat.requestApplyInsets(rootView)
         setupAssetLoader()
         configureWebView(bootPrefs, systemDark)
         registerBackDispatcher()
@@ -366,7 +367,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     }
 
     private fun setupInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
@@ -392,9 +393,12 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         val curBars = intArrayOf(state.top, state.right, state.bottom, state.left)
         val prevBars = lastBarInsets
         val barsChanged = prevBars == null || !prevBars.contentEquals(curBars)
-        lastBarInsets = curBars
         val imeChanged = lastImeVisible != state.imeVisible
+        val imeBottomChanged = lastImeBottom != state.imeBottom
+        if (!barsChanged && !imeChanged && !imeBottomChanged) return
+        lastBarInsets = curBars
         lastImeVisible = state.imeVisible
+        lastImeBottom = state.imeBottom
         val imeScript = if (imeChanged) {
             "window.__piqIme&&window.__piqIme(${state.imeVisible});"
         } else {
@@ -461,6 +465,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         if (isDebuggable) {
             WebView.setWebContentsDebuggingEnabled(true)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
 
         with(webView.settings) {
@@ -569,7 +576,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 closeTiltPort()
                 currentPageUrl = url
                 pageLoaded = false
+                lastBarInsets = null
                 lastImeVisible = null
+                lastImeBottom = null
                 super.onPageStarted(view, url, favicon)
             }
 

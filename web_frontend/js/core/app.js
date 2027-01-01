@@ -342,15 +342,21 @@ let pwTm = 0,
   imeNative = false;
 const syncIme = () =>
   document.body.classList.toggle('piq-ime', imeNative ? imeHost : imeHost || imeFocus);
+const isProtectedPassphraseInput = el =>
+  !!el &&
+  ((typeof el.closest === 'function' && !!el.closest('#pg-auth')) ||
+    el.id === 'secin' ||
+    (el.tagName === 'INPUT' && String(el.type || '').toLowerCase() === 'password'));
 window.__piqIme = onFlag => {
   const was = imeHost;
   imeNative = true;
   imeHost = !!onFlag;
   if (was && !imeHost) {
     imeFocus = false;
-    if (isTxt(document.activeElement)) {
+    const ae = document.activeElement;
+    if (isTxt(ae) && !isProtectedPassphraseInput(ae)) {
       try {
-        document.activeElement.blur();
+        ae.blur();
       } catch (_) {}
     }
     requestAnimationFrame(() =>
