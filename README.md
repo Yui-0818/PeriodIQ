@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="PeriodIQ v4.1.1 Banner" width="100%" />
+<img src="assets/banner.png" alt="PeriodIQ v4.1.2 Banner" width="100%" />
 
 <br />
 
@@ -9,9 +9,9 @@
 **Private. Offline. Encrypted.**
 A local-first, zero-network cycle timepiece and dual-regime prediction app for **Android** and **Windows**.
 
-[![Release](https://img.shields.io/badge/Release-v4.1.1-111111)](#download)
-[![Android](https://img.shields.io/badge/Android-4.1.1%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#download)
-[![Windows](https://img.shields.io/badge/Windows-4.1.1%20(x64)-0078D6?logo=windows&logoColor=white)](#download)
+[![Release](https://img.shields.io/badge/Release-v4.1.2-111111)](#download)
+[![Android](https://img.shields.io/badge/Android-4.1.2%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#download)
+[![Windows](https://img.shields.io/badge/Windows-4.1.2%20(x64)-0078D6?logo=windows&logoColor=white)](#download)
 [![Encryption](https://img.shields.io/badge/Encryption-SQLCipher%20v4%20(sqlite3mc)-0F766E)](#security-and-architecture)
 [![Network](https://img.shields.io/badge/Network-Zero%20INTERNET%20Permission-18181B)](PRIVACY.md)
 [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-E11D48)](LICENSE)
@@ -25,7 +25,7 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 ## Preview
 
 <div align="center">
-  <img src="assets/demo.gif" alt="PeriodIQ v4.1.1 Showcase Demo" width="820" />
+  <img src="assets/demo.gif" alt="PeriodIQ v4.1.2 Showcase Demo" width="820" />
 </div>
 
 ### Android
@@ -62,9 +62,9 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 
 ## Why PeriodIQ?
 
-Most cycle trackers store sensitive health records on remote servers, bundle behavioral analytics, or require online accounts. **PeriodIQ v4.1.1 is engineered from the ground up so your data stays encrypted on your own device and never touches the network.**
+Most cycle trackers store sensitive health records on remote servers, bundle behavioral analytics, or require online accounts. **PeriodIQ v4.1.2 is engineered from the ground up so your data stays encrypted on your own device and never touches the network.**
 
-| Guarantee | PeriodIQ v4.1.1 | Typical Cloud Trackers |
+| Guarantee | PeriodIQ v4.1.2 | Typical Cloud Trackers |
 |---|---|---|
 | **Storage & Encryption** | 100% local SQLite encrypted at rest via `sqlite3mc` SQLCipher v4 + `VaultMeta v2` AAD/HMAC + `Schema v3` anti-rollback (`600,000` PBKDF2-HMAC-SHA256 rounds) | Remote cloud servers (often vendor-accessible) |
 | **Android Network Permission** | **None** (`INTERNET` omitted, `usesCleartextTraffic="false"`, `allowBackup="false"`, full D2D XML exclusions, verified by Privacy Gate v3) | Full network & background sync |
@@ -97,9 +97,9 @@ Most cycle trackers store sensitive health records on remote servers, bundle beh
 - **Safe Import & Export**:
   - Full-package JSON and CSV import/export compatible with legacy v3 backups, protected by an `8 MiB` read guard and `G1–G5` anomaly validation gates.
   - Automatically writes a DEK-encrypted **AES-256-GCM pre-import snapshot** before replacing data (rolling retention of the latest **15 snapshots**).
-- **120Hz Optical Motion & Native Platform Integration**:
-  - Strict monochrome **astral night / astral day** themes (`Inter` woff2 subsets bundled offline + native system CJK sans-serif fallback), hardware `backdrop-filter` liquid glass, calibrated rulers, planetary system settings, and 3-band gravity waves at full visible refresh rate — pausing `rAF` and unregistering tilt sensors immediately when hidden or locked (`visibilitychange`).
-  - **Android**: Zero-permission SAF import/export, single-URI read-only share, 3-tier tilt parallax fallback, 3-layer screen privacy shield (API 33+ `setRecentsScreenshotEnabled(false)` + `onPause` monochrome curtain + API 26–32 dynamic `FLAG_SECURE` keeping manual screenshots intact), full D2D backup blocking, `AndroidKeyStore`-encrypted neutral offline reminder slots (`slots.enc` + `AlarmManager.setAndAllowWhileIdle` + 4-broadcast rescheduling), R8 shrinking, `--split-per-abi`, v2+v3 signing, and Android 15 **16KB page alignment**.
+- **60/120Hz Optical Motion, Unhurried Celestial Pacing & Native Platform Integration**:
+  - Strict monochrome **astral night / astral day** themes (`Inter` woff2 subsets bundled offline + native system CJK sans-serif fallback), hardware `backdrop-filter` liquid glass, calibrated rulers, planetary system settings (**Celestial Singularity Handoff**), single-layout GPU FLIP cards with lockstep 44% optical auto-centering, symmetric **Unhurried Celestial Pacing** (`660–780ms`), and 3-band gravity waves engineered for a flat `>=60fps` floor on 4GB–6GB RAM phones and silky `120Hz` on flagship/desktop displays — pausing `rAF` and unregistering tilt sensors immediately when hidden or locked (`visibilitychange`).
+  - **Android**: Zero-permission SAF import/export, single-URI read-only share, deterministic cold-start tilt parallax handshake (`window.syncTiltPort` + 3-tier fallback + cosine warmup & slew-capped single-owner smoothing), 3-layer screen privacy shield (API 33+ `setRecentsScreenshotEnabled(false)` + `onPause` monochrome curtain + API 26–32 dynamic `FLAG_SECURE` keeping manual screenshots intact), full D2D backup blocking, `AndroidKeyStore`-encrypted neutral offline reminder slots (`slots.enc` + `AlarmManager.setAndAllowWhileIdle` + 4-broadcast rescheduling), R8 shrinking, `--split-per-abi`, v2+v3 signing, and Android 15 **16KB page alignment**.
   - **Windows**: Native Win32/DWM frameless 8-direction-resizable monochrome shell (no system border line), WebView2 **InPrivate** offline isolation, PE `/guard:cf` Control Flow Guard, single-instance guard, `Shell_NotifyIconW` system tray resident (`exit` / `tray` close modes), and in-memory neutral offline reminders recalculated on wake.
 - **Trilingual UI (`简体中文` / `English` / `Español`)**:
   - Instant runtime switching with 6 automated i18n integrity gates (key parity, placeholder parity, brand-term lock, CJK spacing, de-gendered terminology, and full domain error coverage).
@@ -112,12 +112,12 @@ Official pre-built binaries are distributed exclusively via **[GitHub Releases](
 
 | Platform | Version | Artifact | Requirements |
 |---|---|---|---|
-| **Android (armeabi-v7a)** | `4.1.1` (`versionCode 1042`) | `app-armeabi-v7a-release.apk` | Android 8.0+ (API 26+), 32-bit ARM |
-| **Android (arm64-v8a)** | `4.1.1` (`versionCode 2042`) | `app-arm64-v8a-release.apk` | Android 8.0+ (API 26+), 64-bit ARM (recommended) |
-| **Android (x86_64)** | `4.1.1` (`versionCode 4042`) | `app-x86_64-release.apk` | Android 8.0+ (API 26+), x86_64 / emulators |
-| **Windows (x64 portable)** | `4.1.1` | `PeriodIQ-v4.1.1-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 Redistributable |
+| **Android (armeabi-v7a)** | `4.1.2` (`versionCode 1043`) | `app-armeabi-v7a-release.apk` | Android 8.0+ (API 26+), 32-bit ARM |
+| **Android (arm64-v8a)** | `4.1.2` (`versionCode 2043`) | `app-arm64-v8a-release.apk` | Android 8.0+ (API 26+), 64-bit ARM (recommended) |
+| **Android (x86_64)** | `4.1.2` (`versionCode 4043`) | `app-x86_64-release.apk` | Android 8.0+ (API 26+), x86_64 / emulators |
+| **Windows (x64 portable)** | `4.1.2` | `PeriodIQ-v4.1.2-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 Redistributable |
 
-> Split-per-ABI Android `versionCode` follows `abiBase + pubspecBuildNumber` (`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64; e.g., `v4.1.0+41` shipped as `1041` / `2041` / `4041`, `v4.1.1+42` ships as `1042` / `2042` / `4042`).
+> Split-per-ABI Android `versionCode` follows `abiBase + pubspecBuildNumber` (`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64; e.g., `v4.1.1+42` shipped as `1042` / `2042` / `4042`, `v4.1.2+43` ships as `1043` / `2043` / `4043`).
 
 ### Verify Integrity
 
@@ -125,7 +125,7 @@ Always verify downloaded artifacts against `SHA256SUMS.txt` attached to the rele
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\PeriodIQ-v4.1.1-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\PeriodIQ-v4.1.2-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash
