@@ -1,5 +1,26 @@
 # Changelog / 更新日志
 
+## [4.1.3] - 2027-01-01 (Android split-ABI `versionCode 1044 / 2044 / 4044` · Windows x64)
+
+Cross-device compatibility & stability release fixing Insights CSS rendering on older WebViews, Android IME/autofill/opacity focus glitches on Auth passphrase fields, and gyroscope/tilt-parallax reliability across heterogeneous Android sensor stacks — keeping zero-network privacy, monochrome cosmic glass aesthetics, and full desktop parity intact.
+
+### Highlights / 核心更新
+
+- **Insights Cross-Device CSS Compatibility / 洞察页跨设备 CSS 兼容性重构**:
+  - Completely flattened `web_frontend/css/insights.css` from native CSS Nesting to universal flat CSS (`398` top-level CSSOM rules, `0` nested style rules, `0` nested at-rules, `44,443 B`) with **0 computed-style diffs** across all 4 viewport/theme combinations (`mobile/desktop × dark/light`, `69` selectors × `48` properties).
+  - Added permanent repo-wide CSS compatibility gates in `test/architecture/layer_dependency_test.dart` (balanced syntax + zero CSS nesting across all `web_frontend/css/*.css`) and a new headless Chromium layout smoke suite `test/web_runtime/css_layout_smoke.test.mjs`, updating `web_bridge_contract_test.dart` caps & flat selector assertions.
+- **Auth IME, Insets, Autofill & Focus Hardening / 鉴权页输入法、内边距与焦点加固**:
+  - Moved `ViewCompat.setOnApplyWindowInsetsListener` and `ViewCompat.requestApplyInsets` from `webView` to `rootView` in `MainActivity.kt` so Chromium retains its internal inset handling while preserving Edge-to-Edge `systemBars`/`displayCutout`/`ime`; added `lastImeBottom` deduplication to eliminate per-frame `evaluateJavascript` storms and enabled `IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS` (API 26+).
+  - Replaced double-counted `var(--x-kb) + var(--piq-inset-ime)` padding with `max(...)`, replaced `opacity: 0` on `.x-sec`/`.sec`/`#secin` masked inputs with transparent fill/text/caret (keeping `type="password"`), guarded `auth.js` `starChain.fit()` canvas buffer resizing behind dimension change checks, coalesced `ResizeObserver`/`visualViewport` `measure()` through `requestAnimationFrame`, and protected passphrase inputs from transient `window.__piqIme(false)` blurs.
+- **Cross-Device Gyroscope Watchdog, Delivery Fallback & Reduced-Motion UX / 跨设备体感视差看门狗、回落与减动效提示**:
+  - Added pure-Kotlin `TiltSensorTierSelector` in `TiltSensorHandler.kt` with a `650 ms` first-valid-sample watchdog, `6`-invalid-sample rejection (zero/NaN/infinite quaternions/accel), session-scoped dead-tier blacklist persisting across OFF→ON toggles, `activeTier` guard in `onSensorChanged` against stale queued events, `maxReportLatencyUs = 0`, `hasAnyTiltSensor()` hardware probe, and concise `PIQ_TILT` diagnostic logging.
+  - Added `hasAnyTiltSensor` MethodChannel plumbing across `MainActivity.kt`, `AndroidTiltSensorService.checkAvailability()`, and `BridgeDispatcher` (`app.info.supportsTiltSensor`), two-way `tiltPort` teardown (`window.__piqTiltReset`), cold-start ACK/retry handshake (`800 ms` timeout, `2` attempts), and a `16 ms`-throttled `evaluateJavascript` fallback when `WebMessageChannel` is unavailable or fails.
+  - Added trilingual `'you.tiltReducedNote'` (`zh-CN`/`en`/`es`) displaying a monochrome `.tilt-pop.piq-callout` (`#tilt-reduced-note`) inside You Zone 01 whenever tilt is enabled while `reducedMotion` is active.
+- **Verification & Honest `unverified` Notes**:
+  - Full automated suites passed: `fvm flutter analyze` (`0` issues), `fvm flutter test` (`450/450`), `gradlew :app:testDebugUnitTest` + `privacyGateDebug` (`scanned=170 hits=0`), `node --test` (`14/14`), and Windows Layer-A CTest (`1/1`) + Layer-B isolated WebView2 sandbox smoke (`ok:true`).
+  - Runtime verified on **Redmi K60** (`4b98e856`, WebView `159`, HyperOS `com.miui.securityinputmethod` focus/CDP/Insights `398` rules/QTI `GAME_ROTATION_VECTOR` `9 ms` ACK + OFF→ON recovery), **API 35 x86_64 AVD** (WebView `124`, Setup IME/`#tilt-reduced-note`/Insights/tilt ACK), and diagnosed on **Xiaomi 15 Pro** (`dd6d4d5f`, HyperOS `OS3.0.302.0.WOBCNXM`) confirming the watchdog cleanly cascaded all 3 tiers when the device's OS/HAL `lsm6dsv` IMU sensor hub was frozen.
+  - Older physical Android WebView `<120` hardware remains `unverified`.
+
 ## [4.1.2] - 2027-01-01 (Android split-ABI `versionCode 1043 / 2043 / 4043` · Windows x64)
 
 Mobile 60fps compositor overhaul, zero-cut **Unhurried Celestial Pacing Grammar**, deterministic cold-start gyroscope recovery, and full-stack UX/interaction polish across all 5 pages — engineered for rock-solid smoothness on 4GB–6GB RAM Android devices while preserving full desktop (`body.piq-shell`) parity, zero-network privacy, and 100% test/contract integrity.

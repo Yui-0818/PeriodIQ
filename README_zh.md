@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner_zh.png" alt="PeriodIQ v4.1.2 Banner" width="100%" />
+<img src="assets/banner_zh.png" alt="PeriodIQ v4.1.3 Banner" width="100%" />
 
 <br />
 
@@ -9,9 +9,9 @@
 **私密、离线、全库加密。**
 一款面向 **Android** 与 **Windows** 的本地优先、零联网经期节律时计与双体制预测工具。
 
-[![Release](https://img.shields.io/badge/版本-v4.1.2-111111)](#下载与校验)
-[![Android](https://img.shields.io/badge/Android-4.1.2%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#下载与校验)
-[![Windows](https://img.shields.io/badge/Windows-4.1.2%20(x64)-0078D6?logo=windows&logoColor=white)](#下载与校验)
+[![Release](https://img.shields.io/badge/版本-v4.1.3-111111)](#下载与校验)
+[![Android](https://img.shields.io/badge/Android-4.1.3%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#下载与校验)
+[![Windows](https://img.shields.io/badge/Windows-4.1.3%20(x64)-0078D6?logo=windows&logoColor=white)](#下载与校验)
 [![Encryption](https://img.shields.io/badge/加密-SQLCipher%20v4%20(sqlite3mc)-0F766E)](#安全与架构)
 [![Network](https://img.shields.io/badge/网络-零%20INTERNET%20权限-18181B)](PRIVACY.md)
 [![License](https://img.shields.io/badge/协议-PolyForm%20Noncommercial%201.0.0-E11D48)](LICENSE)
@@ -25,7 +25,7 @@
 ## 界面预览
 
 <div align="center">
-  <img src="assets/demo_zh.gif" alt="PeriodIQ v4.1.2 升级亮点演示" width="820" />
+  <img src="assets/demo_zh.gif" alt="PeriodIQ v4.1.3 升级亮点演示" width="820" />
 </div>
 
 ### Android 端
@@ -62,9 +62,9 @@
 
 ## 为什么选择 PeriodIQ？
 
-市面上绝大多数经期工具将最私密的健康记录上传至云端服务器，夹带广告或行为追踪，并要求强制登录。**PeriodIQ v4.1.2 从底层架构确保你的数据始终加密留在自己的设备上，彻底脱离网络。**
+市面上绝大多数经期工具将最私密的健康记录上传至云端服务器，夹带广告或行为追踪，并要求强制登录。**PeriodIQ v4.1.3 从底层架构确保你的数据始终加密留在自己的设备上，彻底脱离网络。**
 
-| 隐私与安全承诺 | PeriodIQ v4.1.2 | 常见云端经期应用 |
+| 隐私与安全承诺 | PeriodIQ v4.1.3 | 常见云端经期应用 |
 |---|---|---|
 | **存储与加密** | 100% 本机 SQLite，`sqlite3mc` SQLCipher v4 全库加密 + `VaultMeta v2` AAD/HMAC + `Schema v3` 防回滚（`600,000` 次 PBKDF2-HMAC-SHA256） | 远程云端服务器（通常对服务商可见） |
 | **Android 联网权限** | **无**（不声明 `INTERNET`，`usesCleartextTraffic="false"`，`allowBackup="false"`，全域 D2D XML 排除，Privacy Gate v3 核验） | 完整联网与后台同步 |
@@ -112,12 +112,12 @@
 
 | 平台 | 版本 | 成品文件 | 系统要求 |
 |---|---|---|---|
-| **Android（armeabi-v7a）** | `4.1.2`（`versionCode 1043`） | `app-armeabi-v7a-release.apk` | Android 8.0+（API 26+），32 位 ARM |
-| **Android（arm64-v8a）** | `4.1.2`（`versionCode 2043`） | `app-arm64-v8a-release.apk` | Android 8.0+（API 26+），64 位 ARM（推荐） |
-| **Android（x86_64）** | `4.1.2`（`versionCode 4043`） | `app-x86_64-release.apk` | Android 8.0+（API 26+），x86_64 / 模拟器 |
-| **Windows（x64 绿色包）** | `4.1.2` | `PeriodIQ-v4.1.2-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 运行库 |
+| **Android（armeabi-v7a）** | `4.1.3`（`versionCode 1044`） | `app-armeabi-v7a-release.apk` | Android 8.0+（API 26+），32 位 ARM |
+| **Android（arm64-v8a）** | `4.1.3`（`versionCode 2044`） | `app-arm64-v8a-release.apk` | Android 8.0+（API 26+），64 位 ARM（推荐） |
+| **Android（x86_64）** | `4.1.3`（`versionCode 4044`） | `app-x86_64-release.apk` | Android 8.0+（API 26+），x86_64 / 模拟器 |
+| **Windows（x64 绿色包）** | `4.1.3` | `PeriodIQ-v4.1.3-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 运行库 |
 
-> Android 分架构 APK 的 `versionCode` 遵循 `abiBase + pubspecBuildNumber`（`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64；例如 `v4.1.1+42` 为 `1042` / `2042` / `4042`，`v4.1.2+43` 为 `1043` / `2043` / `4043`）。
+> Android 分架构 APK 的 `versionCode` 遵循 `abiBase + pubspecBuildNumber`（`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64；例如 `v4.1.2+43` 为 `1043` / `2043` / `4043`，`v4.1.3+44` 为 `1044` / `2044` / `4044`）。
 
 ### 完整性校验
 
@@ -125,7 +125,7 @@
 
 ```powershell
 # Windows（PowerShell）
-Get-FileHash .\PeriodIQ-v4.1.2-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\PeriodIQ-v4.1.3-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash
