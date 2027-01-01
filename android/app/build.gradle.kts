@@ -208,6 +208,7 @@ flutter {
 dependencies {
     implementation("androidx.activity:activity:1.8.1")
     implementation("androidx.webkit:webkit:1.14.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // --- Privacy Gate v3 (Single-source policy: ../tool/ci/privacy_gate_policy.json) ---
