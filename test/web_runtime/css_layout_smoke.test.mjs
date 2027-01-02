@@ -17,8 +17,14 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const WEB_ROOT = path.join(REPO_ROOT, 'web_frontend');
 
 function findChromiumExecutable() {
-  const fromEnv = process.env.PIQ_CHROMIUM_BIN || process.env.CHROME_BIN || process.env.EDGE_BIN;
-  if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
+  const explicit =
+    process.env.PIQ_CHROMIUM_PATH ||
+    process.env.PIQ_CHROMIUM_BIN ||
+    process.env.CHROME_BIN ||
+    process.env.EDGE_BIN;
+  if (explicit) {
+    return fs.existsSync(explicit) ? explicit : null;
+  }
 
   const candidates =
     process.platform === 'win32'
@@ -41,6 +47,21 @@ function findChromiumExecutable() {
     if (c && fs.existsSync(c)) return c;
   }
   return null;
+}
+
+function shouldFailOnMissingChromium() {
+  const ci = String(process.env.CI || '').toLowerCase();
+  if (ci === '1' || ci === 'true') return true;
+  if (process.env.PIQ_REQUIRE_CHROMIUM === '1') return true;
+  if (
+    process.env.PIQ_CHROMIUM_PATH ||
+    process.env.PIQ_CHROMIUM_BIN ||
+    process.env.CHROME_BIN ||
+    process.env.EDGE_BIN
+  ) {
+    return true;
+  }
+  return process.env.PIQ_ALLOW_MISSING_CHROMIUM !== '1';
 }
 
 function unescapeHtml(s) {
@@ -70,13 +91,13 @@ function readAllCss() {
   return order.map(f => `<style data-f="${f}">${fs.readFileSync(path.join(cssDir, f), 'utf8')}</style>`).join('\n');
 }
 
-function buildSmokeHtml(shell, theme, viewportW) {
+function buildSmokeHtml(shell, theme, viewportW, lang = 'en') {
   const indexHtml = fs.readFileSync(path.join(WEB_ROOT, 'index.html'), 'utf8');
   const bodyMatch = indexHtml.match(/<body>([\s\S]*?)<!-- Load order:/);
   assert.ok(bodyMatch, 'Could not locate body markup in web_frontend/index.html');
   const styles = readAllCss();
   return `<!doctype html>
-<html lang="en" data-theme="${theme}">
+<html lang="${lang}" data-theme="${theme}">
 <head><meta charset="utf-8">${styles}</head>
 <body class="${shell ? 'piq-shell' : ''}">
 ${bodyMatch[1]}
@@ -87,12 +108,22 @@ ${bodyMatch[1]}
     const el = document.querySelector(sel);
     if (!el) return null;
     const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
     return {
       display: cs.display,
       position: cs.position,
       width: parseFloat(cs.width) || 0,
       height: parseFloat(cs.height) || 0,
+      rectW: r.width,
+      rectH: r.height,
+      rectRight: r.right,
+      scrollW: el.scrollWidth || 0,
+      clientW: el.clientWidth || 0,
+      scrollH: el.scrollHeight || 0,
+      clientH: el.clientHeight || 0,
       fontSize: parseFloat(cs.fontSize) || 0,
+      fontWeight: cs.fontWeight,
+      whiteSpace: cs.whiteSpace,
       backgroundColor: cs.backgroundColor,
       borderTopWidth: parseFloat(cs.borderTopWidth) || 0,
       fill: cs.fill,
@@ -100,6 +131,27 @@ ${bodyMatch[1]}
       boxSizing: cs.boxSizing
     };
   };
+
+  const lang = document.documentElement.lang;
+  if (lang === 'es') {
+    const esMap = {
+      'cal.lgPeriod': 'Período',
+      'cal.lgPred': 'Previsto',
+      'cal.lgOv': 'Ovulación',
+      'cal.lgOvWin': 'Ventana ovulatoria',
+      'cal.lgLc': 'Menos seguro',
+      'cal.logToday': 'Registrar hoy'
+    };
+    for (const el of document.querySelectorAll('#pg-cal [data-i18n]')) {
+      const k = el.getAttribute('data-i18n');
+      if (k && Object.prototype.hasOwnProperty.call(esMap, k)) {
+        el.textContent = esMap[k];
+      }
+    }
+  } else if (lang === 'zh-CN') {
+    const jh1 = document.querySelector('#pg-journal h1');
+    if (jh1) jh1.textContent = '12月12日 · 星期六';
+  }
 
   const out = { parsedSheets: {}, pages: {} };
   for (const st of document.querySelectorAll('style[data-f]')) {
@@ -143,10 +195,15 @@ ${bodyMatch[1]}
   };
 
   activateOnly('pg-cal');
+  const pgCal = document.getElementById('pg-cal');
   out.pages.cal = {
     sky: read('#pg-cal #sky'),
     header: read('#pg-cal header'),
-    cal: read('#pg-cal #cal')
+    cal: read('#pg-cal #cal'),
+    lgd: read('#pg-cal #lgd'),
+    ql: read('#pg-cal #ql'),
+    pgSW: pgCal ? pgCal.scrollWidth : 0,
+    docSW: document.documentElement.scrollWidth
   };
 
   activateOnly('pg-hist');
@@ -162,6 +219,11 @@ ${bodyMatch[1]}
     stage: read('#pg-you #stage')
   };
 
+  activateOnly('pg-journal');
+  out.pages.journal = {
+    h1: read('#pg-journal h1')
+  };
+
   activateOnly('pg-auth');
   out.pages.auth = {
     asky: read('#pg-auth #asky'),
@@ -174,11 +236,33 @@ ${bodyMatch[1]}
 </body></html>`;
 }
 
-function runHeadlessCheck(bin, shell, theme, w, h) {
+function escapeAttr(s) {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+}
+
+function runHeadlessCheck(bin, shell, theme, w, h, lang = 'en') {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'piq-css-smoke-'));
   try {
-    const htmlPath = path.join(tmpDir, `${shell ? 'desk' : 'mob'}_${theme}.html`);
-    fs.writeFileSync(htmlPath, buildSmokeHtml(shell, theme, w), 'utf8');
+    const innerHtml = buildSmokeHtml(shell, theme, w, lang);
+    // Host inside an exact w x h same-origin srcdoc iframe so narrow mobile viewports (e.g. 360x740)
+    // render with true window.innerWidth === w even on Windows Edge where OS min-window-width > 360px.
+    const hostHtml = `<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;}</style></head>
+<body>
+<iframe id="piq-frame" style="border:0;display:block;width:${w}px;height:${h}px" srcdoc="${escapeAttr(innerHtml)}"></iframe>
+<pre id="piq-smoke-out"></pre>
+<script>
+window.addEventListener('load', () => {
+  const f = document.getElementById('piq-frame');
+  const innerOut = f && f.contentDocument && f.contentDocument.getElementById('piq-smoke-out');
+  document.getElementById('piq-smoke-out').textContent = innerOut ? innerOut.textContent : '';
+});
+</script>
+</body></html>`;
+    const htmlPath = path.join(tmpDir, `${shell ? 'desk' : 'mob'}_${theme}_${lang}.html`);
+    fs.writeFileSync(htmlPath, hostHtml, 'utf8');
+    const hostW = Math.max(w, 600);
+    const hostH = Math.max(h, 800);
     const dom = execFileSync(
       bin,
       [
@@ -186,32 +270,38 @@ function runHeadlessCheck(bin, shell, theme, w, h) {
         '--no-sandbox',
         '--disable-gpu',
         '--disable-dev-shm-usage',
-        `--window-size=${w},${h}`,
+        `--window-size=${hostW},${hostH}`,
         '--dump-dom',
         'file:///' + htmlPath.replace(/\\/g, '/')
       ],
       { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }
     );
     const m = dom.match(/<pre id="piq-smoke-out">([\s\S]*?)<\/pre>/);
-    assert.ok(m, 'Headless Chromium did not emit #piq-smoke-out');
+    assert.ok(m && m[1].trim().length > 0, 'Headless Chromium did not emit #piq-smoke-out');
     return JSON.parse(unescapeHtml(m[1]));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-test('CSS layout smoke: flattened stylesheets parse & lay out Insights/Auth/Today/Cal/Hist/You in Chromium', t => {
+test('CSS layout smoke: flattened stylesheets parse & lay out Insights/Auth/Today/Cal/Hist/You/Journal in Chromium', t => {
   const bin = findChromiumExecutable();
   if (!bin) {
-    t.skip('No local Edge/Chromium executable found (set PIQ_CHROMIUM_BIN to enable).');
+    if (shouldFailOnMissingChromium()) {
+      assert.fail(
+        'Chromium/Edge executable is required for CSS layout smoke (CI/strict mode forbids silent skip; set PIQ_CHROMIUM_PATH or PIQ_CHROMIUM_BIN).'
+      );
+    }
+    t.skip('No local Edge/Chromium executable found (PIQ_ALLOW_MISSING_CHROMIUM=1 opt-out active).');
     return;
   }
 
   for (const cfg of [
-    { name: 'mobile_dark', shell: false, theme: 'astral_night', w: 411, h: 914 },
-    { name: 'desktop_dark', shell: true, theme: 'astral_night', w: 1280, h: 800 }
+    { name: 'mobile_dark_en', shell: false, theme: 'astral_night', w: 411, h: 914, lang: 'en' },
+    { name: 'mobile_light_es_360', shell: false, theme: 'astral_day', w: 360, h: 740, lang: 'es' },
+    { name: 'desktop_dark_zh', shell: true, theme: 'astral_night', w: 1280, h: 800, lang: 'zh-CN' }
   ]) {
-    const res = runHeadlessCheck(bin, cfg.shell, cfg.theme, cfg.w, cfg.h);
+    const res = runHeadlessCheck(bin, cfg.shell, cfg.theme, cfg.w, cfg.h, cfg.lang);
 
     // Every stylesheet must parse into real CSSOM rules (insights.css flat => >300 top-level rules).
     assert.ok(res.parsedSheets['insights.css'] >= 300, `${cfg.name}: insights.css rule count unexpectedly low (${res.parsedSheets['insights.css']})`);
@@ -240,5 +330,23 @@ test('CSS layout smoke: flattened stylesheets parse & lay out Insights/Auth/Toda
       assert.equal(res.pages[p].header.display, 'flex', `${cfg.name}: #pg-${p} header must be flex`);
     }
     assert.equal(res.pages.auth.asky.position, 'absolute', `${cfg.name}: #pg-auth #asky must be absolute`);
+
+    // VMW-006 / VMA-008: 360x740 Spanish Calendar zero horizontal overflow + #ql single-line nowrap
+    if (cfg.name === 'mobile_light_es_360') {
+      const cal = res.pages.cal;
+      assert.ok(cal.pgSW <= 360, `360x740 es Calendar overflowed horizontally: pgSW=${cal.pgSW} (> 360)`);
+      assert.equal(cal.ql.whiteSpace, 'nowrap', '360x740 es Calendar #ql must have white-space: nowrap');
+      assert.ok(cal.ql.rectH <= 54, `360x740 es Calendar #ql wrapped onto multiple lines: height=${cal.ql.rectH}`);
+      assert.ok(cal.ql.rectRight <= 360.5, `360x740 es Calendar #ql clipped past right viewport edge: right=${cal.ql.rectRight}`);
+    }
+
+    // VMW-007: 1280x800 desktop zh-CN Journal h1 font-weight must be 400 (anti-hairline/synthetic-bold)
+    if (cfg.name === 'desktop_dark_zh') {
+      assert.equal(
+        res.pages.journal.h1.fontWeight,
+        '400',
+        `desktop zh-CN body.piq-shell:lang(zh) #pg-journal h1 font-weight must be '400', got '${res.pages.journal.h1.fontWeight}'`
+      );
+    }
   }
 });

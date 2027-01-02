@@ -69,13 +69,14 @@ packages:
       expect(violations.any((String v) => v.contains('evil_telemetry')), isTrue);
     });
 
-    test('checkPolyformHeaders rejects missing header in .kt, .cpp, .sh', () {
+    test('checkPolyformHeaders rejects missing header in .kt, .cpp (runner & windows/tests), .sh', () {
       final List<String> violations = checkPolyformHeaders(
         repoRoot: repoRoot,
         policy: policy,
         syntheticFiles: <String, String>{
           'android/app/Foo.kt': 'package demo\nclass Foo {}',
           'windows/runner/bar.cpp': '#include <windows.h>\nint x = 0;',
+          'windows/tests/no_header.cpp': '#include <cstdio>\nint main() { return 0; }',
           'tool/ci/baz.sh': '#!/usr/bin/env bash\necho hi',
           'tool/ci/good.sh':
               '#!/usr/bin/env bash\n# PolyForm Noncommercial License 1.0.0\necho ok',
@@ -83,11 +84,12 @@ packages:
       );
       expect(violations.any((String v) => v.contains('Foo.kt')), isTrue);
       expect(violations.any((String v) => v.contains('bar.cpp')), isTrue);
+      expect(violations.any((String v) => v.contains('windows/tests/no_header.cpp')), isTrue);
       expect(violations.any((String v) => v.contains('baz.sh')), isTrue);
       expect(violations.any((String v) => v.contains('good.sh')), isFalse);
     });
 
-    test('checkNoLiteralVersion flags code literals while ignoring comments', () {
+    test('checkNoLiteralVersion uses token boundaries & ignores comments', () {
       expect(
         checkNoLiteralVersion(
           relPath: 'lib/app/foo.dart',
@@ -107,10 +109,18 @@ packages:
       expect(
         checkNoLiteralVersion(
           relPath: 'web_frontend/js/a.js',
-          content: "const v = '9.9.9';\n",
+          content: "const v = 'v9.9.9';\n",
           versionName: '9.9.9',
         ),
         isNotEmpty,
+      );
+      expect(
+        checkNoLiteralVersion(
+          relPath: 'web_frontend/js/a.js',
+          content: "const unrelated = '19.9.9'; const sub = '9.9.9.1';\n",
+          versionName: '9.9.9',
+        ),
+        isEmpty,
       );
     });
 
@@ -295,12 +305,13 @@ packages:
       );
     });
 
-    test('M7 checkAndroidManifestAndBackupXml catches allowBackup, permissions, exported, and missing XML excludes', () {
+    test('M7 checkAndroidManifestAndBackupXml catches DOCTYPE, FQ components, camera uses-feature, allowBackup, permissions, exported, and missing XML excludes', () {
       const String badManifest = '''
 <manifest>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.CAMERA" />
   <application android:allowBackup="true">
-    <provider android:name=".ExportShareProvider" android:exported="true" />
+    <provider android:name="io.github.yui0818.periodiq.ExportShareProvider" android:exported="true" />
     <receiver android:name=".ReminderReceiver" android:exported="false" />
   </application>
 </manifest>
@@ -316,13 +327,33 @@ packages:
       expect(v.any((String s) => s.contains('allowBackup')), isTrue);
       expect(v.any((String s) => s.contains('usesCleartextTraffic')), isTrue);
       expect(v.any((String s) => s.contains('ExportShareProvider')), isTrue);
+      expect(v.any((String s) => s.contains('android.hardware.camera')), isTrue);
       expect(v.any((String s) => s.contains('<include>')), isTrue);
       expect(v.any((String s) => s.contains('full_backup_content.xml')), isTrue);
+
+      // DOCTYPE/ENTITY injection rejected fail-closed
+      final List<String> xxeHits = checkAndroidManifestAndBackupXml(
+        manifestXml: '<!DOCTYPE manifest><manifest><application /></manifest>',
+        dataExtractionRulesXml: '<data-extraction-rules/>',
+        fullBackupContentXml: '<full-backup-content/>',
+        policy: policy,
+      );
+      expect(xxeHits.any((String s) => s.contains('DOCTYPE')), isTrue);
     });
 
-    test('M7 checkAndroidScreenPrivacyHooks catches missing API 33+ and onPause hooks', () {
+    test('M7 checkAndroidScreenPrivacyHooks catches missing and commented-out hooks', () {
       expect(
         checkAndroidScreenPrivacyHooks('class MainActivity {}', policy).length,
+        equals(policy.androidRequiredScreenPrivacyTokens.length),
+      );
+      const String commentedOut = '''
+class MainActivity {
+  // setRecentsScreenshotEnabled(false)
+  /* override fun onPause() { window.addFlags(FLAG_SECURE) } */
+}
+''';
+      expect(
+        checkAndroidScreenPrivacyHooks(commentedOut, policy).length,
         equals(policy.androidRequiredScreenPrivacyTokens.length),
       );
     });
@@ -383,18 +414,171 @@ Future<void> _executeFivePointWipe() async {
       );
     });
 
-    test('M7 checkPpgPrivacyDisclosureSync catches missing lumaFrame disclosure', () {
+    test('M7/M8 checkPpgPrivacyDisclosureSync catches missing keys across all 10 emitted PPG fields', () {
       expect(
         checkPpgPrivacyDisclosureSync(
           privacyMd: 'Only scalar redMean',
           ppgCameraHandlerKt: 'KDoc redMean only',
         ).length,
-        equals(6),
+        equals((kPpgEmittedPayloadKeys.length - 1) * 2),
       );
+      final String allKeys = kPpgEmittedPayloadKeys.join(', ');
       expect(
         checkPpgPrivacyDisclosureSync(
-          privacyMd: 'Transient lumaFrame, greenMean, blueMean in RAM only.',
-          ppgCameraHandlerKt: 'Emits lumaFrame, greenMean, blueMean transiently.',
+          privacyMd: 'Emits $allKeys in RAM only.',
+          ppgCameraHandlerKt: 'Emits $allKeys transiently.',
+        ),
+        isEmpty,
+      );
+      // Removing a single key (e.g. aeLocked) must fail closed
+      final String missingOne = allKeys.replaceAll('aeLocked', 'omitted');
+      expect(
+        checkPpgPrivacyDisclosureSync(
+          privacyMd: missingOne,
+          ppgCameraHandlerKt: allKeys,
+        ).any((String s) => s.contains('aeLocked')),
+        isTrue,
+      );
+    });
+
+    test('M8 checkBidirectionalRpcContract catches ghost JS RPCs, unregistered Dart routes, and route count drift', () {
+      const String sampleDispatcher = '''
+      switch (method) {
+        'app.info' => _handleAppInfo(),
+        'backup.restoreSnapshot' => _handleRestore(),
+      }
+      ''';
+      // Clean bidirectional match (2 Dart routes: 1 JS-invoked + 1 backend-only, plus 1 host-intercepted JS call)
+      expect(
+        checkBidirectionalRpcContract(
+          dispatcherSource: sampleDispatcher,
+          jsFiles: const <String, String>{
+            'web_frontend/js/a.js':
+                "rpc('app.info', {}); PIQCore.invoke('window.syncTiltPort', {});",
+          },
+          expectedRouteCount: 2,
+        ),
+        isEmpty,
+      );
+
+      // Poison 1: JS invokes undeclared rpc('foo.ghost')
+      final List<String> ghostHits = checkBidirectionalRpcContract(
+        dispatcherSource: sampleDispatcher,
+        jsFiles: const <String, String>{
+          'web_frontend/js/a.js':
+              "rpc('app.info', {}); rpc('foo.ghost', {}); PIQCore.invoke('window.syncTiltPort', {});",
+        },
+        expectedRouteCount: 2,
+      );
+      expect(ghostHits.any((String s) => s.contains('foo.ghost')), isTrue);
+
+      // Poison 2: Dart exposes unregistered route not invoked by JS + route count drift
+      const String extraRouteDispatcher = '''
+      switch (method) {
+        'app.info' => _handleAppInfo(),
+        'app.orphan' => _handleOrphan(),
+        'backup.restoreSnapshot' => _handleRestore(),
+      }
+      ''';
+      final List<String> orphanHits = checkBidirectionalRpcContract(
+        dispatcherSource: extraRouteDispatcher,
+        jsFiles: const <String, String>{
+          'web_frontend/js/a.js':
+              "rpc('app.info', {}); PIQCore.invoke('window.syncTiltPort', {});",
+        },
+        expectedRouteCount: 2,
+      );
+      expect(orphanHits.any((String s) => s.contains('app.orphan')), isTrue);
+      expect(orphanHits.any((String s) => s.contains('route count mismatch')), isTrue);
+    });
+
+    test('M8 checkFfiWiperAbiContract catches bare lseek, swapped 32-bit branch, and renamed non-VarArgs open()', () {
+      const String badWiper = '''
+typedef _PosixOpenNative = Int32 Function(Pointer<Utf8> path, Int32 flags, Uint32 mode);
+typedef _PosixLseekNative = Int64 Function(Int32 fd, Int64 offset, Int32 whence);
+static final _open = _libc.lookupFunction<_PosixOpenNative, _PosixOpenDart>('open');
+static final _lseek = _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>('lseek');
+''';
+      final List<String> badHits = checkFfiWiperAbiContract(badWiper);
+      expect(badHits.any((String s) => s.contains('VarArgs')), isTrue);
+      expect(badHits.any((String s) => s.contains('bare lseek')), isTrue);
+
+      // Poison: swapped branch binds bare 'lseek' (Int64) on 32-bit Android and 'lseek64' in fallback!
+      const String swappedBranchWiper = '''
+typedef _PosixOpenNative = Int32 Function(Pointer<Utf8> path, Int32 flags, VarArgs<(Uint32,)>);
+typedef _PosixLseekNative = Int64 Function(Int32 fd, Int64 offset, Int32 whence);
+static final _open = _libc.lookupFunction<_PosixOpenNative, _PosixOpenDart>('open', isLeaf: true);
+static final _PosixLseekDart _lseek = _resolveLseek();
+static _PosixLseekDart _resolveLseek() {
+  final abi = Abi.current();
+  if (abi == Abi.androidArm || abi == Abi.androidIA32) {
+    return _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>('lseek', isLeaf: true);
+  }
+  return _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>('lseek64', isLeaf: true);
+}
+''';
+      final List<String> swappedHits = checkFfiWiperAbiContract(swappedBranchWiper);
+      expect(
+        swappedHits.any((String s) => s.contains('32-bit Android branch binds bare lseek')),
+        isTrue,
+      );
+
+      // Poison: decoy _PosixOpenNative declared, but actual open lookup uses renamed non-VarArgs typedef!
+      const String renamedOpenWiper = '''
+typedef _PosixOpenNative = Int32 Function(Pointer<Utf8> path, Int32 flags, VarArgs<(Uint32,)>);
+typedef _PosixOpenBad = Int32 Function(Pointer<Utf8> path, Int32 flags, Uint32 mode);
+typedef _PosixLseekNative = Int64 Function(Int32 fd, Int64 offset, Int32 whence);
+static final _open = _libc.lookupFunction<_PosixOpenBad, _PosixOpenDart>('open', isLeaf: true);
+static final _PosixLseekDart _lseek = _resolveLseek();
+static _PosixLseekDart _resolveLseek() {
+  final abi = Abi.current();
+  if (abi == Abi.androidArm || abi == Abi.androidIA32) {
+    return _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>('lseek64', isLeaf: true);
+  }
+  return _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>('lseek', isLeaf: true);
+}
+''';
+      final List<String> renamedHits = checkFfiWiperAbiContract(renamedOpenWiper);
+      expect(
+        renamedHits.any((String s) => s.contains('_PosixOpenBad') && s.contains('VarArgs')),
+        isTrue,
+      );
+
+      const String goodWiper = '''
+typedef _PosixOpenNative = Int32 Function(Pointer<Utf8> path, Int32 flags, VarArgs<(Uint32,)>);
+typedef _PosixLseekNative = Int64 Function(Int32 fd, Int64 offset, Int32 whence);
+static final _open = _libc.lookupFunction<_PosixOpenNative, _PosixOpenDart>('open', isLeaf: true);
+static final _PosixLseekDart _lseek = _resolveLseek();
+static _PosixLseekDart _resolveLseek() {
+  final abi = Abi.current();
+  if (abi == Abi.androidArm || abi == Abi.androidIA32) {
+    return _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>('lseek64', isLeaf: true);
+  }
+  return _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>('lseek', isLeaf: true);
+}
+''';
+      expect(checkFfiWiperAbiContract(goodWiper), isEmpty);
+    });
+
+    test('M8 checkCssFlatCompatibility catches nested CSS style rules and nested @media', () {
+      expect(
+        checkCssFlatCompatibility(
+          relPath: 'poison_nest.css',
+          cssSource: '.a { color: #fff; .b { color: red; } }',
+        ).any((String s) => s.contains('style-rule nesting')),
+        isTrue,
+      );
+      expect(
+        checkCssFlatCompatibility(
+          relPath: 'poison_media.css',
+          cssSource: '.a { @media (min-width: 600px) { color: red; } }',
+        ).any((String s) => s.contains('nest @media')),
+        isTrue,
+      );
+      expect(
+        checkCssFlatCompatibility(
+          relPath: 'clean.css',
+          cssSource: '@media (min-width: 600px) { .a { color: #fff; } } @keyframes k { from { opacity: 0; } to { opacity: 1; } }',
         ),
         isEmpty,
       );

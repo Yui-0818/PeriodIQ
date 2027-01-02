@@ -41,21 +41,40 @@ function Invoke-Checked {
 }
 
 function Invoke-PrGates {
-    param([Parameter(Mandatory = $true)][string]$GateScope)
-
-    # Validate single-source policy JSON & GitHub Actions workflow YAML when python/python3 is available.
-    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
-    if ($null -eq $pyCmd) { $pyCmd = Get-Command python3 -ErrorAction SilentlyContinue }
+    param(
+        [Parameter(Mandatory = $true)][string]$GateScope,
+        [Parameter(Mandatory = $true)][string]$GateMode
+    )
 
     if ($GateScope -in @('All', 'Static')) {
+        # CI-009: Validate single-source policy JSON natively in PowerShell (never skipped when Python is absent).
+        Write-Host '==> Validate privacy_gate_policy.json (native ConvertFrom-Json)' -ForegroundColor Cyan
+        $policyFile = Join-Path $RepoRoot 'tool\ci\privacy_gate_policy.json'
+        if (-not (Test-Path $policyFile -PathType Leaf)) {
+            throw "Missing single-source policy JSON: $policyFile"
+        }
+        $null = Get-Content -Path $policyFile -Raw -Encoding UTF8 | ConvertFrom-Json
+
+        # CI-009: Validate GitHub Actions workflow YAML when PyYAML is available; fail closed in Release mode, warn loudly in PR mode.
+        $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+        if ($null -eq $pyCmd) { $pyCmd = Get-Command python3 -ErrorAction SilentlyContinue }
+        $yamlValidated = $false
         if ($null -ne $pyCmd) {
-            Invoke-Checked 'Validate privacy_gate_policy.json' {
-                & $pyCmd.Source -c "import json; json.load(open('tool/ci/privacy_gate_policy.json', encoding='utf-8'))"
-            }
-            Invoke-Checked 'Validate .github/workflows/ci.yml' {
-                & $pyCmd.Source -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml', encoding='utf-8'))"
+            & $pyCmd.Source -c "import yaml" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                Invoke-Checked 'Validate .github/workflows/ci.yml (PyYAML)' {
+                    & $pyCmd.Source -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml', encoding='utf-8'))"
+                }
+                $yamlValidated = $true
             }
         }
+        if (-not $yamlValidated) {
+            if ($GateMode -eq 'Release') {
+                throw 'PyYAML (python + pyyaml) is required in Release mode to validate .github/workflows/ci.yml.'
+            }
+            Write-Warning 'Python/PyYAML not available on PATH; skipped .github/workflows/ci.yml YAML schema validation in PR mode (required in Release mode).'
+        }
+
         Invoke-Checked 'fvm flutter analyze' { fvm flutter analyze }
         Invoke-Checked 'Gate 1 — architecture, security invariants, negative self-tests, i18n' {
             fvm flutter test test/architecture/ test/i18n/
@@ -103,13 +122,13 @@ try {
     }
 
     if ($Mode -eq 'PR') {
-        Invoke-PrGates -GateScope $Scope
+        Invoke-PrGates -GateScope $Scope -GateMode $Mode
         Write-Host "PeriodIQ Quality Gate ($Mode / $Scope) PASSED." -ForegroundColor Green
         return
     }
 
     # --- Release Mode: PR Gate + Gate 5B Sandbox + Builds + Gate 4B Privacy Gate v3 ---
-    Invoke-PrGates -GateScope 'All'
+    Invoke-PrGates -GateScope 'All' -GateMode $Mode
 
     if (-not $SkipWindows -and -not $SkipSandboxSmoke) {
         $smokeScript = Join-Path $RepoRoot 'tool\ci\run_windows_sandbox_smoke.ps1'

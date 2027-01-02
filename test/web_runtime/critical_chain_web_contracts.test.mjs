@@ -1709,3 +1709,200 @@ test('Gate 2C (xiii): history.js eliminates setSY phantom shift, keeps o.first r
     cb(frame * 16.67);
   }
 });
+
+// ---------------------------------------------------------------------------
+// (xiv) v4.1.4 M4/M5 Critical-Chain Runtime Contracts:
+//       WUI-001, WUI-002/WUI-003/WSEC-002, WSEC-001/WSEC-003/WSEC-007,
+//       WUI-005, VMW-003, CI-004, CI-010 (DEC-05)
+// ---------------------------------------------------------------------------
+test('Gate 2C (xiv): WUI-001 validIntervals v.end parity on <7d/>90d gaps & VMW-003 hist() mood/tags', () => {
+  const h = createHarness({ reducedMotion: true });
+  loadCoreStack(h);
+
+  // WUI-001: <7d (4d) and >90d (120d) gaps interleaved with valid intervals (28d, 9d, 29d)
+  h.eval(`
+    applyVaultStatus({ vaultState: 'unlocked', nickname: 'Luna' }, { silent: true });
+    core._data.applyHydrate({
+      cycles: [
+        { id: 1, s: core._data.un('2026-01-01'), e: core._data.un('2026-01-05') },
+        { id: 2, s: core._data.un('2026-01-29'), e: core._data.un('2026-02-02') }, // +28d valid
+        { id: 3, s: core._data.un('2026-02-02'), e: core._data.un('2026-02-04') }, // +4d (<7d invalid)
+        { id: 4, s: core._data.un('2026-06-02'), e: core._data.un('2026-06-06') }, // +120d (>90d invalid)
+        { id: 5, s: core._data.un('2026-06-11'), e: core._data.un('2026-06-15') }, // +9d valid
+        { id: 6, s: core._data.un('2026-07-10'), e: core._data.un('2026-07-14') }  // +29d valid
+      ],
+      daily: [
+        { id: 1, n: core._data.un('2026-07-10'), flow_level: 4, pain_present: false, mood_level: 6, mood_tags: ['calm', 'focused'] },
+        { id: 2, n: core._data.un('2026-07-11'), flow_level: 5, pain_present: true, pain_level: 3, mood_level: 8, mood_tags: ['focused', 'rested'] }
+      ],
+      journal: [],
+      signals: []
+    });
+    core.m.syncToday('2026-07-20');
+    core._data.recompute();
+  `);
+
+  const vi = JSON.parse(h.eval('JSON.stringify(core.stats().validIntervals)'));
+  assert.equal(vi.length, 3, 'Only intervals in [7..90] days belong in validIntervals');
+  assert.deepEqual(
+    vi.map(v => ({ len: v.len, endIso: h.eval(`core._data.iso(${v.end})`) })),
+    [
+      { len: 28, endIso: '2026-01-29' },
+      { len: 9, endIso: '2026-06-11' },
+      { len: 29, endIso: '2026-07-10' }
+    ],
+    'WUI-001: each validInterval.end must match its true closing cycle start date (no starts[k+1] index shift)'
+  );
+
+  // Verify insights.js builds state.CH directly from Q.validIntervals v.end (not starts[k + 1])
+  const insSrc = readWeb('js/pages/insights.js');
+  assert.ok(insSrc.includes('v.end - base'), 'WUI-001: insights.js must compute state.CH d from v.end - base');
+  assert.ok(!/state\.CH\.push\(\{\s*d:\s*st\[k\s*\+\s*1\]/.test(insSrc), 'WUI-001: insights.js must not index starts[k + 1] for state.CH');
+
+  // VMW-003: state.js hist() aggregates mood_level & mood_tags instead of hardcoding '' / []
+  const latestHist = JSON.parse(h.eval('JSON.stringify(core.hist()[0])'));
+  assert.equal(latestHist.mood, '7 / 10 · 6–8', 'VMW-003: hist() must aggregate mood_level mean and range');
+  assert.deepEqual(latestHist.sym, ['calm', 'focused', 'rested'], 'VMW-003: hist() must aggregate deduplicated mood_tags');
+});
+
+test('Gate 2C (xv): WUI-002/WUI-003/WSEC-002 clearRoll deletes el._h and lock scrub wipes .cv/#cyc .mut/#cfm/#rhr-t1/#rhr-t2', () => {
+  const h = createHarness({ reducedMotion: true });
+  loadCoreStack(h);
+
+  // Exercise core.clearRoll() directly (exposed on core after register)
+  h.eval(`core.register([{ id: 'today', factory: () => ({ size(){}, setSY(){}, resetView(){}, refresh(){}, cacheInk(){} }) }]);`);
+  const rollEl = makeElement('h1', 'ttl');
+  rollEl.textContent = 'Day 12';
+  rollEl._h = 'Day 12';
+  h.sandbox.__rollEl = rollEl;
+  h.eval('core.clearRoll(__rollEl);');
+  assert.equal(rollEl.textContent, '', 'WUI-003: core.clearRoll must clear DOM text');
+  assert.equal('_h' in rollEl, false, 'WUI-003: core.clearRoll must delete cached el._h so re-unlock repaints identical HTML');
+
+  // Verify #rhr-t1/#rhr-t2 are cleared with clearRoll (deleting _h) on vault:locked in app.js
+  const rhrT1 = h.getOrCreate('rhr-t1');
+  const rhrT2 = h.getOrCreate('rhr-t2');
+  rhrT1.textContent = '62 bpm';
+  rhrT1._h = '62 bpm';
+  rhrT2.textContent = '60 bpm';
+  rhrT2._h = '60 bpm';
+  const cfm = h.getOrCreate('cfm');
+  cfm.textContent = 'Delete May 1 period?';
+  h.sandbox.PIQCore.__onNativeEvent(JSON.stringify({ event: 'vault:locked', payload: { reason: 'manual' } }));
+  assert.equal(rhrT1.textContent, '');
+  assert.equal('_h' in rhrT1, false, 'WUI-003: #rhr-t1._h must be deleted on lock');
+  assert.equal(rhrT2.textContent, '');
+  assert.equal('_h' in rhrT2, false, 'WUI-003: #rhr-t2._h must be deleted on lock');
+  assert.equal(cfm.textContent, '', 'WSEC-002: #cfm must be scrubbed on vault:locked');
+
+  // Verify page-level lock scrubs across history.js, calendar.js, today.js, insights.js
+  const histSrc = readWeb('js/pages/history.js');
+  assert.ok(histSrc.includes("'.cv'") && histSrc.includes("'#cyc .mut'"), 'WUI-002: history.js scrubLock must wipe .cv and #cyc .mut');
+  const calSrc = readWeb('js/pages/calendar.js');
+  assert.ok(calSrc.includes('#cfm') && calSrc.includes('clearRoll'), 'WSEC-002/WUI-003: calendar.js scrubLock must clear #cfm and delete _h via clearRoll');
+  const todaySrc = readWeb('js/pages/today.js');
+  assert.ok(todaySrc.includes('clearRoll') || todaySrc.includes('delete el._h'), 'WUI-003: today.js scrubLock must delete el._h');
+  const insSrc = readWeb('js/pages/insights.js');
+  assert.ok(insSrc.includes('clearRoll') || insSrc.includes('delete el._h'), 'WUI-003: insights.js scrubLock must delete el._h');
+});
+
+test('Gate 2C (xvi): WSEC-001/WSEC-003/WSEC-007 LOCK_EPOCH drops post-lock edit & picker completions; CI-004 2-arg export', async () => {
+  const sent = [];
+  const h = createHarness({
+    bridgePost: raw => sent.push(JSON.parse(raw))
+  });
+  loadCoreStack(h);
+  h.eval(`
+    applyVaultStatus({ vaultState: 'unlocked', nickname: 'Luna' }, { silent: true });
+    core.m.syncToday('2026-12-15');
+  `);
+
+  // CI-004: saveExportFile & shareExportFile take strictly 2 args (no dead 3rd content arg)
+  assert.equal(h.eval('core.api.backup.saveExportFile.length'), 2, 'CI-004: saveExportFile must take 2 parameters (format, suggestedFileName)');
+  assert.equal(h.eval('core.api.backup.shareExportFile.length'), 2, 'CI-004: shareExportFile must take 2 parameters (format, suggestedFileName)');
+
+  // WSEC-001 + WSEC-007: start interactive picker & edit.js applyBoundary, then lock mid-await
+  const todayN = h.eval('core.m.TODAY');
+  const pSave = h.eval("core.api.backup.saveExportFile('json', 'backup.json')");
+  const pPick = h.eval("core.api.backup.pickBackupFile('json', 1048576)");
+  const pEdit = h.eval(`core.edit('start', ${todayN})`);
+
+  const saveReq = sent.find(r => r.method === 'backup.saveExportFile');
+  const pickReq = sent.find(r => r.method === 'backup.pickBackupFile');
+  const editReq = sent.find(r => r.method === 'cycles.applyBoundary');
+  assert.ok(saveReq && pickReq && editReq, 'All 3 RPCs must be dispatched while unlocked');
+  assert.deepEqual(Object.keys(saveReq.params).sort(), ['format', 'suggestedFileName'], 'CI-004: saveExportFile must not send dead content field');
+  assert.ok(h.timers.some(t => !t.cleared && t.ms > 30000), 'WSEC-007: interactive OS picker RPCs must use extended timeout > 30s');
+
+  // Lock vault while all 3 calls are in flight (bumping LOCK_EPOCH)
+  h.sandbox.PIQCore.__onNativeEvent(JSON.stringify({ event: 'vault:locked', payload: { reason: 'manual' } }));
+
+  // Resolve late native responses after lock
+  h.sandbox.PIQCore.__onNativeResponse(JSON.stringify({ id: saveReq.id, ok: true, result: { saved: true, path: 'backup.json' } }));
+  h.sandbox.PIQCore.__onNativeResponse(JSON.stringify({ id: pickReq.id, ok: true, result: { content: '{"secret":"leak"}' } }));
+  h.sandbox.PIQCore.__onNativeResponse(JSON.stringify({ id: editReq.id, ok: true, result: { applied: true } }));
+
+  const [resSave, resPick, resEdit] = await Promise.all([pSave, pPick, pEdit]);
+  assert.equal(resSave.ok, false, 'WSEC-001: post-lock saveExportFile reply must be stale-dropped');
+  assert.equal(resPick.ok, false, 'WSEC-001: post-lock pickBackupFile reply must be stale-dropped');
+  assert.equal(resEdit.ok, false, 'WSEC-003: post-lock core.edit() must discard applyBoundary completion');
+  assert.equal(resEdit.stale, true, 'WSEC-003: post-lock core.edit() must return stale: true');
+
+  // WSEC-003: journal.js, calendar.detail.js, you.settings.js, you.js enforce captureAuthGuard()
+  for (const rel of ['js/pages/journal.js', 'js/pages/calendar.detail.js', 'js/pages/you.settings.js', 'js/pages/you.js']) {
+    assert.ok(readWeb(rel).includes('captureAuthGuard'), `WSEC-003: ${rel} must guard async post-await mutations with captureAuthGuard`);
+  }
+});
+
+test('Gate 2C (xvii): WUI-005 0-complete #k3 omits projected ongoing len & CI-010 (DEC-05) isTrustedTiltOrigin rejects "null" while keeping ""', () => {
+  // WUI-005: Verify today.js computes #k3 stats strictly from completed cycles (validLs), excluding ongoing projected len
+  const todaySrc = readWeb('js/pages/today.js');
+  assert.ok(
+    todaySrc.includes('const validLs = rows.filter(r => !r[2] && r[1] >= 7 && r[1] <= 90).map(r => r[1])') &&
+      todaySrc.includes('all = validLs'),
+    'WUI-005: today.js #k3 must exclude ongoing projected row (!r[2]) from completed-cycle statistics'
+  );
+  assert.ok(
+    todaySrc.includes("if (!all.length) {\n        $('#c3t').textContent = t('today.firstOpen');") ||
+      /if\s*\(\s*!all\.length\s*\)\s*\{[\s\S]{0,80}today\.firstOpen/.test(todaySrc),
+    'WUI-005: today.js #k3 must show today.firstOpen when 0 completed cycles exist'
+  );
+
+  // CI-010 / DEC-05: isTrustedTiltOrigin strictly rejects literal 'null' and allows '' (Android API 35 postWebMessage behavior)
+  const h = createHarness();
+  loadCoreStack(h);
+  h.eval(`
+    applyVaultStatus({ vaultState: 'unlocked', nickname: 'Luna' }, { silent: true });
+    core.register([{ id: 'today', factory: () => ({ size(){}, setSY(){}, resetView(){}, refresh(){}, cacheInk(){} }) }]);
+  `);
+
+  // Poisoned origin === 'null' (sandboxed iframe / opaque origin string) MUST be ignored (zero ACK)
+  let nullAcked = false;
+  h.sandbox.dispatchEvent({
+    type: 'message',
+    origin: 'null',
+    data: 'piq:tilt-port',
+    ports: [{
+      onmessage: null,
+      start() {},
+      postMessage() { nullAcked = true; },
+      close() {}
+    }]
+  });
+  assert.equal(nullAcked, false, 'CI-010: isTrustedTiltOrigin must strictly reject literal "null" origin');
+
+  // Empty-string origin === '' (empirically observed on Android API 35 AVD postWebMessage per DEC-05) MUST be accepted
+  const emptyAcks = [];
+  h.sandbox.dispatchEvent({
+    type: 'message',
+    origin: '',
+    data: 'piq:tilt-port',
+    ports: [{
+      onmessage: null,
+      start() {},
+      postMessage(m) { emptyAcks.push(m); },
+      close() {}
+    }]
+  });
+  assert.deepEqual(emptyAcks, ['piq:tilt-ack'], 'DEC-05: isTrustedTiltOrigin must keep "" allowed for Android postWebMessage');
+});

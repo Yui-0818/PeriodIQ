@@ -68,7 +68,7 @@
 |---|---|---|
 | **存储与加密** | 100% 本机 SQLite，`sqlite3mc` SQLCipher v4 全库加密 + `VaultMeta v2` AAD/HMAC + `Schema v3` 防回滚（`600,000` 次 PBKDF2-HMAC-SHA256） | 远程云端服务器（通常对服务商可见） |
 | **Android 联网权限** | **无**（不声明 `INTERNET`，`usesCleartextTraffic="false"`，`allowBackup="false"`，全域 D2D XML 排除，Privacy Gate v3 核验） | 完整联网与后台同步 |
-| **Windows 网络与端口** | **零**出站请求、**零**本地 HTTP / 回环端口监听（WebView2 InPrivate 虚拟主机 + 内存桥接，启用 PE CFG） | 云端接口、第三方 CDN 或本地监听端口 |
+| **Windows 网络与端口** | **零**出站请求、**零**本地 HTTP / 回环端口监听（WebView2 InPrivate `WebResourceRequested` 离线拦截 + 内存桥接，启用 PE CFG） | 云端接口、第三方 CDN 或本地监听端口 |
 | **账号 / 遥测 / 广告** | 单用户本地保险箱；零账号、零统计埋点、零广告 | 强制注册与数据追踪 SDK |
 | **数据自主权** | 兼容 v3 的 JSON/CSV 导入导出，导入前自动写入 AES-256-GCM 加密快照（滚动保留 15 份） | 平台锁定、难以迁移 |
 
@@ -78,7 +78,7 @@
 
 ## 核心特性
 
-- **双核解耦架构**：将唯一一套自适应单色前端（`web_frontend/`，Android 走原生 `WebView` + `WebViewAssetLoader`，Windows 走原生 `WebView2` 本地虚拟主机映射）与 **Headless Flutter/Dart 全加密内核** 通过进程内 JSON-RPC 内存桥直连 —— **零本地端口、零远程外链、零 CDN**。
+- **双核解耦架构**：将唯一一套自适应单色前端（`web_frontend/`，Android 走原生 `WebView` + `WebViewAssetLoader`，Windows 走原生 `WebView2` `WebResourceRequested` 离线 HTTP 拦截）与 **Headless Flutter/Dart 全加密内核** 通过进程内 JSON-RPC 内存桥直连 —— **零本地端口、零远程外链、零 CDN**。
 - **全库物理加密与单用户本地保险箱**：
   - 基于 `sqlite3mc` 的 **SQLCipher v4** 兼容模式全库加密（`PRAGMA cipher = 'sqlcipher'; PRAGMA legacy = 4;`），配 Fail-Closed 加密断言与损坏库改名隔离自愈（`*.corrupt-<timestamp>`）。
   - 两层信封密钥派生采用 **600,000 次 PBKDF2-HMAC-SHA256**（Android 端由 NDK 纯 C JNI `libpiq_pbkdf2.so` 加速并保留 Conscrypt 兜底；Windows 端在后台 Isolate 内经 `bcrypt.dll` FFI 加速）。
@@ -169,7 +169,7 @@ PeriodIQ-v4/
 ├─ assets/notices/          # 随包分发的 THIRD_PARTY_NOTICES.txt（Inter OFL 1.1、sqlite3mc MIT、WebView2 SDK）
 ├─ tool/ci/                 # 入库追踪的策略清单、双端 Privacy Gate v3 校验器与沙箱编排脚本
 ├─ android/                 # Kotlin WebViewAssetLoader 宿主、可选 Camera2 PPG（CAMERA required=false）、NDK libpiq_pbkdf2.so、D2D XML、三层防窥与 Privacy Gate v3
-├─ windows/                 # Win32/DWM 无边框壳、WebView2 InPrivate 虚拟主机、托盘常驻、BCrypt FFI 与 CTest 纯 C++ 核心
+├─ windows/                 # Win32/DWM 无边框壳、WebView2 InPrivate WebResourceRequested 离线拦截宿主、托盘常驻、BCrypt FFI 与 CTest 纯 C++ 核心
 ├─ design/logos/            # 品牌图标母版源
 └─ test/                    # 架构（17/17 全激活）、安全、Web 运行时（node --test）、三语、Bridge、数据、平台及 1,671 组黄金向量测试
 ```

@@ -110,6 +110,10 @@
       ".ExportShareProvider",
       ".ReminderReceiver"
     ],
+    "requiredOptionalCameraFeatures": [
+      "android.hardware.camera",
+      "android.hardware.camera.flash"
+    ],
     "requiredExcludedBackupDomains": [
       "root",
       "database",
@@ -137,6 +141,7 @@
       "nxCompat": 256,
       "guardCf": 16384
     },
+    "requiredPeDependentLoadFlags": 2560,
     "forbiddenBinaryStrings": [
       "PERIODIQ_TEST_ISOLATION",
       "PIQ_TEST_SANDBOX_ROOT",
@@ -145,6 +150,7 @@
     ],
     "forbiddenPathPatterns": [
       "[A-Za-z]:\\\\",
+      "(?<![A-Za-z])[A-Za-z]:/",
       "/home/",
       "/Users/",
       "my_project"

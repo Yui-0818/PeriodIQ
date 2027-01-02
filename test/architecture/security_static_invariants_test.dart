@@ -14,11 +14,22 @@ void main() {
   final GatePolicy policy = GatePolicy.loadFromRepoRoot(repoRoot);
 
   group('Gate 1 — Active Static Security & Compliance Invariants', () {
-    test('polyform copyright headers present across lib/, test/, android/, windows/runner/, tool/ci/', () {
+    test('polyform copyright headers present across lib/, test/, android/, windows/runner/, windows/tests/, tool/ci/', () {
       if (!(kModuleGateFlags['polyformHeaders'] ?? false)) return;
       final List<String> violations = checkPolyformHeaders(
         repoRoot: repoRoot,
         policy: policy,
+      );
+      expect(violations, isEmpty, reason: violations.join('\n'));
+    });
+
+    test('native_file_wiper.dart enforces 32-bit POSIX lseek64 & VarArgs open() FFI ABI (ERR-01 / CI-008)', () {
+      final File wiperFile = File(
+        joinPath(repoRoot.path, 'lib/platform/storage/native_file_wiper.dart'),
+      );
+      expect(wiperFile.existsSync(), isTrue);
+      final List<String> violations = checkFfiWiperAbiContract(
+        wiperFile.readAsStringSync(),
       );
       expect(violations, isEmpty, reason: violations.join('\n'));
     });

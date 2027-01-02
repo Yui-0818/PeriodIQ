@@ -68,7 +68,7 @@ Most cycle trackers store sensitive health records on remote servers, bundle beh
 |---|---|---|
 | **Storage & Encryption** | 100% local SQLite encrypted at rest via `sqlite3mc` SQLCipher v4 + `VaultMeta v2` AAD/HMAC + `Schema v3` anti-rollback (`600,000` PBKDF2-HMAC-SHA256 rounds) | Remote cloud servers (often vendor-accessible) |
 | **Android Network Permission** | **None** (`INTERNET` omitted, `usesCleartextTraffic="false"`, `allowBackup="false"`, full D2D XML exclusions, verified by Privacy Gate v3) | Full network & background sync |
-| **Windows Network & Ports** | **Zero** outbound requests and **zero** local HTTP / loopback ports (WebView2 InPrivate virtual host + memory bridge, PE CFG enabled) | Cloud APIs, CDNs, or local listeners |
+| **Windows Network & Ports** | **Zero** outbound requests and **zero** local HTTP / loopback ports (WebView2 InPrivate `WebResourceRequested` HTTP interception + memory bridge, PE CFG enabled) | Cloud APIs, CDNs, or local listeners |
 | **Accounts / Telemetry / Ads** | Single-user local vault; zero accounts, zero analytics, zero ads | Mandatory login & tracking SDKs |
 | **Data Ownership** | v3-compatible JSON/CSV import & export with rolling-15 AES-256-GCM pre-import snapshots | Vendor lock-in |
 
@@ -78,7 +78,7 @@ Most cycle trackers store sensitive health records on remote servers, bundle beh
 
 ## Key Features
 
-- **Dual-Core Decoupled Architecture**: Pairs a single adaptive monochrome web interface (`web_frontend/`, rendered via hardware-composited Android `WebView` + `WebViewAssetLoader` and Windows `WebView2` local virtual host mapping) with a **Headless Flutter/Dart encrypted kernel** over an in-process JSON-RPC bridge — **zero local ports, zero remote URLs, zero CDNs**.
+- **Dual-Core Decoupled Architecture**: Pairs a single adaptive monochrome web interface (`web_frontend/`, rendered via hardware-composited Android `WebView` + `WebViewAssetLoader` and Windows `WebView2` `WebResourceRequested` offline HTTP interception) with a **Headless Flutter/Dart encrypted kernel** over an in-process JSON-RPC bridge — **zero local ports, zero remote URLs, zero CDNs**.
 - **Full-Database Encryption & Single-User Vault**:
   - Whole-database `sqlite3mc` encryption in **SQLCipher v4** mode (`PRAGMA cipher = 'sqlcipher'; PRAGMA legacy = 4;`) with fail-closed cipher assertions and corruption quarantine (`*.corrupt-<timestamp>`).
   - Envelope key derivation powered by **600,000-iteration PBKDF2-HMAC-SHA256** (Android NDK pure C JNI `libpiq_pbkdf2.so` with Conscrypt fallback; Windows `bcrypt.dll` FFI inside a background isolate).
@@ -169,7 +169,7 @@ PeriodIQ-v4/
 ├─ assets/notices/          # Bundled THIRD_PARTY_NOTICES.txt (Inter OFL 1.1, sqlite3mc MIT, WebView2 SDK)
 ├─ tool/ci/                 # Tracked CI policy manifest, dual-platform Privacy Gate v3 verifier & sandbox runners
 ├─ android/                 # Kotlin WebViewAssetLoader host, Camera2 opt-in PPG (CAMERA required=false), NDK libpiq_pbkdf2.so, D2D XML, 3-layer shield & Privacy Gate v3
-├─ windows/                 # Win32/DWM frameless shell, WebView2 InPrivate virtual host, tray resident, BCrypt FFI & CTest core
+├─ windows/                 # Win32/DWM frameless shell, WebView2 InPrivate WebResourceRequested host, tray resident, BCrypt FFI & CTest core
 ├─ design/logos/            # Brand master icon assets
 └─ test/                    # Architecture (17/17 active), security, web runtime (node --test), i18n, bridge, data, platform & 1,671 golden vector tests
 ```

@@ -63,6 +63,7 @@ final class GatePolicy {
     required this.androidPermissionAllowlist,
     required this.androidRequiredAppAttributes,
     required this.androidRequiredNonExportedComponents,
+    required this.androidRequiredOptionalCameraFeatures,
     required this.androidRequiredExcludedBackupDomains,
     required this.androidRequiredScreenPrivacyTokens,
     required this.forbiddenFileExactNames,
@@ -93,6 +94,7 @@ final class GatePolicy {
   final Set<String> androidPermissionAllowlist;
   final Map<String, String> androidRequiredAppAttributes;
   final List<String> androidRequiredNonExportedComponents;
+  final List<String> androidRequiredOptionalCameraFeatures;
   final Set<String> androidRequiredExcludedBackupDomains;
   final List<String> androidRequiredScreenPrivacyTokens;
   final Set<String> forbiddenFileExactNames;
@@ -162,6 +164,13 @@ final class GatePolicy {
       androidRequiredAppAttributes: appAttrs,
       androidRequiredNonExportedComponents:
           strList(android['requiredNonExportedComponents']),
+      androidRequiredOptionalCameraFeatures:
+          android['requiredOptionalCameraFeatures'] != null
+              ? strList(android['requiredOptionalCameraFeatures'])
+              : const <String>[
+                  'android.hardware.camera',
+                  'android.hardware.camera.flash',
+                ],
       androidRequiredExcludedBackupDomains:
           strSet(android['requiredExcludedBackupDomains']),
       androidRequiredScreenPrivacyTokens:
@@ -598,6 +607,7 @@ List<String> checkPolyformHeaders({
     (dir: 'test', exts: <String>{'.dart'}),
     (dir: 'android', exts: <String>{'.kt', '.java', '.c', '.h', '.kts'}),
     (dir: 'windows/runner', exts: <String>{'.cpp', '.h'}),
+    (dir: 'windows/tests', exts: <String>{'.cpp', '.h'}),
     (dir: 'tool/ci', exts: <String>{'.ps1', '.sh', '.dart', '.mjs'}),
   ];
 
@@ -631,7 +641,9 @@ bool _isPolyformExcluded(String relPath, GatePolicy policy) {
   return false;
 }
 
-/// Rule: Checks non-comment source for hardcoded literal application version strings.
+/// Rule: Checks non-comment source for hardcoded literal application version strings
+/// using numeric token boundaries so unrelated numbers (e.g. `11.0.0` or `1.0.0.1`)
+/// do not false-positive while `'1.0.0'` and `'v1.0.0'` are caught (`CI-013`).
 List<String> checkNoLiteralVersion({
   required String relPath,
   required String content,
@@ -649,7 +661,10 @@ List<String> checkNoLiteralVersion({
               : relPath.endsWith('.css')
                   ? stripJsOrCssComments(content, allowLineComments: false)
                   : content;
-  if (stripped.contains(versionName)) {
+  final RegExp versionBoundary = RegExp(
+    '(?<![0-9.])${RegExp.escape(versionName)}(?![0-9.])',
+  );
+  if (versionBoundary.hasMatch(stripped)) {
     return <String>['$relPath contains hardcoded literal version "$versionName".'];
   }
   return const <String>[];
@@ -950,8 +965,10 @@ List<String> checkCssNoEnglishContentLiterals({
   return violations;
 }
 
-/// M7 (`SEAM1-001` / `TRD-001` / `AND-008`): Validates AndroidManifest attributes,
-/// component export safety, and D2D backup exclusion XML files.
+/// M7 (`SEAM1-001` / `TRD-001` / `AND-008` / `AND-011` / `CI-013`): Validates
+/// AndroidManifest attributes, XXE/DOCTYPE exclusion, short & fully-qualified
+/// component export safety, camera `<uses-feature required="false">`, and D2D
+/// backup exclusion XML files.
 List<String> checkAndroidManifestAndBackupXml({
   required String manifestXml,
   required String? dataExtractionRulesXml,
@@ -959,6 +976,11 @@ List<String> checkAndroidManifestAndBackupXml({
   required GatePolicy policy,
 }) {
   final List<String> violations = <String>[];
+  if (RegExp(r'<!(?:DOCTYPE|ENTITY)\b', caseSensitive: false)
+      .hasMatch(manifestXml)) {
+    violations.add('AndroidManifest.xml contains forbidden DOCTYPE/ENTITY declaration.');
+    return violations;
+  }
   final String cleanManifest = stripHtmlComments(manifestXml);
 
   // Extract <application ...> opening tag attributes
@@ -982,6 +1004,7 @@ List<String> checkAndroidManifestAndBackupXml({
   }
 
   // Exact permission allowlist
+  bool declaresCameraPermission = false;
   final RegExp permTag = RegExp(
     r'<uses-permission(?:-[a-z0-9]+)?\b[^>]*android:name\s*=\s*"([^"]+)"',
     caseSensitive: false,
@@ -991,19 +1014,78 @@ List<String> checkAndroidManifestAndBackupXml({
     if (!policy.androidPermissionAllowlist.contains(perm)) {
       violations.add('AndroidManifest.xml declares disallowed permission: $perm');
     }
+    if (perm == 'android.permission.CAMERA') {
+      declaresCameraPermission = true;
+    }
   }
 
-  // Required non-exported components
+  // Required non-exported components (accepts both short `.Foo` and FQ `appId.Foo`).
+  final RegExp anyCompTag = RegExp(
+    r'<(?:provider|receiver|service|activity)\b([^>]*)>',
+    caseSensitive: false,
+  );
+  final List<String> compAttrBlocks =
+      anyCompTag.allMatches(cleanManifest).map((Match m) => m.group(1) ?? '').toList();
   for (final String comp in policy.androidRequiredNonExportedComponents) {
-    final RegExp compTag = RegExp(
-      '<(?:provider|receiver|service|activity)\\b[^>]*android:name\\s*=\\s*"${RegExp.escape(comp)}"[^>]*>',
-      caseSensitive: false,
-    );
-    final Match? m = compTag.firstMatch(cleanManifest);
-    if (m == null) {
+    final String fqName = comp.startsWith('.')
+        ? '${policy.androidApplicationId}$comp'
+        : comp;
+    bool found = false;
+    for (final String attrs in compAttrBlocks) {
+      final Match? nameMatch = RegExp(
+        r'android:name\s*=\s*(?:"([^"]*)"|' "'" r"([^']*)'" r')',
+      ).firstMatch(attrs);
+      final String? name = nameMatch?.group(1) ?? nameMatch?.group(2);
+      if (name == comp || name == fqName) {
+        found = true;
+        final Match? expMatch = RegExp(
+          r'android:exported\s*=\s*(?:"([^"]*)"|' "'" r"([^']*)'" r')',
+        ).firstMatch(attrs);
+        final String? exported = expMatch?.group(1) ?? expMatch?.group(2);
+        if (exported?.toLowerCase() != 'false') {
+          violations.add(
+            'AndroidManifest.xml component $name must set android:exported="false".',
+          );
+        }
+      }
+    }
+    if (!found) {
       violations.add('AndroidManifest.xml missing component declaration: $comp');
-    } else if (!RegExp(r'android:exported\s*=\s*"false"').hasMatch(m.group(0)!)) {
-      violations.add('AndroidManifest.xml component $comp must set android:exported="false".');
+    }
+  }
+
+  // AND-011: require optional camera & camera.* <uses-feature android:required="false">
+  final Set<String> optionalCameraFeatures = <String>{};
+  final RegExp featureTag = RegExp(r'<uses-feature\b([^>]*)>', caseSensitive: false);
+  for (final Match m in featureTag.allMatches(cleanManifest)) {
+    final String attrs = m.group(1) ?? '';
+    final Match? nameMatch = RegExp(
+      r'android:name\s*=\s*(?:"([^"]*)"|' "'" r"([^']*)'" r')',
+    ).firstMatch(attrs);
+    final String? featName = nameMatch?.group(1) ?? nameMatch?.group(2);
+    if (featName != null &&
+        (featName == 'android.hardware.camera' ||
+            featName.startsWith('android.hardware.camera.'))) {
+      final Match? reqMatch = RegExp(
+        r'android:required\s*=\s*(?:"([^"]*)"|' "'" r"([^']*)'" r')',
+      ).firstMatch(attrs);
+      final String? req = reqMatch?.group(1) ?? reqMatch?.group(2);
+      if (req?.toLowerCase() != 'false') {
+        violations.add(
+          'AndroidManifest.xml <uses-feature android:name="$featName"> must set android:required="false".',
+        );
+      } else {
+        optionalCameraFeatures.add(featName);
+      }
+    }
+  }
+  if (declaresCameraPermission) {
+    for (final String reqFeat in policy.androidRequiredOptionalCameraFeatures) {
+      if (!optionalCameraFeatures.contains(reqFeat)) {
+        violations.add(
+          'AndroidManifest.xml declares CAMERA permission without <uses-feature android:name="$reqFeat" android:required="false"/>.',
+        );
+      }
     }
   }
 
@@ -1038,6 +1120,10 @@ List<String> _checkBackupXml({
     return <String>['Missing Android backup exclusion file: res/xml/$label'];
   }
   final List<String> violations = <String>[];
+  if (RegExp(r'<!(?:DOCTYPE|ENTITY)\b', caseSensitive: false).hasMatch(xml)) {
+    violations.add('$label contains forbidden DOCTYPE/ENTITY declaration.');
+    return violations;
+  }
   final String cleaned = stripHtmlComments(xml);
   if (RegExp(r'<include\b', caseSensitive: false).hasMatch(cleaned)) {
     violations.add('$label must not contain any <include> tag.');
@@ -1174,20 +1260,498 @@ List<String> checkNoExternalSecureStoreDeleteAll({
   return null;
 }
 
-/// M7/M8 (`TRD-004`): Ensures `PRIVACY.md` and `PpgCameraHandler.kt` disclose
-/// transient optical streaming fields honestly (`lumaFrame`, `greenMean`, `blueMean`).
+/// M7/M8 (`TRD-004` / `CI-013`): Ensures `PRIVACY.md` and `PpgCameraHandler.kt`
+/// disclose ALL 10 transient optical streaming fields honestly.
+const List<String> kPpgEmittedPayloadKeys = <String>[
+  'timestampMs',
+  'redMean',
+  'greenMean',
+  'blueMean',
+  'saturatedRatio',
+  'fingerCovered',
+  'aeLocked',
+  'elapsedMs',
+  'lumaFrame',
+  'lumaSize',
+];
+
 List<String> checkPpgPrivacyDisclosureSync({
   required String privacyMd,
   required String ppgCameraHandlerKt,
 }) {
   final List<String> violations = <String>[];
-  for (final String token in const <String>['lumaFrame', 'greenMean', 'blueMean']) {
+  for (final String token in kPpgEmittedPayloadKeys) {
     if (!privacyMd.contains(token)) {
       violations.add('PRIVACY.md missing transient PPG disclosure token: $token');
     }
     if (!ppgCameraHandlerKt.contains(token)) {
       violations.add('PpgCameraHandler.kt missing PPG disclosure token: $token');
     }
+  }
+  return violations;
+}
+
+/// M8 (`CI-002` / `CI-012` / `ERR-12`): Bidirectional JS<->Dart JSON-RPC contract
+/// gate with explicit host-intercepted & backend-only allowlists and exact route count.
+const int kExpectedBridgeRouteCount = 65;
+
+const Set<String> kHostInterceptedMethods = <String>{
+  'window.syncTiltPort',
+};
+
+const Set<String> kBackendOnlyRoutes = <String>{
+  'backup.restoreSnapshot', // Permanent backend-only passphrase-verified recovery RPC per BKR-011 / Council D5.2
+};
+
+List<String> checkBidirectionalRpcContract({
+  required String dispatcherSource,
+  required Map<String, String> jsFiles,
+  int expectedRouteCount = kExpectedBridgeRouteCount,
+  Set<String> hostInterceptedMethods = kHostInterceptedMethods,
+  Set<String> backendOnlyRoutes = kBackendOnlyRoutes,
+}) {
+  final List<String> violations = <String>[];
+  final String cleanDart = stripDartComments(dispatcherSource);
+  final Set<String> dartRoutes = RegExp(r"'([a-z]+\.[a-zA-Z]+)'\s*=>")
+      .allMatches(cleanDart)
+      .map((Match m) => m.group(1)!)
+      .toSet();
+
+  if (dartRoutes.length != expectedRouteCount) {
+    violations.add(
+      'BridgeDispatcher route count mismatch: expected exact $expectedRouteCount routes, found ${dartRoutes.length}.',
+    );
+  }
+
+  final RegExp jsInvokePattern = RegExp(
+    r'''(?:^|[^A-Za-z0-9_$])(?:rpc|invoke)\s*\(\s*['"]([a-z]+\.[a-zA-Z]+)['"]''',
+  );
+  final Map<String, Set<String>> jsMethodsToFiles = <String, Set<String>>{};
+  jsFiles.forEach((String relPath, String rawJs) {
+    final String cleanJs = stripJsOrCssComments(rawJs, allowLineComments: true);
+    for (final Match m in jsInvokePattern.allMatches(cleanJs)) {
+      final String method = m.group(1)!;
+      jsMethodsToFiles.putIfAbsent(method, () => <String>{}).add(relPath);
+    }
+  });
+  final Set<String> jsInvokedMethods = jsMethodsToFiles.keys.toSet();
+
+  // Forward check (Dart -> JS): every non-backend-only Dart route must be invoked in JS.
+  for (final String route in dartRoutes) {
+    if (backendOnlyRoutes.contains(route)) continue;
+    if (!jsInvokedMethods.contains(route)) {
+      violations.add(
+        'Dart BridgeDispatcher route "$route" is not invoked by web_frontend/js/ (and not listed in kBackendOnlyRoutes).',
+      );
+    }
+  }
+
+  // Reverse check (JS -> Dart): every non-host-intercepted JS RPC must exist in Dart.
+  for (final String method in jsInvokedMethods) {
+    if (hostInterceptedMethods.contains(method)) continue;
+    if (!dartRoutes.contains(method)) {
+      final String files = jsMethodsToFiles[method]!.join(', ');
+      violations.add(
+        'JS invokes undeclared RPC method "$method" (in $files) missing from BridgeDispatcher and kHostInterceptedMethods.',
+      );
+    }
+  }
+
+  // Anti-drift allowlist checks
+  for (final String route in backendOnlyRoutes) {
+    if (!dartRoutes.contains(route)) {
+      violations.add(
+        'Stale kBackendOnlyRoutes entry "$route" does not exist in BridgeDispatcher.',
+      );
+    }
+  }
+  for (final String method in hostInterceptedMethods) {
+    if (!jsInvokedMethods.contains(method)) {
+      violations.add(
+        'Stale kHostInterceptedMethods entry "$method" is not invoked in web_frontend/js/.',
+      );
+    }
+  }
+  return violations;
+}
+
+/// M8 (`ERR-01` / `CI-008` / `DATA-001`): Enforces 32-bit POSIX FFI ABI safety
+/// in `native_file_wiper.dart`:
+/// - Every `lookupFunction<...>('open')` MUST bind a `VarArgs<(Uint32,)>` native signature.
+/// - 32-bit POSIX (`Abi.androidArm`/`Abi.androidIA32`) branch in `_resolveLseek()`
+///   MUST resolve `'lseek64'` and MUST NOT bind bare `'lseek'` to an `Int64` typedef.
+List<String> checkFfiWiperAbiContract(String nativeFileWiperSource) {
+  final List<String> violations = <String>[];
+  final String code = stripDartComments(nativeFileWiperSource);
+
+  // Collect all Dart typedefs so renamed aliases cannot bypass checks.
+  final Map<String, String> typedefs = <String, String>{};
+  for (final Match m
+      in RegExp(r'typedef\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);')
+          .allMatches(code)) {
+    typedefs[m.group(1)!] = m.group(2)!.trim();
+  }
+
+  String resolveNativeSig(String nativeTypeExpr) {
+    final String trimmed = nativeTypeExpr.trim();
+    return typedefs[trimmed] ?? trimmed;
+  }
+
+  // 1) Verify EVERY lookupFunction<NativeT, DartT>('open') uses VarArgs<(Uint32,)>.
+  final List<Match> openLookups = RegExp(
+    r'''lookupFunction<\s*([^,>]+?)\s*,\s*[^>]+>\s*\(\s*['"]open['"]''',
+  ).allMatches(code).toList();
+  if (openLookups.isEmpty) {
+    // Fallback to checking _PosixOpenNative typedef directly if lookup syntax differs.
+    final String? openSig = typedefs['_PosixOpenNative'];
+    if (openSig == null) {
+      violations.add('native_file_wiper.dart missing POSIX open() FFI binding.');
+    } else if (!RegExp(r'VarArgs<\(\s*Uint32\s*,\s*\)>').hasMatch(openSig)) {
+      violations.add(
+        'native_file_wiper.dart _PosixOpenNative must declare VarArgs<(Uint32,)> for POSIX variadic open().',
+      );
+    }
+  } else {
+    for (final Match m in openLookups) {
+      final String nativeExpr = m.group(1)!.trim();
+      final String resolved = resolveNativeSig(nativeExpr);
+      if (!RegExp(r'VarArgs<\(\s*Uint32\s*,\s*\)>').hasMatch(resolved)) {
+        violations.add(
+          'native_file_wiper.dart binds POSIX open() via "$nativeExpr" without VarArgs<(Uint32,)>.',
+        );
+      }
+    }
+  }
+
+  // 2) Forbid unconditional top-level `_lseek = _libc.lookupFunction<...>('lseek')`.
+  if (RegExp(
+    r'''_lseek\s*=\s*_libc\s*\.\s*lookupFunction<[^>]+>\s*\(\s*['"]lseek['"]''',
+  ).hasMatch(code)) {
+    violations.add(
+      'native_file_wiper.dart must not unconditionally bind bare lseek to Int64 on 32-bit POSIX (use _resolveLseek() with lseek64).',
+    );
+  }
+
+  // 3) Inspect _resolveLseek() branch structure so swapped branches cannot pass.
+  final ({int start, int end})? resolveSpan =
+      _findAnyMethodBodySpan(code, '_resolveLseek');
+  if (resolveSpan == null) {
+    violations.add(
+      'native_file_wiper.dart missing _resolveLseek() 32-bit lseek64 ABI dispatcher.',
+    );
+    return violations;
+  }
+  final String resolveBody = code.substring(resolveSpan.start, resolveSpan.end);
+
+  // Extract local 32-bit boolean flag names that cover BOTH Abi.androidArm & Abi.androidIA32.
+  final Set<String> abi32Vars = <String>{};
+  for (final Match m in RegExp(
+    r'(?:final\s+)?(?:bool\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);',
+  ).allMatches(resolveBody)) {
+    final String rhs = m.group(2)!;
+    if (rhs.contains('Abi.androidArm') && rhs.contains('Abi.androidIA32')) {
+      abi32Vars.add(m.group(1)!);
+    }
+  }
+
+  bool conditionCovers32BitAndroid(String cond) {
+    if (cond.contains('Abi.androidArm') && cond.contains('Abi.androidIA32')) {
+      return true;
+    }
+    for (final String v in abi32Vars) {
+      if (RegExp('\\b${RegExp.escape(v)}\\b').hasMatch(cond)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  final List<({String cond, String body})> ifBlocks =
+      _extractIfBlocks(resolveBody);
+  bool found32BitLseek64Branch = false;
+
+  final RegExp lseekLookupRx = RegExp(
+    r'''lookupFunction<\s*([^,>]+?)\s*,\s*[^>]+>\s*\(\s*['"](lseek64|lseek)['"]''',
+  );
+
+  for (final ({String cond, String body}) blk in ifBlocks) {
+    if (!conditionCovers32BitAndroid(blk.cond)) continue;
+    bool bindsLseek64Int64 = false;
+    bool bindsBareLseekInt64 = false;
+    for (final Match lm in lseekLookupRx.allMatches(blk.body)) {
+      final String nativeSig = resolveNativeSig(lm.group(1)!);
+      final String sym = lm.group(2)!;
+      final bool isInt64 = RegExp(r'\bInt64\b').hasMatch(nativeSig);
+      if (sym == 'lseek64' && isInt64) {
+        bindsLseek64Int64 = true;
+      } else if (sym == 'lseek' && isInt64) {
+        bindsBareLseekInt64 = true;
+      }
+    }
+    if (bindsBareLseekInt64) {
+      violations.add(
+        'native_file_wiper.dart 32-bit Android branch binds bare lseek with Int64 instead of lseek64.',
+      );
+    }
+    if (bindsLseek64Int64 && !bindsBareLseekInt64) {
+      found32BitLseek64Branch = true;
+    }
+  }
+
+  if (!found32BitLseek64Branch) {
+    violations.add(
+      'native_file_wiper.dart _resolveLseek() must bind POSIX lseek64 (Int64) inside a 32-bit Android (Abi.androidArm & Abi.androidIA32) branch.',
+    );
+  }
+  return violations;
+}
+
+({int start, int end})? _findAnyMethodBodySpan(
+  String cleanedDart,
+  String methodName,
+) {
+  final Match? sig = RegExp(
+    '(?:^|\\n)\\s*(?:static\\s+)?[A-Za-z_][A-Za-z0-9_<>?\\s]*\\s+${RegExp.escape(methodName)}\\s*\\(',
+  ).firstMatch(cleanedDart);
+  if (sig == null) return null;
+  int i = sig.end - 1;
+  int parenDepth = 0;
+  while (i < cleanedDart.length) {
+    final String ch = cleanedDart[i];
+    if (ch == '(') {
+      parenDepth++;
+    } else if (ch == ')') {
+      parenDepth--;
+      if (parenDepth == 0) {
+        i++;
+        break;
+      }
+    }
+    i++;
+  }
+  while (i < cleanedDart.length && cleanedDart[i] != '{') {
+    if (cleanedDart[i] == ';') return null;
+    i++;
+  }
+  if (i >= cleanedDart.length) return null;
+  final int bodyStart = i;
+  int braceDepth = 0;
+  for (int j = bodyStart; j < cleanedDart.length; j++) {
+    final String ch = cleanedDart[j];
+    if (ch == "'" || ch == '"') {
+      final String q = ch;
+      j++;
+      while (j < cleanedDart.length) {
+        if (cleanedDart[j] == r'\') {
+          j += 2;
+          continue;
+        }
+        if (cleanedDart[j] == q) break;
+        j++;
+      }
+      continue;
+    }
+    if (ch == '{') {
+      braceDepth++;
+    } else if (ch == '}') {
+      braceDepth--;
+      if (braceDepth == 0) {
+        return (start: bodyStart, end: j);
+      }
+    }
+  }
+  return null;
+}
+
+List<({String cond, String body})> _extractIfBlocks(String src) {
+  final List<({String cond, String body})> blocks =
+      <({String cond, String body})>[];
+  final RegExp ifRx = RegExp(r'\bif\s*\(');
+  for (final Match m in ifRx.allMatches(src)) {
+    int i = m.end - 1;
+    int parenDepth = 0;
+    final int condStart = m.end;
+    int condEnd = -1;
+    while (i < src.length) {
+      final String ch = src[i];
+      if (ch == "'" || ch == '"') {
+        final String q = ch;
+        i++;
+        while (i < src.length) {
+          if (src[i] == r'\') {
+            i += 2;
+            continue;
+          }
+          if (src[i] == q) break;
+          i++;
+        }
+        i++;
+        continue;
+      }
+      if (ch == '(') {
+        parenDepth++;
+      } else if (ch == ')') {
+        parenDepth--;
+        if (parenDepth == 0) {
+          condEnd = i;
+          i++;
+          break;
+        }
+      }
+      i++;
+    }
+    if (condEnd == -1) continue;
+    while (i < src.length &&
+        (src[i] == ' ' || src[i] == '\t' || src[i] == '\n' || src[i] == '\r')) {
+      i++;
+    }
+    if (i >= src.length || src[i] != '{') continue;
+    final int bodyStart = i;
+    int braceDepth = 0;
+    int bodyEnd = -1;
+    for (int j = bodyStart; j < src.length; j++) {
+      final String ch = src[j];
+      if (ch == "'" || ch == '"') {
+        final String q = ch;
+        j++;
+        while (j < src.length) {
+          if (src[j] == r'\') {
+            j += 2;
+            continue;
+          }
+          if (src[j] == q) break;
+          j++;
+        }
+        continue;
+      }
+      if (ch == '{') {
+        braceDepth++;
+      } else if (ch == '}') {
+        braceDepth--;
+        if (braceDepth == 0) {
+          bodyEnd = j;
+          break;
+        }
+      }
+    }
+    if (bodyEnd != -1) {
+      blocks.add((
+        cond: src.substring(condStart, condEnd),
+        body: src.substring(bodyStart + 1, bodyEnd),
+      ));
+    }
+  }
+  return blocks;
+}
+
+/// M8 (`L-11` / `CI-005`): Enforces flat CSS compatibility across all WebView versions:
+/// forbids native CSS style-rule nesting (breaks WebView <120), nested @media/@supports
+/// inside style rules (breaks WebView <112), and unbalanced comments/strings/parens/braces.
+List<String> checkCssFlatCompatibility({
+  required String relPath,
+  required String cssSource,
+}) {
+  final List<String> violations = <String>[];
+  final List<({bool isGroup, bool isKf, String hdr})> stack =
+      <({bool isGroup, bool isKf, String hdr})>[];
+  final StringBuffer buf = StringBuffer();
+  bool inComment = false;
+  String? quote;
+  int parenDepth = 0;
+  int trueNested = 0;
+  int nestedAtRules = 0;
+  final List<String> sampleNested = <String>[];
+
+  for (int i = 0; i < cssSource.length; i++) {
+    final String c = cssSource[i];
+    final String n = i + 1 < cssSource.length ? cssSource[i + 1] : '';
+    if (inComment) {
+      if (c == '*' && n == '/') {
+        inComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (quote != null) {
+      if (c == '\\') {
+        i++;
+        continue;
+      }
+      if (c == quote) quote = null;
+      continue;
+    }
+    if (c == '/' && n == '*') {
+      inComment = true;
+      i++;
+      continue;
+    }
+    if (c == '"' || c == "'") {
+      quote = c;
+      continue;
+    }
+    if (c == '(') {
+      parenDepth++;
+    } else if (c == ')') {
+      parenDepth--;
+      if (parenDepth < 0) {
+        violations.add('$relPath has unmatched closing parenthesis at offset $i.');
+        return violations;
+      }
+    }
+    if (parenDepth == 0 && c == '{') {
+      final String raw = buf.toString();
+      final int semiIdx = raw.lastIndexOf(';');
+      final String hdr =
+          (semiIdx >= 0 ? raw.substring(semiIdx + 1) : raw).trim();
+      if (stack.isNotEmpty) {
+        final ({bool isGroup, bool isKf, String hdr}) top = stack.last;
+        if (!top.isGroup && !top.isKf) {
+          if (hdr.startsWith('@')) {
+            nestedAtRules++;
+          } else {
+            trueNested++;
+          }
+          if (sampleNested.length < 5) sampleNested.add(hdr);
+        }
+      }
+      final String lower = hdr.toLowerCase();
+      final bool isKf = lower.startsWith('@keyframes ') ||
+          lower.startsWith('@-webkit-keyframes ');
+      final bool isGroup = lower.startsWith('@media') ||
+          lower.startsWith('@supports') ||
+          lower.startsWith('@container') ||
+          lower.startsWith('@layer') ||
+          lower.startsWith('@scope') ||
+          lower.startsWith('@starting-style');
+      stack.add((isGroup: isGroup, isKf: isKf, hdr: hdr));
+      buf.clear();
+    } else if (parenDepth == 0 && c == '}') {
+      if (stack.isEmpty) {
+        violations.add('$relPath has unmatched closing brace at offset $i.');
+        return violations;
+      }
+      stack.removeLast();
+      buf.clear();
+    } else if (parenDepth == 0 && c == ';') {
+      buf.clear();
+    } else {
+      buf.write(c);
+    }
+  }
+
+  if (inComment) violations.add('$relPath has an unclosed /* comment.');
+  if (quote != null) violations.add('$relPath has an unclosed string literal.');
+  if (parenDepth != 0) violations.add('$relPath has unclosed "(".');
+  if (stack.isNotEmpty) violations.add('$relPath has unclosed "{".');
+  if (trueNested > 0) {
+    violations.add(
+      '$relPath must not use native CSS style-rule nesting (breaks WebView <120). Samples: $sampleNested',
+    );
+  }
+  if (nestedAtRules > 0) {
+    violations.add(
+      '$relPath must not nest @media/@supports/@container inside style rules (breaks WebView <112). Samples: $sampleNested',
+    );
   }
   return violations;
 }
