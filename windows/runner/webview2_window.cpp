@@ -40,7 +40,6 @@ constexpr UINT_PTR kSubclassTimerId = 9101;
 constexpr int kMaxSubclassPollTicks = 24;
 constexpr UINT_PTR kDescendantSubclassId = 20263;
 constexpr size_t kMaxPendingWebMessages = 64;
-constexpr int kMaxProcessFailedReloads = 2;
 
 constexpr wchar_t kAppEntryUrl[] =
     L"https://appassets.periodiq.local/index.html";
@@ -258,7 +257,7 @@ WebView2Window::BootUiPrefs WebView2Window::LoadBootUiPrefs() const {
   return prefs;
 }
 
-std::wstring WebView2Window::FormatInitErrorMessage() const {
+std::wstring WebView2Window::FormatInitErrorMessage(const char* stage) const {
   std::string lang = boot_prefs_.has_locale ? boot_prefs_.locale : "";
   if (lang.empty()) {
     const LANGID id = ::GetUserDefaultUILanguage();
@@ -270,22 +269,10 @@ std::wstring WebView2Window::FormatInitErrorMessage() const {
       lang = "en";
     }
   }
-  if (lang.rfind("zh", 0) == 0) {
-    return L"PeriodIQ \u65E0\u6CD5\u521D\u59CB\u5316 Microsoft Edge WebView2 "
-           L"\u8FD0\u884C\u65F6\u6216\u672C\u5730\u5B89\u5168\u73AF\u5883\u3002"
-           L"\u8BF7\u5B89\u88C5\u6216\u66F4\u65B0 WebView2 Runtime \u540E\u91CD\u8BD5\u3002";
-  }
-  if (lang.rfind("es", 0) == 0) {
-    return L"PeriodIQ no pudo inicializar Microsoft Edge WebView2 o el entorno "
-           L"seguro local. Instala o actualiza WebView2 Runtime y vuelve a intentarlo.";
-  }
-  return L"PeriodIQ could not initialize the Microsoft Edge WebView2 Runtime "
-         L"or local security environment. Please install or update WebView2 "
-         L"Runtime and try again.";
+  return piq_win_runner::FormatInitErrorMessageForStage(stage, lang);
 }
 
 void WebView2Window::FailWebViewInit(const char* stage, HRESULT hr) {
-  (void)stage;
   (void)hr;
   if (init_failed_) {
     return;
@@ -306,7 +293,7 @@ void WebView2Window::FailWebViewInit(const char* stage, HRESULT hr) {
   ::PostQuitMessage(EXIT_FAILURE);
 #else
   HWND hwnd = GetHandle();
-  const std::wstring msg = FormatInitErrorMessage();
+  const std::wstring msg = FormatInitErrorMessage(stage);
   ::MessageBoxW(hwnd, msg.c_str(), L"PeriodIQ",
                 MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
   ::PostQuitMessage(EXIT_FAILURE);
@@ -330,6 +317,7 @@ bool WebView2Window::OnCreate() {
   nav_epoch_ = 0;
   is_minimized_ = false;
   smoke_done_ = false;
+  resources_shut_down_ = false;
   ClearPendingWebMessages();
 
   if (!GenerateBridgeToken()) {
@@ -378,7 +366,7 @@ bool WebView2Window::OnCreate() {
 
   wake_message_ = ::RegisterWindowMessageW(TrayManager::kWakeMessageName);
   tray_manager_ = std::make_unique<TrayManager>(modal_guard_);
-  tray_initialized_ = tray_manager_->Initialize(hwnd);
+  (void)tray_manager_->Initialize(hwnd);
   if (boot_prefs_.has_locale) {
     tray_manager_->SetLocale(boot_prefs_.locale);
   }
@@ -394,15 +382,26 @@ bool WebView2Window::OnCreate() {
   return true;
 }
 
-void WebView2Window::OnDestroy() {
+bool WebView2Window::IsTrayAvailable() const noexcept {
+  return tray_manager_ != nullptr && tray_manager_->is_initialized();
+}
+
+void WebView2Window::ShutdownResources(HWND hwnd) noexcept {
+  if (resources_shut_down_) {
+    return;
+  }
+  resources_shut_down_ = true;
+
   *alive_ = false;
   modal_guard_->MarkDestroyed();
   ClearPendingWebMessages();
   piq_win::SecureClearString(&bridge_token_);
 
-  HWND hwnd = GetHandle();
   if (hwnd != nullptr) {
     ::KillTimer(hwnd, kSubclassTimerId);
+#ifdef PERIODIQ_TEST_ISOLATION
+    ::KillTimer(hwnd, 0x5102);
+#endif
   }
   CleanupDescendantSubclasses();
 
@@ -431,7 +430,10 @@ void WebView2Window::OnDestroy() {
     engine_->ShutDown();
     engine_.reset();
   }
+}
 
+void WebView2Window::OnDestroy() {
+  ShutdownResources(GetHandle());
   Win32Window::OnDestroy();
 }
 
@@ -446,15 +448,7 @@ void WebView2Window::CleanupDescendantSubclasses() {
 }
 
 std::wstring WebView2Window::ResolveWebFrontendDir() const {
-  std::wstring exe_path(MAX_PATH, L'\0');
-  DWORD len = ::GetModuleFileNameW(nullptr, &exe_path[0], MAX_PATH);
-  while (len == exe_path.size() &&
-         ::GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
-    exe_path.resize(exe_path.size() * 2);
-    len = ::GetModuleFileNameW(nullptr, &exe_path[0],
-                               static_cast<DWORD>(exe_path.size()));
-  }
-  exe_path.resize(len);
+  const std::wstring exe_path = piq_win_runner::ResolveCurrentExecutablePath();
   const size_t slash = exe_path.find_last_of(L"\\/");
   const std::wstring dir =
       slash == std::wstring::npos ? L"." : exe_path.substr(0, slash);
@@ -554,9 +548,10 @@ void WebView2Window::OnWebViewEnvironmentCreated(
     return;
   }
   BOOL in_private_check = FALSE;
-  if (SUCCEEDED(ctrl_opts->get_IsInPrivateModeEnabled(&in_private_check)) &&
-      in_private_check == TRUE) {
-    in_private_verified_ = true;
+  hr = ctrl_opts->get_IsInPrivateModeEnabled(&in_private_check);
+  if (FAILED(hr) || in_private_check != TRUE) {
+    FailWebViewInit("in_private", FAILED(hr) ? hr : E_FAIL);
+    return;
   }
 
   std::shared_ptr<bool> alive = alive_;
@@ -583,32 +578,63 @@ bool WebView2Window::ConfigureWebViewSettings() {
     FailWebViewInit("get_settings", FAILED(hr) ? hr : E_FAIL);
     return false;
   }
-  settings->put_IsScriptEnabled(TRUE);
-  settings->put_AreDefaultScriptDialogsEnabled(FALSE);
-  settings->put_IsStatusBarEnabled(FALSE);
-  settings->put_AreDefaultContextMenusEnabled(FALSE);
-  settings->put_AreHostObjectsAllowed(FALSE);
-  settings->put_IsZoomControlEnabled(FALSE);
+
+  piq_win_runner::WebViewSettingsCheck check;
+  check.core_settings_ok =
+      SUCCEEDED(settings->put_IsScriptEnabled(TRUE)) &&
+      SUCCEEDED(settings->put_IsWebMessageEnabled(TRUE)) &&
+      SUCCEEDED(settings->put_AreDefaultScriptDialogsEnabled(FALSE)) &&
+      SUCCEEDED(settings->put_IsStatusBarEnabled(FALSE)) &&
+      SUCCEEDED(settings->put_AreDefaultContextMenusEnabled(FALSE)) &&
+      SUCCEEDED(settings->put_AreHostObjectsAllowed(FALSE)) &&
+      SUCCEEDED(settings->put_IsZoomControlEnabled(FALSE)) &&
+      SUCCEEDED(settings->put_IsBuiltInErrorPageEnabled(FALSE));
+
 #ifdef NDEBUG
-  settings->put_AreDevToolsEnabled(FALSE);
+  check.is_release_build = true;
+  bool devtools_off = SUCCEEDED(settings->put_AreDevToolsEnabled(FALSE));
+  bool accel_keys_off = false;
   ComPtr<ICoreWebView2Settings3> settings3;
   if (SUCCEEDED(settings.As(&settings3)) && settings3) {
-    settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+    accel_keys_off =
+        SUCCEEDED(settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE));
   }
+  check.release_devtools_locked = devtools_off && accel_keys_off;
+#else
+  check.is_release_build = false;
+  check.release_devtools_locked = true;
 #endif
 
-  // WIN-001: Disable password autosave and general autofill.
-  bool autofill_off = false;
+  // WIN-004: Disable password autosave and general autofill (fail closed).
   ComPtr<ICoreWebView2Settings4> settings4;
   if (SUCCEEDED(settings.As(&settings4)) && settings4) {
     const HRESULT hr_pw = settings4->put_IsPasswordAutosaveEnabled(FALSE);
     const HRESULT hr_af = settings4->put_IsGeneralAutofillEnabled(FALSE);
-    autofill_off = SUCCEEDED(hr_pw) && SUCCEEDED(hr_af);
+    check.autofill_off = SUCCEEDED(hr_pw) && SUCCEEDED(hr_af);
   }
+
+  // WIN-012: Disable touch pinch-zoom and touchpad swipe navigation when
+  // supported by the installed WebView2 Runtime.
+  ComPtr<ICoreWebView2Settings5> settings5;
+  if (SUCCEEDED(settings.As(&settings5)) && settings5) {
+    (void)settings5->put_IsPinchZoomEnabled(FALSE);
+  }
+  ComPtr<ICoreWebView2Settings6> settings6;
+  if (SUCCEEDED(settings.As(&settings6)) && settings6) {
+    (void)settings6->put_IsSwipeNavigationEnabled(FALSE);
+  }
+
+  // WIN-004: Verify live ICoreWebView2Profile confirms InPrivate mode is active
+  // (not merely the requested controller option).
   ComPtr<ICoreWebView2_13> webview13;
   if (SUCCEEDED(webview_.As(&webview13)) && webview13) {
     ComPtr<ICoreWebView2Profile> profile;
     if (SUCCEEDED(webview13->get_Profile(&profile)) && profile) {
+      BOOL actual_in_private = FALSE;
+      if (SUCCEEDED(profile->get_IsInPrivateModeEnabled(&actual_in_private)) &&
+          actual_in_private == TRUE) {
+        check.live_in_private = true;
+      }
       ComPtr<ICoreWebView2Profile6> profile6;
       if (SUCCEEDED(profile.As(&profile6)) && profile6) {
         (void)profile6->put_IsPasswordAutosaveEnabled(FALSE);
@@ -616,16 +642,23 @@ bool WebView2Window::ConfigureWebViewSettings() {
       }
     }
   }
+  in_private_verified_ = check.live_in_private;
 
-  // WIN-002: Disable SmartScreen URL reputation checks.
-  bool reputation_off = false;
+  // WIN-004: Disable SmartScreen URL reputation checks (fail closed).
   ComPtr<ICoreWebView2Settings8> settings8;
   if (SUCCEEDED(settings.As(&settings8)) && settings8) {
-    reputation_off =
+    check.reputation_off =
         SUCCEEDED(settings8->put_IsReputationCheckingRequired(FALSE));
   }
 
-  settings_locked_verified_ = autofill_off && reputation_off;
+  settings_locked_verified_ =
+      piq_win_runner::AreCriticalWebViewSettingsLocked(check);
+  if (!settings_locked_verified_) {
+    FailWebViewInit(check.live_in_private ? "settings_lock"
+                                          : "in_private_profile",
+                    E_FAIL);
+    return false;
+  }
   return true;
 }
 
@@ -858,37 +891,45 @@ bool WebView2Window::RegisterWebViewHandlers() {
     return false;
   }
 
-  // WIN-006: Fail closed on renderer/browser crash — immediately lock vault.
+  // WIN-002 / ERR-17: Handle WebView2 process failures by kind, clear stale
+  // bridge epoch/queue synchronously, check Reload() HRESULT, and fail closed
+  // on fatal kinds or exhausted reload budget.
   hr = webview_->add_ProcessFailed(
       Callback<ICoreWebView2ProcessFailedEventHandler>(
           [this, alive](
               ICoreWebView2*,
               ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
             if (!*alive) return S_OK;
-            modal_guard_->BumpLockEpoch();
-            if (window_channel_) {
-              window_channel_->InvokeMethod(
-                  "onTrayLockRequested",
-                  std::make_unique<flutter::EncodableValue>());
-            }
             COREWEBVIEW2_PROCESS_FAILED_KIND kind =
                 COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
-            if (args != nullptr) {
-              (void)args->get_ProcessFailedKind(&kind);
+            if (args != nullptr && FAILED(args->get_ProcessFailedKind(&kind))) {
+              kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
             }
-            if (kind ==
-                    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
-                process_failed_reloads_ >= kMaxProcessFailedReloads) {
+            const piq_win_runner::ProcessFailedDecision decision =
+                piq_win_runner::DecideProcessFailedAction(
+                    static_cast<int>(kind), process_failed_reloads_);
+            if (decision.lock_vault) {
+              modal_guard_->BumpLockEpoch();
+              if (window_channel_) {
+                window_channel_->InvokeMethod(
+                    "onTrayLockRequested",
+                    std::make_unique<flutter::EncodableValue>());
+              }
+            }
+            if (decision.clear_bridge_queue) {
+              ++nav_epoch_;
+              ClearPendingWebMessages();
+            }
+            if (decision.action ==
+                    piq_win_runner::ProcessFailedAction::kFatal ||
+                !webview_) {
               FailWebViewInit("process_failed", E_FAIL);
               return S_OK;
             }
-            if (webview_ &&
-                (kind ==
-                     COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED ||
-                 kind ==
-                     COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE)) {
-              ++process_failed_reloads_;
-              webview_->Reload();
+            process_failed_reloads_ = decision.next_reload_count;
+            const HRESULT reload_hr = webview_->Reload();
+            if (FAILED(reload_hr)) {
+              FailWebViewInit("process_failed", reload_hr);
             }
             return S_OK;
           })
@@ -901,9 +942,25 @@ bool WebView2Window::RegisterWebViewHandlers() {
 
   hr = webview_->add_NavigationCompleted(
       Callback<ICoreWebView2NavigationCompletedEventHandler>(
-          [this, alive](ICoreWebView2*,
-                        ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+          [this, alive](
+              ICoreWebView2*,
+              ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
             if (!*alive) return S_OK;
+            BOOL is_success = FALSE;
+            if (args != nullptr && FAILED(args->get_IsSuccess(&is_success))) {
+              is_success = FALSE;
+            }
+            process_failed_reloads_ =
+                piq_win_runner::NextReloadCountAfterNavigation(
+                    process_failed_reloads_, is_success == TRUE);
+            if (is_success != TRUE) {
+#ifdef PERIODIQ_TEST_ISOLATION
+              if (!nav_completed_once_ && !smoke_report_path_.empty()) {
+                FailWebViewInit("nav_failed", E_FAIL);
+              }
+#endif
+              return S_OK;
+            }
             nav_completed_once_ = true;
             SubclassWebViewDescendants();
 #ifdef PERIODIQ_TEST_ISOLATION
@@ -934,8 +991,10 @@ bool WebView2Window::RegisterWebViewHandlers() {
             LPWSTR raw_msg = nullptr;
             if (SUCCEEDED(args->TryGetWebMessageAsString(&raw_msg)) &&
                 raw_msg != nullptr) {
-              const std::wstring message_w(raw_msg);
-              ::CoTaskMemFree(raw_msg);
+              piq_win_runner::CoTaskMemWStringZeroGuard raw_msg_guard(&raw_msg);
+              std::wstring message_w(raw_msg);
+              piq_win_runner::WStringZeroGuard message_w_guard(&message_w);
+              raw_msg_guard.Reset();
               HandleWebMessage(source, message_w);
             }
             return S_OK;
@@ -1011,8 +1070,12 @@ void WebView2Window::OnWebViewControllerCreated(
 
   // Top-frame + exact origin guard (WIN-014 / SEAM3-001). Define token as
   // non-writable, non-enumerable, configurable so bridge.js can capture &
-  // immediately delete it.
-  const std::wstring init_script =
+  // immediately delete it. Scrub all transient token/script buffers (WIN-008).
+  std::string quoted_token = piq_win::JsonQuoteString(bridge_token_);
+  piq_win::StringZeroGuard quoted_token_guard(&quoted_token);
+  std::wstring wide_token = piq_win::Utf8ToWideStrict(quoted_token);
+  piq_win_runner::WStringZeroGuard wide_token_guard(&wide_token);
+  std::wstring init_script =
       L"(function(){"
       L"if(window.top!==window||location.origin!=='https://appassets.periodiq.local')return;"
       L"if(document.documentElement){document.documentElement.classList.add('piq-shell');}"
@@ -1022,9 +1085,10 @@ void WebView2Window::OnWebViewControllerCreated(
       piq_win::Utf8ToWideStrict(boot_prefs_json) +
       L";"
       L"Object.defineProperty(window,'__piqBridgeToken',{value:" +
-      piq_win::Utf8ToWideStrict(piq_win::JsonQuoteString(bridge_token_)) +
+      wide_token +
       L",configurable:true,writable:false,enumerable:false});"
       L"})();";
+  piq_win_runner::WStringZeroGuard init_script_guard(&init_script);
   const HRESULT script_hr =
       webview_->AddScriptToExecuteOnDocumentCreated(init_script.c_str(),
                                                     nullptr);
@@ -1127,6 +1191,7 @@ void WebView2Window::HandleWebMessage(const std::wstring& source_uri,
   }
 
   std::map<std::string, piq_win::JsonTopLevelField> fields;
+  piq_win_runner::JsonFieldMapZeroGuard<decltype(fields)> fields_guard(&fields);
   if (!piq_win::ParseTopLevelJsonObject(raw_json, &fields,
                                         piq_win::kMaxBridgeMessageUtf8Bytes)) {
     return;
@@ -1226,12 +1291,16 @@ void WebView2Window::DispatchJsonToDart(const std::string& raw_json,
 void WebView2Window::ExecutePiqCallback(const wchar_t* method_name,
                                         const std::string& payload_json) {
   if (!webview_ || method_name == nullptr) return;
-  const std::wstring script =
+  std::string quoted_payload = piq_win::JsonQuoteString(payload_json);
+  piq_win::StringZeroGuard quoted_guard(&quoted_payload);
+  std::wstring wide_payload = piq_win::Utf8ToWideStrict(quoted_payload);
+  piq_win_runner::WStringZeroGuard wide_guard(&wide_payload);
+  std::wstring script =
       std::wstring(
           L"(function(){var p=window.PIQCore||globalThis.PIQCore;if(p&&typeof p.") +
-      method_name + L"==='function'){p." + method_name + L"(" +
-      piq_win::Utf8ToWideStrict(piq_win::JsonQuoteString(payload_json)) +
+      method_name + L"==='function'){p." + method_name + L"(" + wide_payload +
       L");}})();";
+  piq_win_runner::WStringZeroGuard script_guard(&script);
   webview_->ExecuteScript(script.c_str(), nullptr);
 }
 
@@ -1439,8 +1508,8 @@ void WebView2Window::HandleWindowMethodCall(
     if (const auto* action = call.arguments()
                                  ? std::get_if<std::string>(call.arguments())
                                  : nullptr) {
-      // Never hide to tray if tray initialization failed (WIN-015).
-      minimize_to_tray_on_close_ = (*action == "tray" && tray_initialized_);
+      // Never hide to tray if tray is not currently initialized (WIN-005).
+      minimize_to_tray_on_close_ = (*action == "tray" && IsTrayAvailable());
       result->Success();
     } else {
       result->Error("invalid_args", "Expected close action string.");
@@ -1504,7 +1573,7 @@ void WebView2Window::HandleWindowMethodCall(
 
 void WebView2Window::HideWindowToTray() {
   HWND hwnd = GetHandle();
-  if (hwnd == nullptr || !tray_initialized_) return;
+  if (hwnd == nullptr || !IsTrayAvailable()) return;
   if (webview_controller_) {
     webview_controller_->put_IsVisible(FALSE);
   }
@@ -1599,7 +1668,7 @@ LRESULT WebView2Window::MessageHandler(HWND hwnd,
       if (modal_guard_->DeferCloseIfModal()) {
         return 0;
       }
-      if (!force_quit_ && minimize_to_tray_on_close_ && tray_initialized_) {
+      if (!force_quit_ && minimize_to_tray_on_close_ && IsTrayAvailable()) {
         HideWindowToTray();
         return 0;
       }
@@ -1609,19 +1678,35 @@ LRESULT WebView2Window::MessageHandler(HWND hwnd,
       break;
 
     case WM_QUERYENDSESSION:
+      // ERR-17 / WIN-006: never tear down live session in WM_QUERYENDSESSION
+      // because OS shutdown can still be cancelled by the user or another app.
       return TRUE;
 
     case WM_ENDSESSION:
-      if (wparam != FALSE) {
+      if (piq_win_runner::ShouldPerformEndSessionShutdown(message, wparam)) {
         force_quit_ = true;
-        if (modal_guard_->DeferCloseIfModal()) {
-          return 0;
-        }
-        if (tray_manager_) {
-          tray_manager_->Destroy();
-        }
+        ::EndMenu();
+        ShutdownResources(hwnd);
+      }
+      return 0;
+
+    case WM_MOVE:
+    case WM_MOVING:
+      // WIN-003: keep WebView2 popups and CJK IME candidate windows anchored.
+      if (webview_controller_) {
+        (void)webview_controller_->NotifyParentWindowPositionChanged();
       }
       break;
+
+    case WM_DPICHANGED: {
+      const LRESULT res =
+          Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+      UpdateWebViewBounds();
+      if (webview_controller_) {
+        (void)webview_controller_->NotifyParentWindowPositionChanged();
+      }
+      return res;
+    }
 
     case WM_POWERBROADCAST:
       // SEAM1-004: notify headless Dart kernel on system suspend & resume so
@@ -1714,8 +1799,9 @@ void WebView2Window::MaybeRunSmokeChecks() {
   smoke_poll_in_flight_ = false;
 
   // Kick off async DOM + end-to-end vault.setup/lock/unlock verification
-  // (proves sqlite3mc.dll side-by-side loading under SetDefaultDllDirectories,
-  // System32 bcrypt.dll PBKDF2, SQLCipher v4, VaultMeta v2, and SchemaV3).
+  // (proves sqlite3mc.dll side-by-side loading under SetDllDirectoryW(L"") +
+  // /DEPENDENTLOADFLAG:0xA00, System32 bcrypt.dll PBKDF2, SQLCipher v4,
+  // VaultMeta v2, and SchemaV3).
   const wchar_t* start_js =
       L"(async function(){"
       L"var c=document.querySelector('meta[http-equiv=\"Content-Security-Policy\"]');"

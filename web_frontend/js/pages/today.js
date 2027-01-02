@@ -42,6 +42,17 @@ function boot_today(core, PG) {
   const isMob =
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
     !document.body.classList.contains('piq-shell');
+  const isAuthed = () =>
+    !(core.api && core.api.auth && typeof core.api.auth.state === 'function' && !core.api.auth.state().authed);
+  const wipeRoll = el => {
+    if (!el) return;
+    if (typeof core.clearRoll === 'function') core.clearRoll(el);
+    else if (core._data && typeof core._data.clearRoll === 'function') core._data.clearRoll(el);
+    else {
+      el.textContent = '';
+      delete el._h;
+    }
+  };
   let PER = 5,
     CS = 0,
     HAS = false,
@@ -572,10 +583,15 @@ function boot_today(core, PG) {
       b.setAttribute('aria-hidden', 'true');
       b.tabIndex = -1;
       b.animate(
-        [
-          { opacity: 1, transform: 'none', filter: 'blur(0)' },
-          { opacity: 0, transform: 'scale(.6)', filter: 'blur(7px)' }
-        ],
+        isMob
+          ? [
+              { opacity: 1, transform: 'translate3d(0,0,0) scale(1)' },
+              { opacity: 0, transform: 'translate3d(0,4px,0) scale(.84)' }
+            ]
+          : [
+              { opacity: 1, transform: 'none', filter: 'blur(0)' },
+              { opacity: 0, transform: 'scale(.6)', filter: 'blur(7px)' }
+            ],
         { duration: reduce ? 1 : 600, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
       ).onfinish = () => b.remove();
       setTimeout(() => b.remove(), 780);
@@ -611,10 +627,15 @@ function boot_today(core, PG) {
     });
     fresh.forEach(b =>
       b.animate(
-        [
-          { opacity: 0, translate: '0 8px', scale: '0.82', filter: 'blur(5px)' },
-          { opacity: 1, translate: '0 0', scale: '1', filter: 'blur(0)' }
-        ],
+        isMob
+          ? [
+              { opacity: 0, transform: 'translate3d(0,8px,0) scale(.88)' },
+              { opacity: 1, transform: 'translate3d(0,0,0) scale(1)' }
+            ]
+          : [
+              { opacity: 0, translate: '0 8px', scale: '0.82', filter: 'blur(5px)' },
+              { opacity: 1, translate: '0 0', scale: '1', filter: 'blur(0)' }
+            ],
         { duration: Tm, easing: EZ }
       )
     );
@@ -907,8 +928,12 @@ function boot_today(core, PG) {
   }
   hsub();
   ticks();
-  core.on('profile', hsub);
+  core.on('profile', () => {
+    if (!isAuthed()) return;
+    hsub();
+  });
   core.on('model', e => {
+    if (!isAuthed()) return;
     if (e && e.src === 'api' && core.isCur(PGID)) {
       bindModel();
       state.sel = state.TODAY;
@@ -1342,7 +1367,7 @@ function boot_today(core, PG) {
       rows.splice(0, Math.max(0, rows.length - 6));
       rows.push([c.s, len == null ? cd : len, 1]);
       const validLs = rows.filter(r => !r[2] && r[1] >= 7 && r[1] <= 90).map(r => r[1]),
-        all = validLs.concat(len != null && len >= 7 && len <= 90 ? [len] : []),
+        all = validLs,
         barPct = v => Math.min(100, Math.max(0, (v / 35) * 100)).toFixed(1) + '%';
       let av = 28;
       if (!all.length) {
@@ -1371,6 +1396,7 @@ function boot_today(core, PG) {
   }
 
   core.on('lang', () => {
+    if (!isAuthed()) return;
     render(0);
     bindCards();
     hsub();
@@ -1394,20 +1420,23 @@ function boot_today(core, PG) {
   });
 
   function resetView() {
+    const authed = isAuthed();
     const need = mode !== 0 || state.sel !== state.TODAY || focus != null;
     mode = 0;
     state.m = 0;
     v = 0;
     focus = null;
-    closeInfoPops(null, core.isCur(PGID) ? 580 : 1);
-    closeOvDet(core.isCur(PGID) ? 640 : 1);
-    closeDriftBar(core.isCur(PGID) ? 580 : 1);
+    closeInfoPops(null, authed && core.isCur(PGID) ? 580 : 1);
+    closeOvDet(authed && core.isCur(PGID) ? 640 : 1);
+    closeDriftBar(authed && core.isCur(PGID) ? 580 : 1);
     syncArcFocusVisuals();
     state.sel = state.cur = state.TODAY;
-    if (need && $('#ttl')._h != null) {
-      render(0);
-      ticks();
-    } else ticks();
+    if (authed) {
+      if (need && $('#ttl')._h != null) {
+        render(0);
+        ticks();
+      } else ticks();
+    }
     state.scrollY = 0;
     rectDirty = true;
   }
@@ -1418,9 +1447,27 @@ function boot_today(core, PG) {
     state.m = 0;
     v = 0;
     focus = null;
+    KEYS.forEach(k => {
+      SG[k].on = false;
+      SG[k].lit = 0;
+      SG[k].W = [];
+    });
+    if (cw) {
+      cw.querySelectorAll('.arc-node').forEach(b => {
+        try {
+          if (typeof b.getAnimations === 'function') {
+            b.getAnimations().forEach(a => {
+              a.onfinish = null;
+              a.cancel();
+            });
+          }
+        } catch (_) {}
+        b.remove();
+      });
+    }
     ['#ttl', '#sub', '#hsub', '#nw', '#c1t', '#c1s', '#c1e', '#c2t', '#c2s', '#c3t', '#c3s', '#hist', '#fw', '#tk', '#k2-ov-span', '#k2-ov-peak', '#k2-ov-sigma', '#k2-ov-conf'].forEach(sel => {
       const el = PG.querySelector(sel);
-      if (el) el.textContent = '';
+      if (el) wipeRoll(el);
     });
     ['#home', '#tk', '#fw', '#hist', '#today-log-btn', '#ppg-trigger'].forEach(sel => {
       const el = PG.querySelector(sel);
@@ -1486,6 +1533,7 @@ function boot_today(core, PG) {
       bindCards();
       hsub();
       ticks();
+      chipSync();
       state.pulse = 1;
       state.warp = 0.6;
       state.wdir = 1;

@@ -1,3 +1,8 @@
+// Copyright (c) 2026 Yui_0818 (aaaj6719@gmail.com)
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+// Commercial use is prohibited without separate written authorization.
+// See LICENSE and COMMERCIAL.md in the repository root.
+//
 // Microsoft Visual C++ generated resource script.
 //
 #pragma code_page(65001)
@@ -90,12 +95,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "io.github.yui0818" "\0"
-            VALUE "FileDescription", "periodiq" "\0"
+            VALUE "FileDescription", "PeriodIQ" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "periodiq" "\0"
+            VALUE "InternalName", "PeriodIQ" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 Yui_0818. Licensed under PolyForm Noncommercial License 1.0.0." "\0"
             VALUE "OriginalFilename", "periodiq.exe" "\0"
-            VALUE "ProductName", "periodiq" "\0"
+            VALUE "ProductName", "PeriodIQ" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

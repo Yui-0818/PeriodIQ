@@ -93,7 +93,7 @@ final class NativeFileWiper implements FileWiper {
 typedef _PosixOpenNative = Int32 Function(
   Pointer<Utf8> path,
   Int32 flags,
-  Uint32 mode,
+  VarArgs<(Uint32,)>,
 );
 typedef _PosixOpenDart = int Function(
   Pointer<Utf8> path,
@@ -116,6 +116,16 @@ typedef _PosixLseekNative = Int64 Function(
   Int32 fd,
   Int64 offset,
   Int32 whence,
+);
+typedef _PosixLseek32Native = Int32 Function(
+  Int32 fd,
+  Int32 offset,
+  Int32 whence,
+);
+typedef _PosixLseek32Dart = int Function(
+  int fd,
+  int offset,
+  int whence,
 );
 typedef _PosixLseekDart = int Function(
   int fd,
@@ -160,8 +170,7 @@ abstract final class _PosixFileWiper {
       .lookupFunction<_PosixOpenNative, _PosixOpenDart>('open', isLeaf: true);
   static final _PosixWriteDart _write = _libc
       .lookupFunction<_PosixWriteNative, _PosixWriteDart>('write', isLeaf: true);
-  static final _PosixLseekDart _lseek = _libc
-      .lookupFunction<_PosixLseekNative, _PosixLseekDart>('lseek', isLeaf: true);
+  static final _PosixLseekDart _lseek = _resolveLseek();
   static final _PosixFsyncDart _fsync = _libc
       .lookupFunction<_PosixFsyncNative, _PosixFsyncDart>('fsync', isLeaf: true);
   static final _PosixCloseDart _close = _libc
@@ -177,6 +186,30 @@ abstract final class _PosixFileWiper {
     isLeaf: true,
   );
   static final _ErrnoLocationDart _errnoPtr = _resolveErrnoLocation();
+
+  static _PosixLseekDart _resolveLseek() {
+    final Abi abi = Abi.current();
+    final bool is32BitPosix = abi == Abi.androidArm ||
+        abi == Abi.androidIA32 ||
+        abi == Abi.linuxArm ||
+        abi == Abi.linuxIA32;
+    if ((is32BitPosix || Platform.isAndroid || Platform.isLinux) &&
+        _libc.providesSymbol('lseek64')) {
+      return _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>(
+        'lseek64',
+        isLeaf: true,
+      );
+    }
+    if (is32BitPosix) {
+      final _PosixLseek32Dart lseek32 = _libc.lookupFunction<
+          _PosixLseek32Native, _PosixLseek32Dart>('lseek', isLeaf: true);
+      return (int fd, int offset, int whence) => lseek32(fd, offset, whence);
+    }
+    return _libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>(
+      'lseek',
+      isLeaf: true,
+    );
+  }
 
   static _ErrnoLocationDart _resolveErrnoLocation() {
     for (final String sym in const <String>[

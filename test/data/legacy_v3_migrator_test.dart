@@ -576,16 +576,21 @@ CREATE TABLE daily_journal (
         v4KdfIterations: 1000,
       );
 
-      final cleaned = await migrator.completePendingLegacyCleanupIfNeeded();
-      expect(cleaned, isTrue);
-      expect(File(legacyDbPath).existsSync(), isFalse);
-      expect(File('$legacyDbPath-wal').existsSync(), isFalse);
-      expect(File('$legacyDbPath-shm').existsSync(), isFalse);
-      expect(File('$legacyDbPath-journal').existsSync(), isFalse);
-      expect(
-        metaStore.readSync()!.migrationPendingLegacyCleanup,
-        isFalse,
+      // DATA-006: pre-unlock blind deletion is prohibited even for legacy v1 meta.
+      final preUnlockCleaned =
+          await migrator.completePendingLegacyCleanupIfNeeded();
+      expect(preUnlockCleaned, isFalse);
+      expect(File(legacyDbPath).existsSync(), isTrue);
+      expect(File('$legacyDbPath-wal').existsSync(), isTrue);
+      expect(File('$legacyDbPath-shm').existsSync(), isTrue);
+      expect(File('$legacyDbPath-journal').existsSync(), isTrue);
+
+      // Downgraded v1 metadata written over a v2 vault cannot unlock.
+      await expectLater(
+        () => vault.unlock(passphrase: 'recover-passphrase'),
+        throwsA(anything),
       );
+      expect(File(legacyDbPath).existsSync(), isTrue);
 
       // Idempotent second call returns false.
       expect(await migrator.completePendingLegacyCleanupIfNeeded(), isFalse);

@@ -1,5 +1,41 @@
 # Changelog / 更新日志
 
+## [4.1.4] - 2027-01-02 (Android split-ABI `versionCode 1045 / 2045 / 4045` · Windows x64)
+
+Full-stack reliability, ABI/concurrency safety, cross-WebView compatibility, and anti-tautology CI hardening release across **8 sequential single-writer modules (`M1–M8`)** — preserving zero-network privacy, monochrome cosmic glass aesthetics, existing `v4.1.x` vault compatibility, and all `1,671` golden vectors.
+
+### Highlights / 核心更新
+
+- **`M1` — PPG DSP & ML v2.0.0 Engine Hardening / PPG 信号与算法边界加固**:
+  - Hardened `PpgSignalProcessor` against `NaN`/`Infinity`, Nyquist violations, and 8-bit sample scaling edge cases, with expanded unit coverage in `test/core/ppg_signal_processor_test.dart`.
+  - Hardened `AdaptiveV2Engine`, `CqrMondrian`, `PiqbV1Reader`, `PeriodiqV2Engine`, and `VaultProfile` calibrator, prior, and date bounds while keeping all `1,671` golden vectors intact (`71` v1 + `500` `adaptive_v2` + `500` `hybrid` + `500` `v2_multimodal` + `100` PPG).
+- **`M2` — P0 `armeabi-v7a` `lseek64` FFI ABI, Dual-Clock 300s Lock & Data Hardening / 32 位 ARM ABI 修复、双时钟自动锁与存储加固**:
+  - **P0**: Fixed `native_file_wiper.dart` `armeabi-v7a` `lseek64` FFI ABI mismatch (and enforced via Gate 1 static ABI contract).
+  - Hardened `VaultLockController` dual-clock 300-second background auto-lock, historical open-cycle boundary/reminder rules (`CycleBoundaryPlanner`, `ReminderPlanner`), `VaultMeta v2` / `SqliteVaultRepository` hardening, `LegacyV3Migrator`, `BackupService`, `EncryptedSnapshotStore`, and `CsvCycleCodec`.
+- **`M3` — Vault Lifecycle Serialization & Bridge Security / 保险箱生命周期串行化与桥接加固**:
+  - Serialized concurrent vault lifecycle transitions inside `VaultSessionNotifier`, hardened bootstrap/emergency-wipe/device-prefs handling (`DevicePrefsStore`), sanitized RPC error responses, and tightened payload write caps (`BridgeDispatcher`, `BridgeSerializers`, `CycleDataNotifier`, `KernelProviders`).
+- **`M4` — Web Core Async `LOCK_EPOCH`, Resume, Tilt Sync, Auth & History Mood / 前端内核异步隔离与交互修复**:
+  - Hardened async `LOCK_EPOCH` gating, `visibilitychange` resume handling, tilt port sync, Auth Step 1 weak-passphrase rejection preserving nickname, History real `mood_level` & `mood_tags` rendering, and desktop titlebar transition hygiene (`api.domain.js`, `app.js`, `bridge.js`, `edit.js`, `state.js`, `auth.js`, `you.*.js`, `desktop.js`).
+- **`M5` — Web UI Lock-Scrub Wave B, Insights Closing Dates, 360px ES Calendar & CJK Typography / 锁屏清零 B 波、洞察闭合日期与排版修复**:
+  - Completed lock-scrub Wave B eliminating post-unlock blank headings/cards across pages; fixed Insights forecast ladder to plot exact closing dates (`v.end`) with `<7d`/`>90d` gaps; fixed Today `#k3` 0-complete guard; ensured 360px Spanish (`es`) Calendar fits cleanly with single-line `#ql` (`nowrap`); fixed desktop Windows `zh-CN` Journal `h1` weight (`400`) and trilingual i18n refinements (`es.js`, `zh-CN.js`).
+- **`M6` — Android Tilt Livelock, WebView `<79` Fallback, KeyStore Self-Heal & Gradle Gate 9c / Android 原生稳定性与兼容性加固**:
+  - Fixed `TiltSensorHandler.kt` livelock & OFF-state recenter (`{0.5, 0.5}`), added WebView `<79` virtual token delivery fallback in `MainActivity.kt`, added `SecureStoreHandler.kt` KeyStore write self-healing, guarded `PpgCameraHandler.kt` lifecycle races, hardened `FileIoHandler.kt`, and upgraded Gradle Privacy Gate Rule 9c (`build.gradle.kts`) with new `AndroidM6HardeningTest.kt` and `TiltSensorMathTest.kt` cases.
+- **`M7` — Windows WebView2 `ProcessFailed`, `WM_ENDSESSION` Zeroing & Long-Path DLL / Windows 原生容错与退出清零**:
+  - Hardened `webview2_window.{h,cpp}` with `ProcessFailed` recovery and DPI/move sync, added `WM_ENDSESSION` sensitive buffer zeroing in `main.cpp`/`win32_window.cpp`, hardened long-path DLL loading and `Runner.rc` metadata, and expanded pure-C++ `windows/tests/win_native_tests.cpp` and `run_windows_sandbox_smoke.ps1`.
+- **`M8` — Anti-Tautology CI Gates, Privacy Gate v3 & Docs Sync / 反同义反复门禁与发布校验升级**:
+  - Upgraded `.github/workflows/ci.yml` (all Actions SHA-pinned, `permissions: contents: read`, zero secrets) adding `android-jvm-and-privacy` and `windows-native-ctest` jobs plus mandatory Chromium enforcement (`PIQ_REQUIRE_CHROMIUM: '1'`).
+  - Upgraded `verify_release_artifacts.dart` (`31/31` `--self-test` poisoned/clean fixtures), `verify_windows_release.ps1` (PE Load Config `/DEPENDENTLOADFLAG:0xA00`, mandatory `native_assets.json`, ASCII/UTF-16LE forbidden-path scan across `exe`/`dll`/`app.so`, zip-slip & bounded inflate, Android `aapt2 dump xmltree` `exported="false"` + optional camera `uses-feature`), Gate 1 (`gate_rules.dart`, `gate_self_test.dart`, bidirectional 65-RPC contract, FFI `lseek64`/`open` ABI contract, flat CSS gate), and Gate 2C (`18/18` Node web runtime & Edge CSS layout smoke across `411x914 en`, `360x740 es`, `1280x800 zh-CN`).
+  - Synchronized `PRIVACY.md`, `README.md`, and `README_zh.md`.
+
+### Verification & Honest `unverified` Notes
+
+- **Automated Suites (`fix/v4.1.4 @ 62671cf`)**: `fvm flutter analyze` (`0` issues), `fvm flutter test` (`501/501`), Gate 1 (`65/65`), Gate 4B `--self-test` (`31/31`), Gate 2C (`18/18` + fail-closed missing-Chromium check), `1,671` golden vectors (`71` v1 + `38` config + `100` PPG + `500` `adaptive_v2` + `500` `hybrid` + `500` `v2_multimodal`), Windows Layer-A CTest (`1/1`) + Layer-B isolated WebView2 InPrivate sandbox smoke (`B1/B2 exit=2`, `B3 exit=1`, `B4 ok:true`), and Privacy Gate v3 Release verification (`R1–R12`).
+- **3-Target Final Acceptance (`62671cf`, isolated synthetic `Luna` data)**:
+  - **Redmi K60 (`4b98e856`, Android 15 / HyperOS `OS3.0.8.0.VMNCNXM`, WebView `159`, `120 Hz`)**: `52/52` local resources, `0` console/JS/CSP/runtime errors, HyperOS IME focus, real QTI `GAME_ROTATION_VECTOR` tilt ACK/recovery, Today/Calendar/History mood/Insights `v.end`/Journal API/You/lock-scrub & re-unlock PASS (`gfxinfo`: `873` frames, `24` jank `2.75%`, `p50 13ms`, `p95 21ms`).
+  - **API 35 x86_64 AVD (`PeriodIQ_API35_x86_64`, WebView `124`)**: `52/52` local resources, `0` errors, Gboard IME & legacy short-passphrase safety, `360px` ES Calendar (`pgSW=360`, single-line `#ql`), cold `animator_duration_scale=0` `#tilt-reduced-note`, orientation/config change + Home/resume + Back exit, lock-scrub & re-unlock PASS.
+  - **Windows Headless Edge CDP 12-Cell Matrix (`1280x800`/`800x600`/`360x740`/`412x915` × Dark/Light × `zh-CN`/`en`/`es`)**: `0` console/JS/CSP/external errors, `body.piq-shell:lang(zh)` Journal `h1` `400` and `0` CJK weights outside `400`/`700`, `--grain: none`, clean titlebar transitions, History `>90d` clamped, `360x740` ES Calendar rest `pgSW=360`, lock-scrub `0` `analysis.trace` leak, re-unlock headings & `#rhr-t1`/`#rhr-t2` restored.
+- **Unverified**: Remote GitHub Actions runner execution of `.github/workflows/ci.yml` (pending PR push); physical older Android WebView `<79` hardware; real OS shutdown `WM_ENDSESSION`; physical multi-monitor mixed-DPI CJK IME drag; real-device Camera2 finger-over-lens PPG & SAF file picker/share sheet; clean Windows VM cold launch without dev directories. Release `periodiq.exe` was never launched on the dev machine (`L-05`).
+
 ## [4.1.3] - 2027-01-01 (Android split-ABI `versionCode 1044 / 2044 / 4044` · Windows x64)
 
 Cross-device compatibility & stability release fixing Insights CSS rendering on older WebViews, Android IME/autofill/opacity focus glitches on Auth passphrase fields, and gyroscope/tilt-parallax reliability across heterogeneous Android sensor stacks — keeping zero-network privacy, monochrome cosmic glass aesthetics, and full desktop parity intact.

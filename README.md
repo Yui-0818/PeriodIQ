@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="PeriodIQ v4.1.3 Banner" width="100%" />
+<img src="assets/banner.png" alt="PeriodIQ v4.1.4 Banner" width="100%" />
 
 <br />
 
@@ -9,9 +9,9 @@
 **Private. Offline. Encrypted.**
 A local-first, zero-network cycle timepiece and dual-regime prediction app for **Android** and **Windows**.
 
-[![Release](https://img.shields.io/badge/Release-v4.1.3-111111)](#download)
-[![Android](https://img.shields.io/badge/Android-4.1.3%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#download)
-[![Windows](https://img.shields.io/badge/Windows-4.1.3%20(x64)-0078D6?logo=windows&logoColor=white)](#download)
+[![Release](https://img.shields.io/badge/Release-v4.1.4-111111)](#download)
+[![Android](https://img.shields.io/badge/Android-4.1.4%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](#download)
+[![Windows](https://img.shields.io/badge/Windows-4.1.4%20(x64)-0078D6?logo=windows&logoColor=white)](#download)
 [![Encryption](https://img.shields.io/badge/Encryption-SQLCipher%20v4%20(sqlite3mc)-0F766E)](#security-and-architecture)
 [![Network](https://img.shields.io/badge/Network-Zero%20INTERNET%20Permission-18181B)](PRIVACY.md)
 [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-E11D48)](LICENSE)
@@ -25,7 +25,7 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 ## Preview
 
 <div align="center">
-  <img src="assets/demo.gif" alt="PeriodIQ v4.1.3 Showcase Demo" width="820" />
+  <img src="assets/demo.gif" alt="PeriodIQ v4.1.4 Showcase Demo" width="820" />
 </div>
 
 ### Android
@@ -62,13 +62,13 @@ A local-first, zero-network cycle timepiece and dual-regime prediction app for *
 
 ## Why PeriodIQ?
 
-Most cycle trackers store sensitive health records on remote servers, bundle behavioral analytics, or require online accounts. **PeriodIQ v4.1.3 is engineered from the ground up so your data stays encrypted on your own device and never touches the network.**
+Most cycle trackers store sensitive health records on remote servers, bundle behavioral analytics, or require online accounts. **PeriodIQ v4.1.4 is engineered from the ground up so your data stays encrypted on your own device and never touches the network.**
 
-| Guarantee | PeriodIQ v4.1.3 | Typical Cloud Trackers |
+| Guarantee | PeriodIQ v4.1.4 | Typical Cloud Trackers |
 |---|---|---|
 | **Storage & Encryption** | 100% local SQLite encrypted at rest via `sqlite3mc` SQLCipher v4 + `VaultMeta v2` AAD/HMAC + `Schema v3` anti-rollback (`600,000` PBKDF2-HMAC-SHA256 rounds) | Remote cloud servers (often vendor-accessible) |
 | **Android Network Permission** | **None** (`INTERNET` omitted, `usesCleartextTraffic="false"`, `allowBackup="false"`, full D2D XML exclusions, verified by Privacy Gate v3) | Full network & background sync |
-| **Windows Network & Ports** | **Zero** outbound requests and **zero** local HTTP / loopback ports (WebView2 InPrivate virtual host + memory bridge, PE CFG enabled) | Cloud APIs, CDNs, or local listeners |
+| **Windows Network & Ports** | **Zero** outbound requests and **zero** local HTTP / loopback ports (WebView2 InPrivate `WebResourceRequested` HTTP interception + memory bridge, PE CFG enabled) | Cloud APIs, CDNs, or local listeners |
 | **Accounts / Telemetry / Ads** | Single-user local vault; zero accounts, zero analytics, zero ads | Mandatory login & tracking SDKs |
 | **Data Ownership** | v3-compatible JSON/CSV import & export with rolling-15 AES-256-GCM pre-import snapshots | Vendor lock-in |
 
@@ -78,7 +78,7 @@ Most cycle trackers store sensitive health records on remote servers, bundle beh
 
 ## Key Features
 
-- **Dual-Core Decoupled Architecture**: Pairs a single adaptive monochrome web interface (`web_frontend/`, rendered via hardware-composited Android `WebView` + `WebViewAssetLoader` and Windows `WebView2` local virtual host mapping) with a **Headless Flutter/Dart encrypted kernel** over an in-process JSON-RPC bridge — **zero local ports, zero remote URLs, zero CDNs**.
+- **Dual-Core Decoupled Architecture**: Pairs a single adaptive monochrome web interface (`web_frontend/`, rendered via hardware-composited Android `WebView` + `WebViewAssetLoader` and Windows `WebView2` `WebResourceRequested` offline HTTP interception) with a **Headless Flutter/Dart encrypted kernel** over an in-process JSON-RPC bridge — **zero local ports, zero remote URLs, zero CDNs**.
 - **Full-Database Encryption & Single-User Vault**:
   - Whole-database `sqlite3mc` encryption in **SQLCipher v4** mode (`PRAGMA cipher = 'sqlcipher'; PRAGMA legacy = 4;`) with fail-closed cipher assertions and corruption quarantine (`*.corrupt-<timestamp>`).
   - Envelope key derivation powered by **600,000-iteration PBKDF2-HMAC-SHA256** (Android NDK pure C JNI `libpiq_pbkdf2.so` with Conscrypt fallback; Windows `bcrypt.dll` FFI inside a background isolate).
@@ -112,12 +112,12 @@ Official pre-built binaries are distributed exclusively via **[GitHub Releases](
 
 | Platform | Version | Artifact | Requirements |
 |---|---|---|---|
-| **Android (armeabi-v7a)** | `4.1.3` (`versionCode 1044`) | `app-armeabi-v7a-release.apk` | Android 8.0+ (API 26+), 32-bit ARM |
-| **Android (arm64-v8a)** | `4.1.3` (`versionCode 2044`) | `app-arm64-v8a-release.apk` | Android 8.0+ (API 26+), 64-bit ARM (recommended) |
-| **Android (x86_64)** | `4.1.3` (`versionCode 4044`) | `app-x86_64-release.apk` | Android 8.0+ (API 26+), x86_64 / emulators |
-| **Windows (x64 portable)** | `4.1.3` | `PeriodIQ-v4.1.3-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 Redistributable |
+| **Android (armeabi-v7a)** | `4.1.4` (`versionCode 1045`) | `app-armeabi-v7a-release.apk` | Android 8.0+ (API 26+), 32-bit ARM |
+| **Android (arm64-v8a)** | `4.1.4` (`versionCode 2045`) | `app-arm64-v8a-release.apk` | Android 8.0+ (API 26+), 64-bit ARM (recommended) |
+| **Android (x86_64)** | `4.1.4` (`versionCode 4045`) | `app-x86_64-release.apk` | Android 8.0+ (API 26+), x86_64 / emulators |
+| **Windows (x64 portable)** | `4.1.4` | `PeriodIQ-v4.1.4-windows-x64.zip` | Windows 10/11 x64 + WebView2 Runtime + VC++ 2015–2022 x64 Redistributable |
 
-> Split-per-ABI Android `versionCode` follows `abiBase + pubspecBuildNumber` (`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64; e.g., `v4.1.2+43` shipped as `1043` / `2043` / `4043`, `v4.1.3+44` ships as `1044` / `2044` / `4044`).
+> Split-per-ABI Android `versionCode` follows `abiBase + pubspecBuildNumber` (`1000` armeabi-v7a / `2000` arm64-v8a / `4000` x86_64; e.g., `v4.1.3+44` shipped as `1044` / `2044` / `4044`, `v4.1.4+45` ships as `1045` / `2045` / `4045`).
 
 ### Verify Integrity
 
@@ -125,7 +125,7 @@ Always verify downloaded artifacts against `SHA256SUMS.txt` attached to the rele
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\PeriodIQ-v4.1.3-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\PeriodIQ-v4.1.4-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash
@@ -169,7 +169,7 @@ PeriodIQ-v4/
 ├─ assets/notices/          # Bundled THIRD_PARTY_NOTICES.txt (Inter OFL 1.1, sqlite3mc MIT, WebView2 SDK)
 ├─ tool/ci/                 # Tracked CI policy manifest, dual-platform Privacy Gate v3 verifier & sandbox runners
 ├─ android/                 # Kotlin WebViewAssetLoader host, Camera2 opt-in PPG (CAMERA required=false), NDK libpiq_pbkdf2.so, D2D XML, 3-layer shield & Privacy Gate v3
-├─ windows/                 # Win32/DWM frameless shell, WebView2 InPrivate virtual host, tray resident, BCrypt FFI & CTest core
+├─ windows/                 # Win32/DWM frameless shell, WebView2 InPrivate WebResourceRequested host, tray resident, BCrypt FFI & CTest core
 ├─ design/logos/            # Brand master icon assets
 └─ test/                    # Architecture (17/17 active), security, web runtime (node --test), i18n, bridge, data, platform & 1,671 golden vector tests
 ```

@@ -11,6 +11,7 @@ import '../../data/repositories/sqlite_vault_repository.dart';
 import '../../domain/repositories/repositories.dart';
 import '../../domain/vault/vault_lock_controller.dart';
 import '../../domain/vault/vault_models.dart';
+import '../../platform/file_io/file_io_service.dart';
 import '../kernel_providers.dart';
 
 /// Top-level navigation destinations inside the unlocked astronomical shell.
@@ -120,6 +121,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   int _lifecycleEpoch = 0;
   bool _bootstrappedOnce = false;
   bool _manualLockOccurred = false;
+  int _activeLifecycleOps = 0;
+  Future<void> _lifecycleTail = Future<void>.value();
+  Future<void>? _inFlightBootstrap;
 
   /// Monotonic session epoch bumped on every lock/wipe/reset transition (`BRG-007`).
   int get lifecycleEpoch => _lifecycleEpoch;
@@ -133,20 +137,87 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   VaultLockController get _lockController =>
       ref.read(vaultLockControllerProvider);
 
+  /// Serializes vault envelope and lifecycle mutators (`BRG-003`, `BRG-004`).
+  ///
+  /// Assigns `_lifecycleTail` and bumps `_activeLifecycleOps` BEFORE running
+  /// the synchronous prefix so any re-entrant listener triggered by
+  /// `state = ...` queues strictly behind the active slot. Starts
+  /// synchronously when idle so `busy: true` and `_lifecycleEpoch` capture
+  /// happen immediately before the first `await`. [lockNow] and
+  /// [onAppResumed] intentionally stay synchronous in bumping
+  /// [_lifecycleEpoch] and scrubbing RAM so lock finality is never delayed.
+  Future<T> _runLifecycleSerialized<T>(Future<T> Function() action) {
+    final Completer<T> completer = Completer<T>();
+    final Completer<void> slotDone = Completer<void>();
+    final bool idle = _activeLifecycleOps == 0;
+    final Future<void> prevTail = _lifecycleTail;
+    _lifecycleTail = slotDone.future;
+    _activeLifecycleOps += 1;
+
+    Future<void> execute() async {
+      try {
+        final T result = await action();
+        completer.complete(result);
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      } finally {
+        _activeLifecycleOps -= 1;
+        slotDone.complete();
+      }
+    }
+
+    if (idle) {
+      unawaited(execute());
+    } else {
+      unawaited(prevTail.then((_) => execute()));
+    }
+    return completer.future;
+  }
+
   @override
   VaultSessionState build() => const VaultSessionState();
 
   /// Resolves initial cold-start vault state before or at first paint.
   ///
-  /// Hosted-key auto-unlock executes ONLY on the initial cold-start call
-  /// (`!_bootstrappedOnce && !_manualLockOccurred`, `BRG-006`), never after an
-  /// explicit manual lock within the same process.
-  Future<void> bootstrap() async {
+  /// Coalesces concurrent calls, marks `busy: true` synchronously so mid-boot
+  /// `vault.lock` / tray lock cancels post-boot auto-unlock (`BRG-004`), and
+  /// executes hosted-key auto-unlock ONLY on the initial cold-start call
+  /// (`!_bootstrappedOnce && !_manualLockOccurred`, `BRG-006`).
+  Future<void> bootstrap() {
+    final Future<void>? existing = _inFlightBootstrap;
+    if (existing != null) {
+      return existing;
+    }
     final int epoch = _lifecycleEpoch;
     final bool allowHostedAutoUnlock =
         !_bootstrappedOnce && !_manualLockOccurred;
+    state = state.copyWith(busy: true, clearErrorCode: true);
+    final Future<void> run = _runLifecycleSerialized<void>(() async {
+      try {
+        await _bootstrapImpl(
+          epoch: epoch,
+          allowHostedAutoUnlock: allowHostedAutoUnlock,
+        );
+      } finally {
+        _inFlightBootstrap = null;
+      }
+    });
+    _inFlightBootstrap = run;
+    return run;
+  }
+
+  Future<void> _bootstrapImpl({
+    required int epoch,
+    required bool allowHostedAutoUnlock,
+  }) async {
+    if (!ref.mounted || epoch != _lifecycleEpoch) {
+      return;
+    }
+    final VaultRepository vaultRepo = _vaultRepository;
+    final LegacyMigrationRepository legacyRepo = _legacyRepository;
+    final VaultLockController lockController = _lockController;
     try {
-      final VaultStatusSnapshot status = await _vaultRepository.getStatus();
+      final VaultStatusSnapshot status = await vaultRepo.getStatus();
       if (!ref.mounted || epoch != _lifecycleEpoch) {
         return;
       }
@@ -155,7 +226,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       if (status.state == VaultState.uninitialized) {
         List<LegacyUserCandidate> candidates = const <LegacyUserCandidate>[];
         try {
-          candidates = await _legacyRepository.inspectLegacyCandidates();
+          candidates = await legacyRepo.inspectLegacyCandidates();
         } catch (_) {
           candidates = const <LegacyUserCandidate>[];
         }
@@ -163,7 +234,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           return;
         }
         if (candidates.isNotEmpty) {
-          _lockController.resetToUninitialized();
+          lockController.resetToUninitialized();
           state = VaultSessionState(
             bootstrapped: true,
             vaultState: VaultState.legacyMigrationRequired,
@@ -171,7 +242,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           );
           return;
         }
-        _lockController.resetToUninitialized();
+        lockController.resetToUninitialized();
         state = const VaultSessionState(
           bootstrapped: true,
           vaultState: VaultState.uninitialized,
@@ -181,17 +252,18 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
       if (status.state == VaultState.locked &&
           status.noPassphraseEnabled &&
-          allowHostedAutoUnlock) {
+          allowHostedAutoUnlock &&
+          !_manualLockOccurred) {
         try {
           final VaultStatusSnapshot unlocked =
-              await _vaultRepository.unlockWithHostedKey();
+              await vaultRepo.unlockWithHostedKey();
           if (!ref.mounted || epoch != _lifecycleEpoch) {
-            await _vaultRepository.lock();
-            _lockController.lockNow();
+            await vaultRepo.lock();
+            lockController.lockNow();
             return;
           }
-          _lockController.setNoPassphraseEnabled(unlocked.noPassphraseEnabled);
-          _lockController.onUnlocked();
+          lockController.setNoPassphraseEnabled(unlocked.noPassphraseEnabled);
+          lockController.onUnlocked();
           state = VaultSessionState(
             bootstrapped: true,
             vaultState: VaultState.unlocked,
@@ -209,10 +281,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       }
 
       if (status.state == VaultState.unlocked) {
-        _lockController.setNoPassphraseEnabled(status.noPassphraseEnabled);
-        _lockController.onUnlocked();
+        lockController.setNoPassphraseEnabled(status.noPassphraseEnabled);
+        lockController.onUnlocked();
       } else {
-        _lockController.setNoPassphraseEnabled(status.noPassphraseEnabled);
+        lockController.setNoPassphraseEnabled(status.noPassphraseEnabled);
       }
 
       state = VaultSessionState(
@@ -239,88 +311,121 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     required String passphrase,
     double? typicalCycleDays,
     String? selfRegularity,
-  }) async {
-    final int epoch = _lifecycleEpoch;
-    state = state.copyWith(busy: true, clearErrorCode: true);
-    try {
-      final profile = await _vaultRepository.initializeVault(
-        nickname: nickname,
-        passphrase: passphrase,
-        typicalCycleDays: typicalCycleDays,
-        selfRegularity: selfRegularity,
-      );
-      if (!ref.mounted || epoch != _lifecycleEpoch) {
-        await _vaultRepository.lock();
-        _lockController.lockNow();
-        return false;
-      }
-      _lockController.setNoPassphraseEnabled(false);
-      _lockController.onUnlocked();
-      state = VaultSessionState(
-        bootstrapped: true,
-        vaultState: VaultState.unlocked,
-        noPassphraseEnabled: false,
-        nickname: profile.nickname,
-      );
-      return true;
-    } on DomainError catch (e) {
-      if (ref.mounted && epoch == _lifecycleEpoch) {
-        state = state.copyWith(busy: false, errorCode: e.code);
-      }
-      return false;
-    } catch (_) {
-      if (ref.mounted && epoch == _lifecycleEpoch) {
-        state = state.copyWith(
-          busy: false,
-          errorCode: DomainErrorCode.validationError,
-        );
-      }
-      return false;
-    }
-  }
+  }) =>
+      _runLifecycleSerialized<bool>(() async {
+        final int epoch = _lifecycleEpoch;
+        if (!ref.mounted) {
+          return false;
+        }
+        final VaultRepository vaultRepo = _vaultRepository;
+        final VaultLockController lockController = _lockController;
+        state = state.copyWith(busy: true, clearErrorCode: true);
+        try {
+          final profile = await vaultRepo.initializeVault(
+            nickname: nickname,
+            passphrase: passphrase,
+            typicalCycleDays: typicalCycleDays,
+            selfRegularity: selfRegularity,
+          );
+          if (!ref.mounted || epoch != _lifecycleEpoch) {
+            await vaultRepo.lock();
+            try {
+              final VaultStatusSnapshot status = await vaultRepo.getStatus();
+              if (status.state != VaultState.uninitialized) {
+                lockController.lockNow();
+                if (ref.mounted) {
+                  state = const VaultSessionState(
+                    bootstrapped: true,
+                    vaultState: VaultState.locked,
+                  );
+                }
+              } else {
+                lockController.resetToUninitialized();
+                if (ref.mounted) {
+                  state = const VaultSessionState(
+                    bootstrapped: true,
+                    vaultState: VaultState.uninitialized,
+                  );
+                }
+              }
+            } catch (_) {
+              lockController.lockNow();
+            }
+            return false;
+          }
+          lockController.setNoPassphraseEnabled(false);
+          lockController.onUnlocked();
+          state = VaultSessionState(
+            bootstrapped: true,
+            vaultState: VaultState.unlocked,
+            noPassphraseEnabled: false,
+            nickname: profile.nickname,
+          );
+          return true;
+        } on DomainError catch (e) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(busy: false, errorCode: e.code);
+          }
+          return false;
+        } catch (_) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(
+              busy: false,
+              errorCode: DomainErrorCode.validationError,
+            );
+          }
+          return false;
+        }
+      });
 
   /// Unlocks the local encrypted vault with [passphrase].
   ///
   /// Captures [_lifecycleEpoch] prior to awaiting PBKDF2/decryption; if
   /// [lockNow] or wipe bumps the epoch mid-flight, the unlock immediately
   /// aborts, closes the DB, and zeroes the DEK (`BRG-007`).
-  Future<bool> unlock({required String passphrase}) async {
-    final int epoch = _lifecycleEpoch;
-    state = state.copyWith(busy: true, clearErrorCode: true);
-    try {
-      final VaultStatusSnapshot status = await _vaultRepository.unlock(
-        passphrase: passphrase,
-      );
-      if (!ref.mounted || epoch != _lifecycleEpoch) {
-        await _vaultRepository.lock();
-        _lockController.lockNow();
-        return false;
-      }
-      _lockController.setNoPassphraseEnabled(status.noPassphraseEnabled);
-      _lockController.onUnlocked();
-      state = VaultSessionState(
-        bootstrapped: true,
-        vaultState: VaultState.unlocked,
-        noPassphraseEnabled: status.noPassphraseEnabled,
-        nickname: status.nickname,
-        pendingCorruptionNotice: status.pendingCorruptionNotice,
-      );
-      return true;
-    } on DomainError catch (e) {
-      if (ref.mounted && epoch == _lifecycleEpoch) {
-        state = state.copyWith(busy: false, errorCode: e.code);
-      }
-      return false;
-    } catch (_) {
-      if (ref.mounted && epoch == _lifecycleEpoch) {
-        state = state.copyWith(
-          busy: false,
-          errorCode: DomainErrorCode.wrongPassphrase,
-        );
-      }
-      return false;
-    }
-  }
+  Future<bool> unlock({required String passphrase}) =>
+      _runLifecycleSerialized<bool>(() async {
+        final int epoch = _lifecycleEpoch;
+        if (!ref.mounted) {
+          return false;
+        }
+        final VaultRepository vaultRepo = _vaultRepository;
+        final VaultLockController lockController = _lockController;
+        state = state.copyWith(busy: true, clearErrorCode: true);
+        try {
+          final VaultStatusSnapshot status = await vaultRepo.unlock(
+            passphrase: passphrase,
+          );
+          if (!ref.mounted || epoch != _lifecycleEpoch) {
+            await vaultRepo.lock();
+            lockController.lockNow();
+            return false;
+          }
+          lockController.setNoPassphraseEnabled(status.noPassphraseEnabled);
+          lockController.onUnlocked();
+          state = VaultSessionState(
+            bootstrapped: true,
+            vaultState: VaultState.unlocked,
+            noPassphraseEnabled: status.noPassphraseEnabled,
+            nickname: status.nickname,
+            pendingCorruptionNotice: status.pendingCorruptionNotice,
+          );
+          return true;
+        } on DomainError catch (e) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(busy: false, errorCode: e.code);
+          }
+          return false;
+        } catch (_) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(
+              busy: false,
+              errorCode: DomainErrorCode.wrongPassphrase,
+            );
+          }
+          return false;
+        }
+      });
 
   /// Immediately locks the vault, scrubs in-memory DEK and health data, and
   /// resets nav state.
@@ -338,22 +443,34 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   Future<void> lockNow() async {
     // Synchronously flip state, clear RAM, stop PPG, and bump epoch BEFORE
     // awaiting repository lock (`BRG-007`).
+    // Preserve `uninitialized` / `legacyMigrationRequired` so aborting setup
+    // or migration never traps the FSM in `VaultState.locked` (`BRG-012`).
     _lifecycleEpoch += 1;
     _manualLockOccurred = true;
+    final VaultRepository vaultRepo = _vaultRepository;
+    final VaultLockController lockController = _lockController;
     _safeStopPpg();
     ref.read(cycleDataProvider.notifier).clearInMemory();
     ref.read(navDestinationProvider.notifier).reset();
+    final VaultState prevState = state.vaultState;
+    final bool hasVaultState =
+        prevState == VaultState.unlocked || prevState == VaultState.locked;
+    final VaultState nextState = hasVaultState ? VaultState.locked : prevState;
     state = state.copyWith(
-      vaultState: VaultState.locked,
+      vaultState: nextState,
       clearNickname: true,
       lockedByAutoTimeout: false,
       busy: false,
       clearErrorCode: true,
     );
     try {
-      await _vaultRepository.lock();
+      await vaultRepo.lock();
     } finally {
-      _lockController.lockNow();
+      if (hasVaultState) {
+        lockController.lockNow();
+      } else {
+        lockController.resetToUninitialized();
+      }
     }
   }
 
@@ -384,7 +501,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   /// Acknowledges and clears the quarantine recovery notice.
   Future<void> acknowledgeCorruptionNotice() async {
     await _vaultRepository.acknowledgeCorruptionNotice();
-    state = state.copyWith(clearPendingCorruptionNotice: true);
+    if (ref.mounted) {
+      state = state.copyWith(clearPendingCorruptionNotice: true);
+    }
   }
 
   /// Re-wraps the active DEK under [newPassphrase] after verifying
@@ -392,184 +511,291 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   Future<DomainErrorCode?> changePassphrase({
     required String currentPassphrase,
     required String newPassphrase,
-  }) async {
-    state = state.copyWith(busy: true, clearErrorCode: true);
-    try {
-      await _vaultRepository.changePassphrase(
-        currentPassphrase: currentPassphrase,
-        newPassphrase: newPassphrase,
-      );
-      _lockController.setNoPassphraseEnabled(false);
-      state = state.copyWith(busy: false, noPassphraseEnabled: false);
-      return null;
-    } on DomainError catch (e) {
-      state = state.copyWith(busy: false, errorCode: e.code);
-      return e.code;
-    } catch (_) {
-      state = state.copyWith(
-        busy: false,
-        errorCode: DomainErrorCode.wrongPassphrase,
-      );
-      return DomainErrorCode.wrongPassphrase;
-    }
-  }
+  }) =>
+      _runLifecycleSerialized<DomainErrorCode?>(() async {
+        final int epoch = _lifecycleEpoch;
+        if (!ref.mounted || !state.isUnlocked) {
+          return DomainErrorCode.vaultLocked;
+        }
+        final VaultRepository vaultRepo = _vaultRepository;
+        final VaultLockController lockController = _lockController;
+        state = state.copyWith(busy: true, clearErrorCode: true);
+        try {
+          await vaultRepo.changePassphrase(
+            currentPassphrase: currentPassphrase,
+            newPassphrase: newPassphrase,
+          );
+          if (!ref.mounted || epoch != _lifecycleEpoch) {
+            return DomainErrorCode.vaultLocked;
+          }
+          lockController.setNoPassphraseEnabled(false);
+          state = state.copyWith(busy: false, noPassphraseEnabled: false);
+          return null;
+        } on DomainError catch (e) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(busy: false, errorCode: e.code);
+          }
+          return e.code;
+        } catch (_) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(
+              busy: false,
+              errorCode: DomainErrorCode.validationError,
+            );
+          }
+          return DomainErrorCode.validationError;
+        }
+      });
 
   /// Escrows the vault DEK into OS secure storage after dual-step risk
   /// acknowledgement and current passphrase verification.
+  ///
+  /// Rolls back newly written escrow if lock or disposal interrupts PBKDF2
+  /// (`BRG-003`), preventing silent no-passphrase auto-unlock on next boot.
   Future<DomainErrorCode?> enableNoPassphraseView({
     required String currentPassphrase,
     required NoPassphraseRiskAck riskAck,
-  }) async {
-    state = state.copyWith(busy: true, clearErrorCode: true);
-    try {
-      await _vaultRepository.enableNoPassphraseView(
-        currentPassphrase: currentPassphrase,
-        riskAck: riskAck,
-      );
-      _lockController.setNoPassphraseEnabled(true);
-      state = state.copyWith(
-        busy: false,
-        noPassphraseEnabled: true,
-      );
-      return null;
-    } on DomainError catch (e) {
-      state = state.copyWith(busy: false, errorCode: e.code);
-      return e.code;
-    } catch (_) {
-      state = state.copyWith(
-        busy: false,
-        errorCode: DomainErrorCode.wrongPassphrase,
-      );
-      return DomainErrorCode.wrongPassphrase;
-    }
-  }
+  }) =>
+      _runLifecycleSerialized<DomainErrorCode?>(() async {
+        final int epoch = _lifecycleEpoch;
+        if (!ref.mounted || !state.isUnlocked) {
+          return DomainErrorCode.vaultLocked;
+        }
+        final VaultRepository vaultRepo = _vaultRepository;
+        final VaultLockController lockController = _lockController;
+        final bool wasNoPassphraseEnabled = state.noPassphraseEnabled;
+        state = state.copyWith(busy: true, clearErrorCode: true);
+        try {
+          await vaultRepo.enableNoPassphraseView(
+            currentPassphrase: currentPassphrase,
+            riskAck: riskAck,
+          );
+          if (!ref.mounted || epoch != _lifecycleEpoch) {
+            if (!wasNoPassphraseEnabled) {
+              try {
+                await vaultRepo.disableNoPassphraseView();
+              } catch (_) {
+                // Best-effort revocation after lock/dispose interruption.
+              }
+              lockController.setNoPassphraseEnabled(false);
+            }
+            return DomainErrorCode.vaultLocked;
+          }
+          lockController.setNoPassphraseEnabled(true);
+          state = state.copyWith(
+            busy: false,
+            noPassphraseEnabled: true,
+          );
+          return null;
+        } on DomainError catch (e) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(busy: false, errorCode: e.code);
+          }
+          return e.code;
+        } catch (_) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(
+              busy: false,
+              errorCode: DomainErrorCode.validationError,
+            );
+          }
+          return DomainErrorCode.validationError;
+        }
+      });
 
   /// Immediately destroys the escrowed DEK copy and restores passphrase lock.
-  Future<void> disableNoPassphraseView() async {
-    state = state.copyWith(busy: true, clearErrorCode: true);
-    try {
-      await _vaultRepository.disableNoPassphraseView();
-      _lockController.setNoPassphraseEnabled(false);
-      state = state.copyWith(
-        busy: false,
-        noPassphraseEnabled: false,
-      );
-    } catch (_) {
-      state = state.copyWith(busy: false);
-    }
-  }
+  ///
+  /// Propagates revocation failures instead of silently returning success
+  /// (`BRG-005`).
+  Future<void> disableNoPassphraseView() =>
+      _runLifecycleSerialized<void>(() async {
+        final int epoch = _lifecycleEpoch;
+        if (!ref.mounted || !state.isUnlocked) {
+          throw const DomainError(
+            code: DomainErrorCode.vaultLocked,
+            message: 'Vault is locked.',
+          );
+        }
+        final VaultRepository vaultRepo = _vaultRepository;
+        final VaultLockController lockController = _lockController;
+        state = state.copyWith(busy: true, clearErrorCode: true);
+        try {
+          await vaultRepo.disableNoPassphraseView();
+          if (!ref.mounted || epoch != _lifecycleEpoch) {
+            throw const DomainError(
+              code: DomainErrorCode.vaultLocked,
+              message: 'Vault state changed while revoking no-passphrase view.',
+            );
+          }
+          lockController.setNoPassphraseEnabled(false);
+          state = state.copyWith(
+            busy: false,
+            noPassphraseEnabled: false,
+          );
+        } catch (_) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(busy: false);
+          }
+          rethrow;
+        }
+      });
 
   /// Passphrase-verified 5-point wipe from inside the unlocked vault.
   ///
-  /// Scrubs PPG BEFORE PBKDF2 verification and awaits share-cache/device-prefs/
-  /// reminder cleanup before returning (`SEAM1-005`, `BRG-008`, `BRG-020`).
+  /// Scrubs PPG BEFORE PBKDF2 verification, transitions `vaultState` out of
+  /// `unlocked` immediately after on-disk wipe (before async cleanup), and
+  /// awaits share-cache/device-prefs/reminder cleanup (`SEAM1-005`, `BRG-006`,
+  /// `BRG-008`, `BRG-020`).
   Future<DomainErrorCode?> wipeAllData({
     required String currentPassphrase,
-  }) async {
-    state = state.copyWith(busy: true, clearErrorCode: true);
-    _safeStopPpg();
-    try {
-      await _vaultRepository.wipeAllData(currentPassphrase: currentPassphrase);
-      _lifecycleEpoch += 1;
-      ref.read(cycleDataProvider.notifier).clearInMemory();
-      _lockController.resetToUninitialized();
-      ref.read(navDestinationProvider.notifier).reset();
-      try {
-        await _runIndependentWipeCleanup();
-      } finally {
-        _bootstrappedOnce = false;
-        _manualLockOccurred = false;
-        if (ref.mounted) {
-          state = const VaultSessionState(
-            bootstrapped: true,
-            vaultState: VaultState.uninitialized,
-          );
+  }) =>
+      _runLifecycleSerialized<DomainErrorCode?>(() async {
+        final int epoch = _lifecycleEpoch;
+        if (!ref.mounted || !state.isUnlocked) {
+          return DomainErrorCode.vaultLocked;
         }
-      }
-      return null;
-    } on DomainError catch (e) {
-      if (ref.mounted) {
-        state = state.copyWith(busy: false, errorCode: e.code);
-      }
-      return e.code;
-    } catch (_) {
-      if (ref.mounted) {
-        state = state.copyWith(busy: false);
-      }
-      rethrow;
-    }
-  }
+        final VaultRepository vaultRepo = _vaultRepository;
+        final VaultLockController lockController = _lockController;
+        final fileIo = ref.read(fileIoServiceProvider);
+        final devicePrefsNotifier = ref.read(devicePrefsProvider.notifier);
+        state = state.copyWith(busy: true, clearErrorCode: true);
+        _safeStopPpg();
+        bool wipedOnDisk = false;
+        try {
+          await vaultRepo.wipeAllData(currentPassphrase: currentPassphrase);
+          wipedOnDisk = true;
+          _lifecycleEpoch += 1;
+          if (ref.mounted) {
+            ref.read(cycleDataProvider.notifier).clearInMemory();
+            ref.read(navDestinationProvider.notifier).reset();
+            state = const VaultSessionState(
+              bootstrapped: true,
+              vaultState: VaultState.uninitialized,
+              busy: true,
+            );
+          }
+          lockController.resetToUninitialized();
+          try {
+            await _runIndependentWipeCleanup(
+              fileIo: fileIo,
+              devicePrefsNotifier: devicePrefsNotifier,
+            );
+          } finally {
+            _bootstrappedOnce = false;
+            _manualLockOccurred = false;
+            if (ref.mounted) {
+              state = const VaultSessionState(
+                bootstrapped: true,
+                vaultState: VaultState.uninitialized,
+              );
+            }
+          }
+          return null;
+        } on DomainError catch (e) {
+          if (ref.mounted && !wipedOnDisk && epoch == _lifecycleEpoch) {
+            state = state.copyWith(busy: false, errorCode: e.code);
+          }
+          return e.code;
+        } catch (_) {
+          if (ref.mounted && !wipedOnDisk && epoch == _lifecycleEpoch) {
+            state = state.copyWith(busy: false);
+          }
+          rethrow;
+        }
+      });
 
   /// High-friction 5-point emergency wipe & reset strictly from the locked
   /// portal with mandatory `'WIPE VAULT'` confirmation token (`BRG-002`,
-  /// `SEAM1-005`).
+  /// `BRG-006`, `SEAM1-005`).
   Future<void> emergencyWipeWhenLocked({
     required String? confirmationToken,
-  }) async {
-    if (state.vaultState != VaultState.locked || state.isUnlocked) {
-      throw const DomainError(
-        code: DomainErrorCode.validationError,
-        message: 'Emergency wipe is only permitted while the vault is locked.',
-        field: 'vault_state',
-      );
-    }
-    if (confirmationToken == null ||
-        confirmationToken.trim() !=
-            SqliteVaultRepository.requiredEmergencyWipeToken) {
-      throw const DomainError(
-        code: DomainErrorCode.validationError,
-        message: 'Invalid emergency wipe confirmation token.',
-        field: 'confirmation_token',
-      );
-    }
-
-    _lifecycleEpoch += 1;
-    state = state.copyWith(busy: true, clearErrorCode: true);
-    _safeStopPpg();
-    try {
-      final VaultRepository repo = _vaultRepository;
-      if (repo is SqliteVaultRepository) {
-        await repo.emergencyWipeVaultWhenLocked(
-          confirmationToken: confirmationToken,
-          requireConfirmationToken: true,
-        );
-      } else {
-        await repo.emergencyWipeVaultWhenLocked();
-      }
-      ref.read(cycleDataProvider.notifier).clearInMemory();
-      _lockController.resetToUninitialized();
-      ref.read(navDestinationProvider.notifier).reset();
-      try {
-        await _runIndependentWipeCleanup();
-      } finally {
-        _bootstrappedOnce = false;
-        _manualLockOccurred = false;
-        if (ref.mounted) {
-          state = const VaultSessionState(
-            bootstrapped: true,
-            vaultState: VaultState.uninitialized,
+  }) =>
+      _runLifecycleSerialized<void>(() async {
+        if (!ref.mounted ||
+            state.vaultState != VaultState.locked ||
+            state.isUnlocked) {
+          throw const DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'Emergency wipe is only permitted while the vault is locked.',
+            field: 'vault_state',
           );
         }
-      }
-    } catch (_) {
-      if (ref.mounted) {
-        state = state.copyWith(busy: false);
-      }
-      rethrow;
-    }
-  }
+        if (confirmationToken == null ||
+            confirmationToken.trim() !=
+                SqliteVaultRepository.requiredEmergencyWipeToken) {
+          throw const DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'Invalid emergency wipe confirmation token.',
+            field: 'confirmation_token',
+          );
+        }
 
-  Future<void> _runIndependentWipeCleanup() async {
+        _lifecycleEpoch += 1;
+        final int wipeEpoch = _lifecycleEpoch;
+        final VaultRepository repo = _vaultRepository;
+        final VaultLockController lockController = _lockController;
+        final fileIo = ref.read(fileIoServiceProvider);
+        final devicePrefsNotifier = ref.read(devicePrefsProvider.notifier);
+        state = state.copyWith(busy: true, clearErrorCode: true);
+        _safeStopPpg();
+        bool wipedOnDisk = false;
+        try {
+          if (repo is SqliteVaultRepository) {
+            await repo.emergencyWipeVaultWhenLocked(
+              confirmationToken: confirmationToken,
+              requireConfirmationToken: true,
+            );
+          } else {
+            await repo.emergencyWipeVaultWhenLocked();
+          }
+          wipedOnDisk = true;
+          if (ref.mounted) {
+            ref.read(cycleDataProvider.notifier).clearInMemory();
+            ref.read(navDestinationProvider.notifier).reset();
+            state = const VaultSessionState(
+              bootstrapped: true,
+              vaultState: VaultState.uninitialized,
+              busy: true,
+            );
+          }
+          lockController.resetToUninitialized();
+          try {
+            await _runIndependentWipeCleanup(
+              fileIo: fileIo,
+              devicePrefsNotifier: devicePrefsNotifier,
+            );
+          } finally {
+            _bootstrappedOnce = false;
+            _manualLockOccurred = false;
+            if (ref.mounted) {
+              state = const VaultSessionState(
+                bootstrapped: true,
+                vaultState: VaultState.uninitialized,
+              );
+            }
+          }
+        } catch (_) {
+          if (ref.mounted && !wipedOnDisk && wipeEpoch == _lifecycleEpoch) {
+            state = state.copyWith(busy: false);
+          }
+          rethrow;
+        }
+      });
+
+  Future<void> _runIndependentWipeCleanup({
+    required FileIoService fileIo,
+    required DevicePrefsNotifier devicePrefsNotifier,
+  }) async {
     Object? firstError;
     StackTrace? firstStackTrace;
     try {
-      await ref.read(fileIoServiceProvider).clearShareCache();
+      await fileIo.clearShareCache();
     } catch (e, st) {
       firstError ??= e;
       firstStackTrace ??= st;
     }
     try {
-      await ref.read(devicePrefsProvider.notifier).resetOnWipe();
+      await devicePrefsNotifier.resetOnWipe();
     } catch (e, st) {
       firstError ??= e;
       firstStackTrace ??= st;
@@ -589,82 +815,106 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     required int userId,
     required String passphrase,
     required LegacyCleanupPolicy cleanupPolicy,
-  }) async {
-    if (state.vaultState != VaultState.legacyMigrationRequired) {
-      const DomainErrorCode code = DomainErrorCode.validationError;
-      throw const DomainError(
-        code: code,
-        message: 'Legacy migration is only allowed when migration is pending.',
-        field: 'vault_state',
-      );
-    }
+  }) =>
+      _runLifecycleSerialized<({
+        LegacyMigrationReport? report,
+        bool unlocked,
+        DomainErrorCode? errorCode,
+      })>(() async {
+        if (!ref.mounted ||
+            state.vaultState != VaultState.legacyMigrationRequired) {
+          throw const DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'Legacy migration is only allowed when migration is pending.',
+            field: 'vault_state',
+          );
+        }
 
-    final int epoch = _lifecycleEpoch;
-    state = state.copyWith(busy: true, clearErrorCode: true);
-    LegacyMigrationReport? report;
-    bool migratedOnDisk = false;
-    try {
-      report = await _legacyRepository.migrateLegacyUser(
-        userId: userId,
-        passphrase: passphrase,
-        cleanupPolicy: cleanupPolicy,
-      );
-      migratedOnDisk = true;
-      if (!ref.mounted || epoch != _lifecycleEpoch) {
-        return (
-          report: report,
-          unlocked: false,
-          errorCode: DomainErrorCode.vaultLocked,
-        );
-      }
+        final int epoch = _lifecycleEpoch;
+        final VaultRepository vaultRepo = _vaultRepository;
+        final LegacyMigrationRepository legacyRepo = _legacyRepository;
+        final VaultLockController lockController = _lockController;
+        state = state.copyWith(busy: true, clearErrorCode: true);
+        LegacyMigrationReport? report;
+        bool migratedOnDisk = false;
+        try {
+          report = await legacyRepo.migrateLegacyUser(
+            userId: userId,
+            passphrase: passphrase,
+            cleanupPolicy: cleanupPolicy,
+          );
+          migratedOnDisk = true;
+          if (!ref.mounted || epoch != _lifecycleEpoch) {
+            try {
+              final VaultStatusSnapshot status = await vaultRepo.getStatus();
+              if (status.state != VaultState.uninitialized) {
+                await vaultRepo.lock();
+                lockController.lockNow();
+                if (ref.mounted) {
+                  state = const VaultSessionState(
+                    bootstrapped: true,
+                    vaultState: VaultState.locked,
+                  );
+                }
+              }
+            } catch (_) {
+              await vaultRepo.lock();
+              lockController.lockNow();
+            }
+            return (
+              report: report,
+              unlocked: false,
+              errorCode: DomainErrorCode.vaultLocked,
+            );
+          }
 
-      final VaultStatusSnapshot status = await _vaultRepository.unlock(
-        passphrase: passphrase,
-      );
-      if (!ref.mounted || epoch != _lifecycleEpoch) {
-        await _vaultRepository.lock();
-        _lockController.lockNow();
-        return (
-          report: report,
-          unlocked: false,
-          errorCode: DomainErrorCode.vaultLocked,
-        );
-      }
-      _lockController.setNoPassphraseEnabled(status.noPassphraseEnabled);
-      _lockController.onUnlocked();
-      state = VaultSessionState(
-        bootstrapped: true,
-        vaultState: VaultState.unlocked,
-        noPassphraseEnabled: status.noPassphraseEnabled,
-        nickname: status.nickname,
-        pendingCorruptionNotice: status.pendingCorruptionNotice,
-      );
-      return (report: report, unlocked: true, errorCode: null);
-    } on DomainError catch (e) {
-      if (ref.mounted && epoch == _lifecycleEpoch) {
-        state = state.copyWith(
-          vaultState: migratedOnDisk
-              ? VaultState.locked
-              : VaultState.legacyMigrationRequired,
-          busy: false,
-          errorCode: e.code,
-        );
-      }
-      return (report: report, unlocked: false, errorCode: e.code);
-    } catch (_) {
-      const DomainErrorCode code = DomainErrorCode.legacyMigrationFailed;
-      if (ref.mounted && epoch == _lifecycleEpoch) {
-        state = state.copyWith(
-          vaultState: migratedOnDisk
-              ? VaultState.locked
-              : VaultState.legacyMigrationRequired,
-          busy: false,
-          errorCode: code,
-        );
-      }
-      return (report: report, unlocked: false, errorCode: code);
-    }
-  }
+          final VaultStatusSnapshot status = await vaultRepo.unlock(
+            passphrase: passphrase,
+          );
+          if (!ref.mounted || epoch != _lifecycleEpoch) {
+            await vaultRepo.lock();
+            lockController.lockNow();
+            return (
+              report: report,
+              unlocked: false,
+              errorCode: DomainErrorCode.vaultLocked,
+            );
+          }
+          lockController.setNoPassphraseEnabled(status.noPassphraseEnabled);
+          lockController.onUnlocked();
+          state = VaultSessionState(
+            bootstrapped: true,
+            vaultState: VaultState.unlocked,
+            noPassphraseEnabled: status.noPassphraseEnabled,
+            nickname: status.nickname,
+            pendingCorruptionNotice: status.pendingCorruptionNotice,
+          );
+          return (report: report, unlocked: true, errorCode: null);
+        } on DomainError catch (e) {
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(
+              vaultState: migratedOnDisk
+                  ? VaultState.locked
+                  : VaultState.legacyMigrationRequired,
+              busy: false,
+              errorCode: e.code,
+            );
+          }
+          return (report: report, unlocked: false, errorCode: e.code);
+        } catch (_) {
+          const DomainErrorCode code = DomainErrorCode.legacyMigrationFailed;
+          if (ref.mounted && epoch == _lifecycleEpoch) {
+            state = state.copyWith(
+              vaultState: migratedOnDisk
+                  ? VaultState.locked
+                  : VaultState.legacyMigrationRequired,
+              busy: false,
+              errorCode: code,
+            );
+          }
+          return (report: report, unlocked: false, errorCode: code);
+        }
+      });
 
   /// Migrates a legacy v3 account into v4 encrypted storage and unlocks it.
   Future<bool> migrateLegacyUser({
@@ -682,6 +932,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
   /// Exits legacy migration into fresh v4 vault setup without touching `app.db`.
   /// Restricted strictly to [VaultState.legacyMigrationRequired] (`BRG-001`).
+  /// Bumps [_lifecycleEpoch] so any in-flight migration aborts instead of
+  /// unlocking after skip (`BRG-012`).
   void skipLegacyMigrationToSetup() {
     if (state.vaultState != VaultState.legacyMigrationRequired) {
       throw const DomainError(
@@ -690,6 +942,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         field: 'vault_state',
       );
     }
+    _lifecycleEpoch += 1;
+    _lockController.resetToUninitialized();
     state = const VaultSessionState(
       bootstrapped: true,
       vaultState: VaultState.uninitialized,

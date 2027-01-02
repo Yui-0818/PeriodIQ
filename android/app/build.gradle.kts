@@ -7,6 +7,7 @@
 
 import groovy.json.JsonSlurper
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.StringReader
 import java.nio.file.Files
@@ -93,8 +94,8 @@ if (releaseRequested && !keystoreReady) {
     )
 }
 
-// Guard against abbreviated Gradle release tasks (e.g. `assembleR` / `aR`).
-val releaseArtifactTask = Regex("(?i)^(assemble|bundle|install|package|sign|validate|lintVital)\\w*release")
+// Guard against abbreviated Gradle release tasks (e.g. `assembleR` / `aR`) and suffixed tasks (e.g. `packageReleaseUniversalApk`).
+val releaseArtifactTask = Regex("(?i)^(assemble|bundle|install|package|sign|validate|lintVital)\\w*release.*")
 tasks.matching { releaseArtifactTask.matches(it.name) }.configureEach {
     doFirst {
         if (!keystoreReady) {
@@ -320,6 +321,12 @@ fun classifyBytes(
     return null
 }
 
+fun isZipSlipEntryPath(entryName: String): Boolean {
+    val norm = entryName.replace('\\', '/')
+    if (norm.startsWith("/") || Regex("^[A-Za-z]:").containsMatchIn(norm)) return true
+    return norm.split('/').any { it == ".." }
+}
+
 fun scanZipContainer(
     containerPath: String,
     blob: ByteArray,
@@ -333,24 +340,40 @@ fun scanZipContainer(
     val hits = mutableListOf<String>()
     var totalUncompressed = 0L
     val forbiddenLower = policy.forbiddenArchiveEntries.map { it.lowercase() }.toSet()
+    val readBuf = ByteArray(16 * 1024)
     try {
         ZipInputStream(ByteArrayInputStream(blob)).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
+                val entryNorm = entry.name.replace('\\', '/')
+                if (isZipSlipEntryPath(entryNorm)) {
+                    hits.add("$containerPath!$entryNorm (zip-slip path traversal entry)")
+                    zis.closeEntry()
+                    continue
+                }
                 if (!entry.isDirectory) {
-                    val entryNorm = entry.name.replace('\\', '/')
                     val entryLeafLower = entryNorm.substringAfterLast('/').lowercase()
                     if (isReleaseArtifact &&
                         (entryNorm.lowercase() in forbiddenLower || entryLeafLower in forbiddenLower)
                     ) {
                         hits.add("$containerPath!$entryNorm (forbidden release archive entry)")
                     }
-                    val data = zis.readBytes()
-                    totalUncompressed += data.size.toLong()
-                    if (totalUncompressed > policy.maxArchiveUncompressedBytes) {
-                        hits.add("$containerPath (archive exceeds max uncompressed size cap)")
-                        return hits
+                    // AND-011: bound uncompressed stream read BEFORE buffering to prevent zip-bomb OOM.
+                    val out = ByteArrayOutputStream()
+                    var entryBytes = 0L
+                    while (true) {
+                        val n = zis.read(readBuf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        entryBytes += n.toLong()
+                        if (totalUncompressed + entryBytes > policy.maxArchiveUncompressedBytes) {
+                            hits.add("$containerPath (archive exceeds max uncompressed size cap)")
+                            return hits
+                        }
+                        out.write(readBuf, 0, n)
                     }
+                    val data = out.toByteArray()
+                    totalUncompressed += entryBytes
                     val reason = classifyBytes(entryNorm, data, policy, enforceRuntimeForbiddenNames)
                     if (reason != null) {
                         hits.add("$containerPath!$entryNorm ($reason)")
@@ -484,6 +507,7 @@ fun verifyManifestDom(xmlText: String, sourceLabel: String, policy: AndroidPriva
     }
 
     val permTags = listOf("uses-permission", "uses-permission-sdk-23")
+    var declaresCameraPermission = false
     for (tag in permTags) {
         val nodes = doc.getElementsByTagName(tag)
         for (i in 0 until nodes.length) {
@@ -493,6 +517,9 @@ fun verifyManifestDom(xmlText: String, sourceLabel: String, policy: AndroidPriva
                 throw GradleException(
                     "[$gateLabel] FAIL: $sourceLabel declares disallowed permission '$perm'.",
                 )
+            }
+            if (perm == "android.permission.CAMERA") {
+                declaresCameraPermission = true
             }
         }
     }
@@ -539,6 +566,95 @@ fun verifyManifestDom(xmlText: String, sourceLabel: String, policy: AndroidPriva
             throw GradleException("[$gateLabel] FAIL: $sourceLabel missing component '$requiredComp'.")
         }
     }
+
+    // AND-011: assert camera & camera.* <uses-feature> entries explicitly set android:required="false",
+    // and when android.permission.CAMERA is declared, require both camera & camera.flash entries to exist.
+    val optionalCameraFeatures = mutableSetOf<String>()
+    val featureNodes = doc.getElementsByTagName("uses-feature")
+    for (i in 0 until featureNodes.length) {
+        val el = featureNodes.item(i) as Element
+        val featName = readAttr(el, "android:name")
+        if (featName == "android.hardware.camera" || featName.startsWith("android.hardware.camera.")) {
+            val required = readAttr(el, "android:required")
+            if (!required.equals("false", ignoreCase = true)) {
+                throw GradleException(
+                    "[$gateLabel] FAIL: $sourceLabel <uses-feature android:name=\"$featName\"> must set android:required=\"false\" (actual: '$required').",
+                )
+            }
+            optionalCameraFeatures.add(featName)
+        }
+    }
+    if (declaresCameraPermission) {
+        val requiredOptionalFeatures = listOf("android.hardware.camera", "android.hardware.camera.flash")
+        val missingFeatures = requiredOptionalFeatures.filterNot { it in optionalCameraFeatures }
+        if (missingFeatures.isNotEmpty()) {
+            throw GradleException(
+                "[$gateLabel] FAIL: $sourceLabel declares android.permission.CAMERA but is missing required optional <uses-feature android:required=\"false\"> entries: $missingFeatures.",
+            )
+        }
+    }
+}
+
+data class XmlTreeElement(
+    val tag: String,
+    val attrs: Map<String, String>,
+)
+
+fun parseAapt2XmlTreeElements(xmlTreeOut: String): List<XmlTreeElement> {
+    val elemRegex = Regex("""^(\s*)E:\s*(\S+)""")
+    val attrRegex = Regex("""^(\s*)A:\s*(?:[^\s=]+:)?([A-Za-z0-9_.-]+)(?:\([^)]*\))?=(.*)$""")
+    val elements = mutableListOf<XmlTreeElement>()
+    var curTag: String? = null
+    var curIndent = -1
+    var curAttrs = mutableMapOf<String, String>()
+    var inDirectAttrs = false
+
+    fun flushCurrent() {
+        val tag = curTag ?: return
+        elements.add(XmlTreeElement(tag, curAttrs))
+        curTag = null
+        curIndent = -1
+        curAttrs = mutableMapOf()
+        inDirectAttrs = false
+    }
+
+    for (line in xmlTreeOut.lineSequence()) {
+        val eMatch = elemRegex.find(line)
+        if (eMatch != null) {
+            flushCurrent()
+            curIndent = eMatch.groupValues[1].length
+            curTag = eMatch.groupValues[2]
+            curAttrs = mutableMapOf()
+            inDirectAttrs = true
+            continue
+        }
+        if (!inDirectAttrs) continue
+        val aMatch = attrRegex.find(line)
+        if (aMatch != null && aMatch.groupValues[1].length > curIndent) {
+            val key = aMatch.groupValues[2]
+            val value = aMatch.groupValues[3].trim()
+            curAttrs[key] = value
+        }
+    }
+    flushCurrent()
+    return elements
+}
+
+fun extractXmlTreeStringValue(rawVal: String): String {
+    val quoted = Regex(""""([^"]*)"""").find(rawVal)
+    return quoted?.groupValues?.get(1) ?: rawVal
+}
+
+fun isXmlTreeFalse(rawVal: String?): Boolean {
+    if (rawVal == null) return false
+    return Regex("""^(?:\(type\s+0x[0-9a-f]+\))?"?(0x0|false)"?(?:\s|$)""", RegexOption.IGNORE_CASE)
+        .containsMatchIn(rawVal.trim())
+}
+
+fun isXmlTreeTrue(rawVal: String?): Boolean {
+    if (rawVal == null) return false
+    return Regex("""^(?:\(type\s+0x[0-9a-f]+\))?"?(0xffffffff|0x1|true)"?(?:\s|$)""", RegexOption.IGNORE_CASE)
+        .containsMatchIn(rawVal.trim())
 }
 
 fun verifyBackupXmlFile(
@@ -595,13 +711,33 @@ fun verifyNoticesInsideArchive(
                     val norm = entry.name.replace('\\', '/')
                     val normLower = norm.lowercase()
                     val leafLower = normLower.substringAfterLast('/')
+                    if (isZipSlipEntryPath(norm)) {
+                        throw GradleException(
+                            "[$gateLabel] FAIL: '${archiveFile.name}' contains zip-slip entry '$norm'.",
+                        )
+                    }
                     if (normLower in forbiddenLower || leafLower in forbiddenLower) {
                         throw GradleException(
                             "[$gateLabel] FAIL: '${archiveFile.name}' contains forbidden entry '$norm'.",
                         )
                     }
                     if (normLower.endsWith(expectedSuffix)) {
-                        noticeText = zis.readBytes().toString(Charsets.UTF_8)
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = zis.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            total += n.toLong()
+                            if (total > 4L * 1024L * 1024L) {
+                                throw GradleException(
+                                    "[$gateLabel] FAIL: '${archiveFile.name}' notice entry exceeds 4 MiB cap.",
+                                )
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        noticeText = out.toByteArray().toString(Charsets.UTF_8)
                     }
                 }
                 zis.closeEntry()
@@ -743,18 +879,6 @@ fun runReleaseManifestAndArtifactAudit(
         }
 
         val permLineRegex = Regex("""uses-permission(?:-sdk-23)?:\s*name='([^']+)'""")
-        val allowBackupFalseRegex = Regex(
-            """allowBackup(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?"?(0x0|false)"?(?:\s|$)""",
-            RegexOption.IGNORE_CASE,
-        )
-        val cleartextFalseRegex = Regex(
-            """usesCleartextTraffic(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?"?(0x0|false)"?(?:\s|$)""",
-            RegexOption.IGNORE_CASE,
-        )
-        val debuggableTrueRegex = Regex(
-            """debuggable(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?"?(0xffffffff|0x1|true)"?(?:\s|$)""",
-            RegexOption.IGNORE_CASE,
-        )
 
         for (apk in releaseApks) {
             val permsOut = execTool(listOf(aapt2File.absolutePath, "dump", "permissions", apk.absolutePath), label)
@@ -771,29 +895,77 @@ fun runReleaseManifestAndArtifactAudit(
                 listOf(aapt2File.absolutePath, "dump", "xmltree", apk.absolutePath, "--file", "AndroidManifest.xml"),
                 label,
             )
-            val allowBackupLines = xmlTreeOut.lineSequence().filter { it.contains("allowBackup", ignoreCase = true) }.toList()
-            if (allowBackupLines.isEmpty() || allowBackupLines.any { !allowBackupFalseRegex.containsMatchIn(it) }) {
+            val elements = parseAapt2XmlTreeElements(xmlTreeOut)
+            val appEls = elements.filter { it.tag == "application" }
+            if (appEls.size != 1) {
                 throw GradleException(
-                    "[$label] FAIL: release APK '${apk.path}' must have allowBackup=false (found: $allowBackupLines).",
+                    "[$label] FAIL: release APK '${apk.path}' must contain exactly 1 <application> element (found: ${appEls.size}).",
                 )
             }
-            val cleartextLines = xmlTreeOut.lineSequence().filter { it.contains("usesCleartextTraffic", ignoreCase = true) }.toList()
-            if (cleartextLines.isEmpty() || cleartextLines.any { !cleartextFalseRegex.containsMatchIn(it) }) {
+            val appAttrs = appEls.single().attrs
+            if (!isXmlTreeFalse(appAttrs["allowBackup"])) {
                 throw GradleException(
-                    "[$label] FAIL: release APK '${apk.path}' must have usesCleartextTraffic=false (found: $cleartextLines).",
+                    "[$label] FAIL: release APK '${apk.path}' must have allowBackup=false (found: ${appAttrs["allowBackup"]}).",
                 )
             }
-            val debuggableLines = xmlTreeOut.lineSequence().filter { it.contains("debuggable", ignoreCase = true) }.toList()
-            if (debuggableLines.any { debuggableTrueRegex.containsMatchIn(it) }) {
+            if (!isXmlTreeFalse(appAttrs["usesCleartextTraffic"])) {
                 throw GradleException(
-                    "[$label] FAIL: release APK '${apk.path}' has debuggable=true (found: $debuggableLines).",
+                    "[$label] FAIL: release APK '${apk.path}' must have usesCleartextTraffic=false (found: ${appAttrs["usesCleartextTraffic"]}).",
                 )
             }
-            if (!xmlTreeOut.contains("dataExtractionRules")) {
-                throw GradleException("[$label] FAIL: release APK '${apk.path}' missing dataExtractionRules attribute.")
+            if (isXmlTreeTrue(appAttrs["debuggable"])) {
+                throw GradleException(
+                    "[$label] FAIL: release APK '${apk.path}' has debuggable=true (found: ${appAttrs["debuggable"]}).",
+                )
             }
-            if (!xmlTreeOut.contains("fullBackupContent")) {
-                throw GradleException("[$label] FAIL: release APK '${apk.path}' missing fullBackupContent attribute.")
+            if (!appAttrs.containsKey("dataExtractionRules")) {
+                throw GradleException("[$label] FAIL: release APK '${apk.path}' missing dataExtractionRules attribute on <application>.")
+            }
+            if (!appAttrs.containsKey("fullBackupContent")) {
+                throw GradleException("[$label] FAIL: release APK '${apk.path}' missing fullBackupContent attribute on <application>.")
+            }
+
+            // AND-011: assert required components are exported="false" in final built APK xmltree.
+            val componentTags = setOf("provider", "receiver", "service", "activity")
+            for (requiredComp in policy.requiredNonExportedComponents) {
+                val fqName = if (requiredComp.startsWith(".")) "${policy.applicationId}$requiredComp" else requiredComp
+                val match = elements.firstOrNull { el ->
+                    el.tag in componentTags &&
+                        extractXmlTreeStringValue(el.attrs["name"].orEmpty()).let {
+                            it == requiredComp || it == fqName
+                        }
+                } ?: throw GradleException(
+                    "[$label] FAIL: release APK '${apk.path}' missing component '$requiredComp'.",
+                )
+                if (!isXmlTreeFalse(match.attrs["exported"])) {
+                    throw GradleException(
+                        "[$label] FAIL: release APK '${apk.path}' component '$requiredComp' must set exported=false (found: ${match.attrs["exported"]}).",
+                    )
+                }
+            }
+
+            // AND-011: assert camera & camera.* <uses-feature> entries set required="false" in final built APK xmltree,
+            // and when android.permission.CAMERA is declared, require both camera & camera.flash entries to exist.
+            val optionalCameraFeatures = mutableSetOf<String>()
+            for (feat in elements.filter { it.tag == "uses-feature" }) {
+                val featName = extractXmlTreeStringValue(feat.attrs["name"].orEmpty())
+                if (featName == "android.hardware.camera" || featName.startsWith("android.hardware.camera.")) {
+                    if (!isXmlTreeFalse(feat.attrs["required"])) {
+                        throw GradleException(
+                            "[$label] FAIL: release APK '${apk.path}' <uses-feature '$featName'> must set required=false (found: ${feat.attrs["required"]}).",
+                        )
+                    }
+                    optionalCameraFeatures.add(featName)
+                }
+            }
+            if ("android.permission.CAMERA" in declaredPerms) {
+                val requiredOptionalFeatures = listOf("android.hardware.camera", "android.hardware.camera.flash")
+                val missingFeatures = requiredOptionalFeatures.filterNot { it in optionalCameraFeatures }
+                if (missingFeatures.isNotEmpty()) {
+                    throw GradleException(
+                        "[$label] FAIL: release APK '${apk.path}' declares android.permission.CAMERA but is missing required optional <uses-feature required=false> entries: $missingFeatures.",
+                    )
+                }
             }
 
             verifyNoticesInsideArchive(apk, policy, label)

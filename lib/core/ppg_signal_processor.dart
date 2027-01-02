@@ -78,6 +78,7 @@ abstract final class PpgSignalProcessor {
   static const double searchMaxBpm = 180.0;
   static const double minDurationSec = 5.0;
   static const double minSignalStd = 1e-4;
+  static const double minLiveFsHz = 10.0;
 
   static double _clip01(double value) {
     if (!value.isFinite) return 0.0;
@@ -353,20 +354,27 @@ abstract final class PpgSignalProcessor {
     List<double> samples, {
     double? clipLow,
     double? clipHigh,
+    bool assume8BitScale = false,
   }) {
     final n = samples.length;
     if (n == 0) return 1.0;
-    var sMin = samples[0];
-    var sMax = samples[0];
+    final first = samples[0];
+    if (!first.isFinite) return double.nan;
+    var sMin = first;
+    var sMax = first;
     for (var i = 1; i < n; i++) {
       final v = samples[i];
+      if (!v.isFinite) return double.nan;
       if (v < sMin) sMin = v;
       if (v > sMax) sMax = v;
     }
     double lo;
     double hi;
     if (clipLow == null || clipHigh == null) {
-      if (sMax > 1.5 || sMin < -0.1) {
+      if (assume8BitScale) {
+        lo = clipLow ?? 0.25;
+        hi = clipHigh ?? 254.0;
+      } else if (sMax > 1.5 || sMin < -0.1) {
         lo = clipLow ?? 1.0;
         hi = clipHigh ?? 254.0;
       } else {
@@ -750,8 +758,17 @@ abstract final class PpgSignalProcessor {
       );
     }
 
-    final targetFsHz = math.min(60.0, math.max(10.0, 1000.0 / medianDtMs));
-    final stepMs = 1000.0 / targetFsHz;
+    final rawFsHz = 1000.0 / medianDtMs;
+    if (!rawFsHz.isFinite || rawFsHz < minLiveFsHz) {
+      return (
+        red: redSamples,
+        green: greenSamples,
+        saturated: saturatedRatios,
+        fsHz: rawFsHz.isFinite ? rawFsHz : fallbackFsHz,
+        errorReason: 'low_sampling_rate',
+      );
+    }
+
     final t0 = timestampsMs.first.toDouble();
     final tEnd = timestampsMs.last.toDouble();
     final totalDurationMs = tEnd - t0;
@@ -760,10 +777,24 @@ abstract final class PpgSignalProcessor {
         red: redSamples,
         green: greenSamples,
         saturated: saturatedRatios,
-        fsHz: targetFsHz,
+        fsHz: rawFsHz,
         errorReason: 'invalid_timestamps',
       );
     }
+
+    final avgFsHz = 1000.0 * (n - 1) / totalDurationMs;
+    if (!avgFsHz.isFinite || avgFsHz < minLiveFsHz) {
+      return (
+        red: redSamples,
+        green: greenSamples,
+        saturated: saturatedRatios,
+        fsHz: avgFsHz.isFinite ? avgFsHz : rawFsHz,
+        errorReason: 'low_sampling_rate',
+      );
+    }
+
+    final targetFsHz = math.min(60.0, rawFsHz);
+    final stepMs = 1000.0 / targetFsHz;
 
     final m = (totalDurationMs / stepMs).floor() + 1;
     if (m < 2) {
@@ -824,12 +855,17 @@ abstract final class PpgSignalProcessor {
     List<double>? saturatedRatios,
     double? clipLow,
     double? clipHigh,
+    bool assume8BitScale = false,
   }) {
     final rawClip = _computeClipFraction(
       rawSamples,
       clipLow: clipLow,
       clipHigh: clipHigh,
+      assume8BitScale: assume8BitScale,
     );
+    if (!rawClip.isFinite) {
+      return double.nan;
+    }
     if (saturatedRatios == null || saturatedRatios.isEmpty) {
       return rawClip;
     }
@@ -872,6 +908,7 @@ abstract final class PpgSignalProcessor {
     double maxBpm = maxAcceptedBpm,
     List<int>? timestampsMs,
     List<double>? saturatedRatios,
+    bool assume8BitScale = false,
   }) {
     if (!fsHz.isFinite ||
         fsHz <= 0.0 ||
@@ -925,7 +962,22 @@ abstract final class PpgSignalProcessor {
       effectiveGreen = resampled.green;
       effectiveSat = resampled.saturated;
       effectiveFsHz = resampled.fsHz;
+    } else if (fsHz < minLiveFsHz) {
+      // ALGO-002: Enforce >= 10.0 Hz Nyquist floor for live captures (leaves
+      // processTrace() untouched for golden vectors).
+      return _rejectResult(
+        reason: 'low_sampling_rate',
+        nSamples: redSamples.length,
+        fsHz: fsHz,
+      );
     }
+
+    // ALGO-003: Infer shared 8-bit sensor scale across Red + Green (or honor
+    // caller's explicit assume8BitScale) so dark 8-bit Green is not falsely
+    // classified as normalized [0..1] saturated clipping.
+    final bool effectiveAssume8Bit = assume8BitScale ||
+        _looksLike8BitScale(effectiveRed) ||
+        (effectiveGreen != null && _looksLike8BitScale(effectiveGreen));
 
     final redResult = _processSingleLiveChannel(
       effectiveRed,
@@ -934,21 +986,42 @@ abstract final class PpgSignalProcessor {
       minBpm: minBpm,
       maxBpm: maxBpm,
       saturatedRatios: effectiveSat,
+      assume8BitScale: effectiveAssume8Bit,
     );
 
     if (effectiveGreen != null && effectiveGreen.length == effectiveRed.length) {
-      final (double? rLow, double? rHigh) = _resolveClipBounds(effectiveRed);
+      // ALGO-001: Short-circuit non_finite / too_short / low_sampling_rate
+      // BEFORE clip-bound inspection or Green fallback.
+      if (redResult.rejectReason == 'non_finite' ||
+          redResult.rejectReason == 'too_short' ||
+          redResult.rejectReason == 'low_sampling_rate') {
+        return redResult;
+      }
+
+      final (double? rLow, double? rHigh) = _resolveClipBounds(
+        effectiveRed,
+        assume8BitScale: effectiveAssume8Bit,
+      );
       final redClip = _computeEffectiveRawClipFraction(
         effectiveRed,
         saturatedRatios: effectiveSat,
         clipLow: rLow,
         clipHigh: rHigh,
+        assume8BitScale: effectiveAssume8Bit,
       );
-      final bool redHardBlocked = redResult.rejectReason == 'bpm_out_of_range' ||
-          redResult.rejectReason == 'non_finite' ||
-          redResult.rejectReason == 'too_short' ||
-          redResult.rejectReason == 'flatline';
-      if (redHardBlocked && redClip <= 0.02) {
+      if (!redClip.isFinite) {
+        return _rejectResult(
+          reason: 'non_finite',
+          nSamples: effectiveRed.length,
+          fsHz: effectiveFsHz,
+        );
+      }
+      // ALGO-010: Align hard-block clip threshold with the 0.05 saturation gate
+      // so 0.02 < redClip <= 0.05 on bpm_out_of_range cannot accept Green.
+      final bool redHardBlocked =
+          redResult.rejectReason == 'bpm_out_of_range' ||
+              redResult.rejectReason == 'flatline';
+      if (redHardBlocked && redClip <= 0.05) {
         return redResult;
       }
 
@@ -959,7 +1032,11 @@ abstract final class PpgSignalProcessor {
         minBpm: minBpm,
         maxBpm: maxBpm,
         saturatedRatios: effectiveSat,
+        assume8BitScale: effectiveAssume8Bit,
       );
+      if (greenResult.rejectReason == 'non_finite') {
+        return greenResult;
+      }
 
       // Red accepted: cross-check Green for ambient flicker / harmonic disagreement.
       if (redResult.accepted && redResult.bpm != null) {
@@ -987,7 +1064,7 @@ abstract final class PpgSignalProcessor {
       }
 
       // Red clipped under bright torch: allow clean Green channel fallback.
-      if (redClip > 0.02 || redResult.rejectReason == 'saturated_clipping') {
+      if (redClip > 0.05 || redResult.rejectReason == 'saturated_clipping') {
         if (greenResult.accepted) {
           return greenResult;
         }
@@ -1091,18 +1168,36 @@ abstract final class PpgSignalProcessor {
     return out;
   }
 
-  static (double?, double?) _resolveClipBounds(List<double> samples) {
+  static bool _looksLike8BitScale(List<double> samples) {
+    var has8Bit = false;
+    for (var i = 0; i < samples.length; i++) {
+      final v = samples[i];
+      if (!v.isFinite) return false;
+      if (v > 1.5 || v < -0.1) has8Bit = true;
+    }
+    return has8Bit;
+  }
+
+  static (double?, double?) _resolveClipBounds(
+    List<double> samples, {
+    bool assume8BitScale = false,
+  }) {
     if (samples.isEmpty) return (null, null);
-    var sMin = samples[0];
-    var sMax = samples[0];
+    final first = samples[0];
+    if (!first.isFinite) return (null, null);
+    var sMin = first;
+    var sMax = first;
     for (var i = 1; i < samples.length; i++) {
       final v = samples[i];
+      if (!v.isFinite) return (null, null);
       if (v < sMin) sMin = v;
       if (v > sMax) sMax = v;
     }
-    if (sMax > 1.5 || sMin < -0.1) {
-      // Align upper saturation bound with Camera2 per-pixel threshold (250.0).
-      return (1.0, 250.0);
+    if (assume8BitScale || sMax > 1.5 || sMin < -0.1) {
+      // Align upper saturation bound with Camera2 per-pixel threshold (250.0)
+      // and lower black-clipping bound (0.25/255) so dark 8-bit Green (~0.7..1.3)
+      // does not falsely trigger saturated_clipping (`ALGO-003`).
+      return (0.25, 250.0);
     }
     return (null, null);
   }
@@ -1188,6 +1283,7 @@ abstract final class PpgSignalProcessor {
     required double minBpm,
     required double maxBpm,
     List<double>? saturatedRatios,
+    bool assume8BitScale = false,
   }) {
     final n = samples.length;
     if (!fsHz.isFinite ||
@@ -1203,6 +1299,13 @@ abstract final class PpgSignalProcessor {
         sqiThreshold: sqiThreshold,
         minBpm: minBpm,
         maxBpm: maxBpm,
+      );
+    }
+    if (fsHz < minLiveFsHz) {
+      return _rejectResult(
+        reason: 'low_sampling_rate',
+        nSamples: n,
+        fsHz: fsHz,
       );
     }
 
@@ -1235,12 +1338,16 @@ abstract final class PpgSignalProcessor {
       );
     }
 
-    final (double? clipLow, double? clipHigh) = _resolveClipBounds(samples);
+    final (double? clipLow, double? clipHigh) = _resolveClipBounds(
+      samples,
+      assume8BitScale: assume8BitScale,
+    );
     final rawClipFrac = _computeEffectiveRawClipFraction(
       samples,
       saturatedRatios: saturatedRatios,
       clipLow: clipLow,
       clipHigh: clipHigh,
+      assume8BitScale: assume8BitScale,
     );
     if (!rawClipFrac.isFinite) {
       return _rejectResult(
@@ -1333,6 +1440,7 @@ abstract final class PpgSignalProcessor {
           saturatedRatios: satSlice,
           clipLow: clipLow,
           clipHigh: clipHigh,
+          assume8BitScale: assume8BitScale,
         );
         if (!winRawClip.isFinite || winRawClip > 0.05) {
           continue;
@@ -1394,7 +1502,7 @@ abstract final class PpgSignalProcessor {
             clipFraction: math.max(a.res.clipFraction, b.res.clipFraction),
             stabilityScore:
                 math.min(a.res.stabilityScore, b.res.stabilityScore),
-            nSamples: a.res.nSamples + b.res.nSamples,
+            nSamples: n,
             fsHz: fsHz,
           );
         }

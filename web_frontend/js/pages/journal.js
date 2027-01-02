@@ -47,6 +47,13 @@ function boot_journal(core, PG) {
     on = false;
   const t = (k, v) => core.i18n.t(k, v),
     dfmt = (n, o) => core.i18n.date(n, o);
+  const isAuthed = () =>
+    !(core.api && core.api.auth && typeof core.api.auth.state === 'function' && !core.api.auth.state().authed);
+  const captureGuard = () =>
+    core._data && typeof core._data.captureAuthGuard === 'function'
+      ? core._data.captureAuthGuard()
+      : isAuthed;
+  let langDirty = false;
   const MWK = [
     null,
     'cal.moodW2',
@@ -201,6 +208,8 @@ function boot_journal(core, PG) {
   async function run() {
     clearTimeout(timer);
     timer = 0;
+    const isValid = captureGuard();
+    if (!isValid()) return;
     if (busy) {
       again = true;
       return;
@@ -219,6 +228,11 @@ function boot_journal(core, PG) {
       r = await J.put(today, text);
     } catch (_) {
       r = null;
+    }
+    if (!isValid()) {
+      busy = false;
+      again = false;
+      return;
     }
     busy = false;
     if (r && r.ok) {
@@ -240,6 +254,7 @@ function boot_journal(core, PG) {
   function flush() {
     clearTimeout(timer);
     timer = 0;
+    if (!isAuthed()) return;
     if (dirty()) run();
   }
   nt.addEventListener('input', onInput);
@@ -381,6 +396,15 @@ function boot_journal(core, PG) {
     lst.append(f);
   }
   function render() {
+    if (langDirty) {
+      langDirty = false;
+      try {
+        core.i18n.applyDom(td);
+      } catch (_) {}
+      emp.textContent = t('journal.empty');
+      td.setAttribute('aria-label', t('ui.today'));
+      sig = null;
+    }
     const today = M.TODAY;
     syncTodayHeader(today);
     const has = syncToday(),
@@ -722,9 +746,14 @@ function boot_journal(core, PG) {
   tog();
   try {
     core.on('model', e => {
+      if (!isAuthed()) return;
       if (e && e.src === 'api' && on) render();
     });
     core.on('lang', () => {
+      if (!isAuthed()) {
+        langDirty = true;
+        return;
+      }
       core.i18n.applyDom(td);
       emp.textContent = t('journal.empty');
       td.setAttribute('aria-label', t('ui.today'));

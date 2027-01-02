@@ -178,10 +178,17 @@ final class CycleBoundaryResult {
 abstract final class CycleBoundaryPlanner {
   static const int pullStartWindowDays = 7;
 
-  /// Computes the effective inclusive end date of [cycle], treating an open
-  /// cycle (`periodEnd == null`) as ending on [today], clamped `>= periodStart`.
-  static CalendarDate effectiveEnd(Cycle cycle, CalendarDate today) {
-    final CalendarDate rawEnd = cycle.periodEnd ?? today;
+  /// Computes the effective inclusive end date of [cycle]. Only the
+  /// chronologically latest open cycle (`periodEnd == null && !hasSuccessor`)
+  /// extends through [today]; any historical non-latest open cycle occupies
+  /// only its `periodStart` (`V4-I03`).
+  static CalendarDate effectiveEnd(
+    Cycle cycle,
+    CalendarDate today, {
+    bool hasSuccessor = false,
+  }) {
+    final CalendarDate rawEnd =
+        cycle.periodEnd ?? (hasSuccessor ? cycle.periodStart : today);
     return rawEnd < cycle.periodStart ? cycle.periodStart : rawEnd;
   }
 
@@ -209,11 +216,26 @@ abstract final class CycleBoundaryPlanner {
         return (a.id ?? 0).compareTo(b.id ?? 0);
       });
 
+    bool hasSuccessorAt(int index) {
+      final CalendarDate start = sorted[index].periodStart;
+      for (int j = index + 1; j < sorted.length; j++) {
+        if (sorted[j].periodStart > start) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     Cycle? covering;
-    for (final Cycle candidate in sorted) {
-      final CalendarDate effEnd = effectiveEnd(candidate, today);
+    bool coveringHasSuccessor = false;
+    for (int i = 0; i < sorted.length; i++) {
+      final Cycle candidate = sorted[i];
+      final bool hasSucc = hasSuccessorAt(i);
+      final CalendarDate effEnd =
+          effectiveEnd(candidate, today, hasSuccessor: hasSucc);
       if (candidate.periodStart <= day && day <= effEnd) {
         covering = candidate;
+        coveringHasSuccessor = hasSucc;
         break;
       }
     }
@@ -283,8 +305,10 @@ abstract final class CycleBoundaryPlanner {
         }
 
         Cycle? latestPrev;
-        for (final Cycle candidate in sorted) {
-          if (effectiveEnd(candidate, today) < day) {
+        for (int i = 0; i < sorted.length; i++) {
+          final Cycle candidate = sorted[i];
+          if (effectiveEnd(candidate, today, hasSuccessor: hasSuccessorAt(i)) <
+              day) {
             latestPrev = candidate;
           }
         }
@@ -311,7 +335,11 @@ abstract final class CycleBoundaryPlanner {
           );
         }
         final int id = _requireCycleId(covering);
-        final CalendarDate effEnd = effectiveEnd(covering, today);
+        final CalendarDate effEnd = effectiveEnd(
+          covering,
+          today,
+          hasSuccessor: coveringHasSuccessor,
+        );
         if (op == CycleBoundaryOp.remove || covering.periodStart == effEnd) {
           return CycleBoundaryPlan(
             kind: CycleBoundaryKind.delete,

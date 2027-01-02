@@ -24,6 +24,12 @@ final class CalibrationBucket {
 /// Mirrors Python `contracts/piqb_v1.py::CalibrationCQR` & `models/cqr_mondrian.py`.
 /// Slot 0 of the 8 global hyperparameters is `lambdaVar` (Conflict #7).
 final class CalibrationCqr {
+  /// Maximum permitted absolute CQR shift magnitude (`ALGO-005`).
+  ///
+  /// Retains small negative empirical shifts (e.g. bundled `calibrator_v2.json`
+  /// under `V4-D05` Option A) while rejecting pathological extreme shifts.
+  static const double maxAbsQuantileShift = 5.0;
+
   final List<CalibrationBucket> buckets;
   final double lambdaVar;
   final double sigmaFloorRatio;
@@ -73,6 +79,14 @@ final class CalibrationCqr {
           'Invalid or non-finite calibration bucket',
         );
       }
+      if (b.qLo.abs() > maxAbsQuantileShift ||
+          b.qHi.abs() > maxAbsQuantileShift) {
+        throw ArgumentError.value(
+          i,
+          'buckets[$i]',
+          'Calibration bucket qLo/qHi magnitude must be <= $maxAbsQuantileShift',
+        );
+      }
       if (b.center <= prevCenter) {
         throw ArgumentError.value(
           b.center,
@@ -112,6 +126,12 @@ final class CalibrationCqr {
     }
     if (!qLoCold.isFinite || !qHiCold.isFinite) {
       throw ArgumentError('qLoCold and qHiCold must be finite');
+    }
+    if (qLoCold.abs() > maxAbsQuantileShift ||
+        qHiCold.abs() > maxAbsQuantileShift) {
+      throw ArgumentError(
+        'qLoCold and qHiCold magnitude must be <= $maxAbsQuantileShift',
+      );
     }
   }
 

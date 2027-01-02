@@ -329,11 +329,17 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
         final DevicePrefsRepository devicePrefsRepo =
             ref.read(devicePrefsRepositoryProvider);
         if (devicePrefsRepo is JsonDevicePrefsRepository) {
-          dismissedCycleStart =
-              await vaultRepo.migrateLegacyDismissedTzTokenIfMatched(
-            devicePrefsStore: devicePrefsRepo,
-            latestCycleStart: cyclesAsc.isEmpty ? null : cyclesAsc.last.periodStart,
-          );
+          try {
+            dismissedCycleStart =
+                await vaultRepo.migrateLegacyDismissedTzTokenIfMatched(
+              devicePrefsStore: devicePrefsRepo,
+              latestCycleStart:
+                  cyclesAsc.isEmpty ? null : cyclesAsc.last.periodStart,
+            );
+          } catch (_) {
+            // Non-critical device_prefs errors must never brick hydration (`BRG-007`).
+            dismissedCycleStart = await vaultRepo.getDismissedTzCycleStart();
+          }
         } else {
           dismissedCycleStart = await vaultRepo.getDismissedTzCycleStart();
         }
@@ -772,6 +778,7 @@ class CycleDataNotifier extends Notifier<CycleDataSnapshot> {
             Map<CalendarDate, DailyRecord>.unmodifiable(nextRecords),
         clearLastError: true,
       );
+      unawaited(ref.read(devicePrefsProvider.notifier).rescheduleReminders());
     }
     return saved;
   }

@@ -64,7 +64,7 @@ body:not(.piq-shell).busy .gl-s,body:not(.piq-shell).busy .gl-r{will-change:auto
 html,body{margin:0;background:rgb(var(--bg));color:rgb(var(--ink));font:var(--fw-med) 15px/1.4 Inter,'Microsoft YaHei UI','PingFang SC','Noto Sans CJK SC',system-ui,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
 body.piq-shell:lang(zh){--fw-med:400;--fw-semi:400;--fw-bold:700;--fw-heavy:700;font-weight:400}
 body.piq-shell:lang(zh) :is(b,strong,h1,h2,h3,h4,h5,h6,th,.tb){font-weight:var(--fw-bold)}
-body:not(.piq-shell)::before{content:"";position:fixed;top:0;left:0;right:0;height:calc(var(--sai-top) + 10px);z-index:18;pointer-events:none;background:linear-gradient(to bottom,rgba(var(--bg),.72) 0%,rgba(var(--bg),.34) 55%,rgba(var(--bg),0) 100%)}
+body:not(.piq-shell)::before{content:"";position:fixed;top:0;left:0;right:0;height:calc(var(--sai-top) + 18px);z-index:18;pointer-events:none;background:linear-gradient(to bottom,rgba(var(--bg),.92) 0%,rgba(var(--bg),.72) 56%,rgba(var(--bg),0) 100%)}
 .dock{position:fixed;z-index:20;left:50%;transform:translateX(-50%);bottom:max(14px,var(--sai-bottom));width:min(394px,calc(100% - 28px));height:68px;border-radius:34px;display:grid;grid-template-columns:repeat(5,1fr);padding:6px;overflow:hidden;transition:transform .56s var(--e),opacity .46s ease}
 body.piq-ime .dock{bottom:14px;opacity:0;pointer-events:none;transform:translate(-50%,calc(100% + 48px))}
 body.piq-ime #pg-cal main,body.piq-ime #pg-journal main,body.piq-ime #pg-you main{padding-bottom:calc(20px + var(--sai-bottom) + var(--piq-inset-ime,0px))}
@@ -79,8 +79,8 @@ body.piq-ime #pg-cal main,body.piq-ime #pg-journal main,body.piq-ime #pg-you mai
 .tb{position:relative}.nb{position:absolute;top:9px;left:calc(50% + 8px);width:6px;height:6px;border-radius:50%;background:rgb(var(--ink));box-shadow:0 0 9px rgba(var(--ink),.95);transform:scale(0);transition:transform .95s cubic-bezier(.34,1.56,.64,1)}.tb[data-new] .nb{transform:scale(1);animation:nbp 2.4s infinite}@keyframes nbp{50%{box-shadow:0 0 16px rgba(var(--ink),.5)}}
 /* body.piq-shell injects #app-titlebar via desktop.js and binds window.* RPC; hidden otherwise. */
 #app-titlebar{display:none}
-#app{position:relative}.page{position:relative;min-height:100dvh;display:none}.page.cur{display:block}.page.leaving,.page.entering{display:block;position:fixed;left:0;top:0;right:0;bottom:0;min-height:0;overflow:hidden}.page.leaving{z-index:1}.page.entering{z-index:2}
-.pgi{position:relative;z-index:1}.page.entering{will-change:opacity}.page.entering .pgi{will-change:transform;transform-origin:50% calc(50dvh - var(--shell-h,0px) * .5)}.page.leaving .pgi{will-change:transform,opacity}body.busy .page{pointer-events:none}
+#app{position:relative}.page{position:relative;min-height:100vh;min-height:100dvh;display:none}.page.cur{display:block}.page.leaving,.page.entering{display:block;position:fixed;left:0;top:0;right:0;bottom:0;min-height:0;overflow:hidden}.page.leaving{z-index:1}.page.entering{z-index:2}
+.pgi{position:relative;z-index:1}.page.entering{will-change:opacity}.page.entering .pgi{transform-origin:50% calc(50vh - var(--shell-h,0px) * .5)}.page.entering .pgi{will-change:transform;transform-origin:50% calc(50dvh - var(--shell-h,0px) * .5)}.page.leaving .pgi{will-change:transform,opacity}body.busy .page{pointer-events:none}
 #fx{position:fixed;left:0;top:0;width:100%;height:100%;z-index:15;pointer-events:none}
 /* ---- Shared Hairline Star-Node Callout (progressive disclosure primitive) ----
  * Replaces nested rounded glass-on-glass boxes ("no card-inside-card") with

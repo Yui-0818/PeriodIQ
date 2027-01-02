@@ -698,6 +698,16 @@ final class AdaptiveV2Engine implements CyclePredictionEngine {
     return out;
   }
 
+  static CalendarDate _safePlusDays(CalendarDate base, int days) {
+    final minDate = CalendarDate(CalendarDate.minYear, 1, 1);
+    final maxDate = CalendarDate(CalendarDate.maxYear, 12, 31);
+    final minDelta = base.daysUntil(minDate);
+    final maxDelta = base.daysUntil(maxDate);
+    final clamped =
+        days < minDelta ? minDelta : (days > maxDelta ? maxDelta : days);
+    return base.plusDays(clamped);
+  }
+
   @override
   PredictionResult? predict(PredictionContext context) {
     final prepared = buildStateFromContext(context);
@@ -724,9 +734,9 @@ final class AdaptiveV2Engine implements CyclePredictionEngine {
       },
     };
     return PredictionResult(
-      predictedDate: start.plusDays(predInt),
-      windowLower: start.plusDays(math.min(loInt, predInt)),
-      windowUpper: start.plusDays(math.max(hiInt, predInt)),
+      predictedDate: _safePlusDays(start, predInt),
+      windowLower: _safePlusDays(start, math.min(loInt, predInt)),
+      windowUpper: _safePlusDays(start, math.max(hiInt, predInt)),
       confidence: PyMath.roundTo(conf, 4),
       modelVersion: staticModelVersion,
       modelParamsJson: jsonEncode(audit),

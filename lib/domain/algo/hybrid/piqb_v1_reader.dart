@@ -319,6 +319,14 @@ abstract final class PiqbV1Reader {
           'Calibration bucket $bi cScale=${bk.cScale} must be > 0',
         );
       }
+      if (bk.qLo.abs() > CalibrationCqr.maxAbsQuantileShift ||
+          bk.qHi.abs() > CalibrationCqr.maxAbsQuantileShift) {
+        throw PiqbVerificationException(
+          'piqb_format_invalid',
+          'Calibration bucket $bi qLo=${bk.qLo}/qHi=${bk.qHi} '
+              'exceeds sanity bound +/-${CalibrationCqr.maxAbsQuantileShift}',
+        );
+      }
       if (bk.center <= prevCenter) {
         throw PiqbVerificationException(
           'piqb_bucket_non_monotonic',
@@ -349,7 +357,9 @@ abstract final class PiqbV1Reader {
         cal.clampSigmaMult <= 0.0 ||
         cal.nLow < 0.0 ||
         cal.nHigh < cal.nLow ||
-        cal.zAlpha <= 0.0) {
+        cal.zAlpha <= 0.0 ||
+        cal.qLoCold.abs() > CalibrationCqr.maxAbsQuantileShift ||
+        cal.qHiCold.abs() > CalibrationCqr.maxAbsQuantileShift) {
       throw const PiqbVerificationException(
         'piqb_format_invalid',
         'Out-of-range global calibration hyperparameters',
@@ -669,10 +679,19 @@ abstract final class PiqbV1Reader {
       );
     }
     for (var bi = 0; bi < buckets.length; bi++) {
-      if (buckets[bi].cScale <= 0.0) {
+      final bk = buckets[bi];
+      if (bk.cScale <= 0.0) {
         throw PiqbVerificationException(
           'piqb_format_invalid',
-          'Calibration bucket $bi cScale=${buckets[bi].cScale} must be > 0',
+          'Calibration bucket $bi cScale=${bk.cScale} must be > 0',
+        );
+      }
+      if (bk.qLo.abs() > CalibrationCqr.maxAbsQuantileShift ||
+          bk.qHi.abs() > CalibrationCqr.maxAbsQuantileShift) {
+        throw PiqbVerificationException(
+          'piqb_format_invalid',
+          'Calibration bucket $bi qLo=${bk.qLo}/qHi=${bk.qHi} '
+              'exceeds sanity bound +/-${CalibrationCqr.maxAbsQuantileShift}',
         );
       }
     }
@@ -840,10 +859,12 @@ abstract final class PiqbV1Reader {
     int maxBundleBytes = kDefaultMaxBundleBytes,
     int maxManifestBytes = kDefaultMaxManifestBytes,
   }) {
-    if (manifestJson.length > maxManifestBytes) {
+    if (manifestJson.length > maxManifestBytes ||
+        (manifestJson.length > maxManifestBytes ~/ 3 &&
+            utf8.encode(manifestJson).length > maxManifestBytes)) {
       throw PiqbVerificationException(
         'manifest_size_out_of_bounds',
-        'manifest size ${manifestJson.length} > $maxManifestBytes',
+        'manifest size exceeds $maxManifestBytes bytes',
       );
     }
     // ML2-006: Defensive snapshot copy before Gate 3 hash verification so

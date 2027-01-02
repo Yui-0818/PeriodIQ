@@ -14,7 +14,7 @@
  *               cap); .en/.hd use explicit grid widths so labels cannot widen the row. #sky ruler drawing is
  *               skipped at desktop in history.js; the mobile canvas path is untouched.
  * ========================================================================== */
-#pg-hist{min-height:100dvh;overflow-x:clip;background:radial-gradient(120% 40% at 50% 8%,rgba(var(--ink),.1),transparent 62%),radial-gradient(80% 40% at 100% 70%,rgba(var(--ink),.05),transparent 60%),rgb(var(--bg))}
+#pg-hist{min-height:100vh;min-height:100dvh;overflow-x:clip;background:radial-gradient(120% 40% at 50% 8%,rgba(var(--ink),.1),transparent 62%),radial-gradient(80% 40% at 100% 70%,rgba(var(--ink),.05),transparent 60%),rgb(var(--bg))}
 #pg-hist #sky{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
 #pg-hist .fog{position:fixed;left:0;right:0;z-index:2;pointer-events:none}
 #pg-hist .fog.t{top:0;height:max(70px,var(--sai-top));background:linear-gradient(rgb(var(--bg)),rgba(var(--bg),0))}
@@ -141,7 +141,7 @@
 
 /* ---- desktop: horizontal ledger ---- */
 @media (min-width:720px){
-body.piq-shell #pg-hist{--shell-col:none;--x-c1:236px;--x-c2:200px;--x-pl:46px;--x-num:68px;--x-k:1.4286;--x-p:calc(7px*var(--x-k));--x-hair:rgba(var(--ink),.13);--x-rail:var(--rail-w,88px);padding:var(--shell-h,44px) 0 0 var(--x-rail)}
+body.piq-shell #pg-hist{--shell-col:none;--x-c1:236px;--x-c2:200px;--x-pl:46px;--x-num:68px;--x-k:1.4286;--x-p:calc(7px*var(--x-k));--x-mp:76px;--x-col3:max(84px,calc(var(--x-stage-w,960px) - var(--x-c1) - var(--x-c2) - var(--x-pl) - var(--x-mp)));--x-hair:rgba(var(--ink),.13);--x-rail:var(--rail-w,88px);padding:var(--shell-h,44px) 0 0 var(--x-rail)}
 body.piq-shell #pg-hist .fog.t{top:var(--shell-h,44px);height:26px}
 body.piq-shell #pg-hist .fog.b{left:var(--x-rail);height:60px}
 body.piq-shell #pg-hist main{display:grid;max-width:1240px;margin:0;padding:4px 40px 34px 36px}
@@ -178,7 +178,12 @@ body.piq-shell #pg-hist .ul{grid-column:1/-1;grid-row:3;margin-top:12px}
 body.piq-shell #pg-hist .hd:hover .pl{box-shadow:inset 0 0 0 .5px rgba(var(--ink),.7)}
 /* the cycle ruler: .sg is rotated so its inline height (7px per day) runs left to right from the record date */
 body.piq-shell #pg-hist .sg{position:absolute;grid-column:3;grid-row:var(--x-r);left:0;top:auto;bottom:calc(100% - var(--x-by,38px));width:60px;container-type:size;transform-origin:0 100%;rotate:90deg;scale:1 var(--x-k);pointer-events:none;z-index:1}
+body.piq-shell #pg-hist .sg.x-abn-gap{max-height:calc(var(--x-col3) / var(--x-k))}
 body.piq-shell #pg-hist .sg .cy{top:0;bottom:0;right:21px;width:9px;--x-t:.55;border-color:rgba(var(--ink),.5);background:repeating-linear-gradient(to top,rgba(var(--ink),var(--x-t)) 0 1px,transparent 1px 49px) 100% 0/8px 100% no-repeat,repeating-linear-gradient(to top,rgba(var(--ink),calc(var(--x-t)*.8)) 0 1px,transparent 1px 7px) 100% 0/4px 100% no-repeat;animation:x-draw 1.5s calc(var(--x-r)*70ms + .25s) var(--e) both}
+body.piq-shell #pg-hist .sg.x-abn-gap .cy{border-style:dashed;opacity:.78;-webkit-mask-image:linear-gradient(to top,#000 0 44%,transparent 44% 56%,#000 56% 100%);mask-image:linear-gradient(to top,#000 0 44%,transparent 44% 56%,#000 56% 100%)}
+body.piq-shell #pg-hist .sg.x-abn-gap .cy::before,body.piq-shell #pg-hist .sg.x-abn-gap .cy::after{content:"";position:absolute;left:-2px;right:-2px;height:1px;background:rgba(var(--ink),.72);transform:rotate(-26deg)}
+body.piq-shell #pg-hist .sg.x-abn-gap .cy::before{top:44%}
+body.piq-shell #pg-hist .sg.x-abn-gap .cy::after{top:56%}
 body.piq-shell #pg-hist .sg .cy.d{--x-t:.3}
 body.piq-shell #pg-hist .sg .pr,body.piq-shell #pg-hist .sg .td,body.piq-shell #pg-hist .sg .nx{left:auto;rotate:-90deg;scale:calc(1/var(--x-k)) 1;white-space:nowrap;width:max-content}
 body.piq-shell #pg-hist .sg .pr{left:0;top:calc(100cqh - 38px/var(--x-k));bottom:auto;transform-origin:0 0;margin-left:45px}
@@ -231,7 +236,7 @@ body.piq-shell #pg-hist .sg:has(.td)+.en > .hd > .eb::after{content:attr(data-no
 @keyframes x-draw{from{clip-path:inset(100% 0 0 0);opacity:.2}to{clip-path:inset(0);opacity:1}}
 }
 @media (min-width:720px) and (max-width:879px){
-body.piq-shell #pg-hist{--x-c1:178px;--x-c2:180px;--x-num:58px;--x-k:1;--x-by:30px}
+body.piq-shell #pg-hist{--x-c1:178px;--x-c2:180px;--x-num:58px;--x-k:1;--x-by:30px;--x-mp:52px}
 body.piq-shell #pg-hist main{padding:4px 28px 72px 24px}
 body.piq-shell #pg-hist #top h1{font-size:72px}
 body.piq-shell #pg-hist #top p{max-width:none;white-space:nowrap}

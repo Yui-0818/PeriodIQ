@@ -871,6 +871,82 @@ function boot_auth(c) {
     });
   }
 
+  const WEAK_PASSPHRASES_LOWER = new Set([
+    '123456',
+    '1234567',
+    '12345678',
+    '123456789',
+    '1234567890',
+    '654321',
+    '7654321',
+    '87654321',
+    '987654321',
+    '012345',
+    '0123456789',
+    'abcdef',
+    'abcdefg',
+    'abcdefgh',
+    'fedcba',
+    'qwerty',
+    'qwertyui',
+    'asdfgh',
+    'zxcvbn',
+    MASKED_TYPE,
+    MASKED_TYPE + '1',
+    'passw0rd',
+    'letmein',
+    'welcome',
+    'admin1',
+    'admin123',
+    'periodiq',
+    'iloveyou'
+  ]);
+
+  function hasInvisibleOrControlChar(pw) {
+    for (const ch of pw) {
+      const r = ch.codePointAt(0);
+      if (r <= 0x1f || (r >= 0x7f && r <= 0x9f)) return true;
+      if (
+        r === 0x00ad ||
+        r === 0x034f ||
+        r === 0x061c ||
+        r === 0x180e ||
+        r === 0x2028 ||
+        r === 0x2029 ||
+        r === 0xfeff
+      ) {
+        return true;
+      }
+      if ((r >= 0x200b && r <= 0x200f) || (r >= 0x202a && r <= 0x202e) || (r >= 0x2060 && r <= 0x206f)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Mirrors lib/domain/vault/passphrase_policy.dart — strictly for setup ONLY (never unlock / v3 migration, L-03).
+  function isValidNewPassphrase(pw) {
+    if (typeof pw !== 'string' || !pw.trim() || pw !== pw.trim()) return false;
+    if (hasInvisibleOrControlChar(pw)) return false;
+    const cps = Array.from(pw, ch => ch.codePointAt(0));
+    if (cps.length < 6 || cps.length > 128) return false;
+    if (new Set(cps).size <= 1) return false;
+    const lower = pw.toLowerCase();
+    if (WEAK_PASSPHRASES_LOWER.has(lower)) return false;
+    const lcps = Array.from(lower, ch => ch.codePointAt(0));
+    if (lcps.length >= 6) {
+      let asc = true;
+      let desc = true;
+      for (let i = 1; i < lcps.length; i++) {
+        if (lcps[i] - lcps[i - 1] !== 1) asc = false;
+        if (lcps[i - 1] - lcps[i] !== 1) desc = false;
+        if (!asc && !desc) break;
+      }
+      if (asc || desc) return false;
+    }
+    return true;
+  }
+
   function buildSetupForm() {
     pg.classList.add('x-reg');
     flick(ttl, t('auth.begin'));
@@ -916,6 +992,7 @@ function boot_auth(c) {
       const v1 = p1.value;
       const v2 = p2.value;
       if (!v1) return bad(p1, t('auth.errPassNew'));
+      if (!isValidNewPassphrase(v1)) return bad(p1, t('error.INVALID_PASSPHRASE'));
       if (v1 !== v2) return bad(p2, t('auth.errPassMismatch'));
       setupDraft = { nickname: nick, passphrase: v1 };
       s1Days = null;
@@ -940,10 +1017,17 @@ function boot_auth(c) {
     }
     setBusy(false);
     if (!r || !r.ok) {
+      const savedNick = draft.nickname || '';
       setupDraft = null;
       s1Days = null;
       s1Reg = null;
       renderMode('uninitialized', true);
+      if (nickInput && savedNick) nickInput.value = savedNick;
+      if (savedNick && passChain && passChain.input) {
+        try {
+          passChain.input.focus({ preventScroll: true });
+        } catch (_) {}
+      }
       setMsg((r && r.message) || t('auth.errGeneric'));
       failFx();
       return;

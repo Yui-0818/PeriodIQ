@@ -4,11 +4,12 @@
    3 契约：早期跨端契约 + W1-4A：新增类一律 x- 前缀（x-lang/x-orbit/x-trk/x-sun/x-moon/x-dot/x-code）；W1-4A 不新增类/id/data 钩子，仅新增 --x-* 属性与 x-* 关键帧；--x-w 为舞台宽度（桌面层按 100vw 推算，you.js 若在 #stage 内联写入则以其为准）。
    4 禁止改动项：不得改 id/class/aria/data-i 与 .sat>button.face+.bd>.bh+.sc 外壳；.rvl/.bd/.sc 编排不变；Data 共用的 .pb/.gh/.rowb/.hint/.say/.gx/.gxi/.ano/.blk/.eb 规则保持原样；不得给 .sat 写 width/height/transform/border-radius；不得动 base.css 变量与字体栈，不得引入外部资源/字体/图片/导入；不得写入 #pg-you 以外的选择器；无 piq-shell 的 390/360 移动端必须保持不变。
    ------------------------------------------------------------------ */
-#pg-you{--x-w:calc(min(100vw,430px) - 36px);min-height:100dvh;overflow-x:clip;background:radial-gradient(110% 38% at 50% 14%,rgba(var(--ink),.16),transparent 62%),radial-gradient(70% 36% at 0% 66%,rgba(var(--ink),.05),transparent 60%),rgb(var(--bg))}
+#pg-you{--x-w:calc(min(100vw,430px) - 36px);min-height:100vh;min-height:100dvh;overflow-x:clip;background:radial-gradient(110% 38% at 50% 14%,rgba(var(--ink),.16),transparent 62%),radial-gradient(70% 36% at 0% 66%,rgba(var(--ink),.05),transparent 60%),rgb(var(--bg))}
 #pg-you input{font:inherit;color:inherit}
 #pg-you #sky{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
 #pg-you main{position:relative;z-index:1;max-width:430px;margin:0 auto;padding:max(10px,var(--sai-top)) 18px calc(130px + var(--sai-bottom))}
 body:not(.piq-shell) #pg-you main{padding-top:calc(var(--sai-top) + 12px);padding-bottom:calc(104px + var(--sai-bottom) + var(--piq-inset-ime,0px))}
+body:not(.piq-shell).piq-ime #pg-you main{padding-bottom:calc(20px + var(--sai-bottom) + var(--piq-inset-ime,0px))}
 #pg-you header{display:flex;justify-content:space-between;align-items:center;height:56px}
 #pg-you .brand b{font-weight:var(--fw-heavy);font-size:19px;letter-spacing:-.03em}
 #pg-you .brand small{display:block;font-size:12px;font-weight:var(--fw-semi);opacity:.55}
@@ -383,7 +384,7 @@ body.piq-shell #pg-you .bh{filter:none!important}
 #pg-you .lic-open{margin-top:12px;min-height:44px;padding:0 18px;font-size:13px}
 #pg-you .lic-sheet{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:calc(16px + var(--sai-top)) 16px calc(16px + var(--sai-bottom) + var(--piq-inset-ime,0px));background:radial-gradient(circle at 50% 48%,rgba(var(--bg),.68) 0%,rgba(var(--bg),.46) 54%,rgba(var(--bg),.26) 100%)}
 #pg-you .lic-sheet[hidden]{display:none!important}
-#pg-you .lic-inner{width:min(680px,100%);height:min(82dvh,760px);display:flex;flex-direction:column;border-radius:28px;background:linear-gradient(rgba(var(--bg),.84),rgba(var(--bg),.84)),linear-gradient(155deg,rgba(var(--ink),calc(var(--gl) + .04)),rgba(var(--ink),var(--gl)) 55%,rgba(var(--ink),calc(var(--gl) + .02)));-webkit-backdrop-filter:blur(8px) saturate(1.4);backdrop-filter:blur(8px) saturate(1.4);color:rgb(var(--ink));overflow:hidden;box-shadow:inset 0 1px 1px rgba(var(--hl),.45),0 24px 64px rgba(0,0,0,.42)}
+#pg-you .lic-inner{width:min(680px,100%);height:min(82vh,760px);height:min(82dvh,760px);display:flex;flex-direction:column;border-radius:28px;background:linear-gradient(rgba(var(--bg),.84),rgba(var(--bg),.84)),linear-gradient(155deg,rgba(var(--ink),calc(var(--gl) + .04)),rgba(var(--ink),var(--gl)) 55%,rgba(var(--ink),calc(var(--gl) + .02)));-webkit-backdrop-filter:blur(8px) saturate(1.4);backdrop-filter:blur(8px) saturate(1.4);color:rgb(var(--ink));overflow:hidden;box-shadow:inset 0 1px 1px rgba(var(--hl),.45),0 24px 64px rgba(0,0,0,.42)}
 body:not(.piq-shell) #pg-you .lic-inner{-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);box-shadow:inset 0 0 0 1px rgba(var(--hl),.16),inset 0 1.5px 0 rgba(var(--hl),.58),inset 0 -1.5px 0 rgba(var(--ink),.28),0 0 0 .5px rgba(var(--ink),.28)}
 html:is([data-theme="astral_day"],[data-theme="light"]) #pg-you .lic-inner{background:linear-gradient(rgba(var(--bg),.90),rgba(var(--bg),.90)),linear-gradient(155deg,rgba(var(--ink),calc(var(--gl) + .04)),rgba(var(--ink),var(--gl)) 55%,rgba(var(--ink),calc(var(--gl) + .02)))}
 #pg-you .lic-sheet[data-motion-state="opening"] .lic-inner,#pg-you .lic-sheet[data-motion-state="closing"] .lic-inner{will-change:transform,opacity}

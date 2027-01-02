@@ -298,9 +298,11 @@ final class _ReleasePolicy {
     required this.androidPermissionAllowlist,
     required this.androidRequiredAppAttrs,
     required this.androidNonExportedComponents,
+    required this.androidRequiredOptionalCameraFeatures,
     required this.androidExcludedBackupDomains,
     required this.androidForbiddenArchiveEntries,
     required this.requiredPeDllCharacteristics,
+    required this.requiredPeDependentLoadFlags,
     required this.windowsForbiddenBinaryStrings,
     required this.windowsForbiddenPathPatterns,
     required this.forbiddenExactNamesLower,
@@ -321,9 +323,11 @@ final class _ReleasePolicy {
   final Set<String> androidPermissionAllowlist;
   final Map<String, String> androidRequiredAppAttrs;
   final List<String> androidNonExportedComponents;
+  final List<String> androidRequiredOptionalCameraFeatures;
   final Set<String> androidExcludedBackupDomains;
   final Set<String> androidForbiddenArchiveEntries;
   final Map<String, int> requiredPeDllCharacteristics;
+  final int requiredPeDependentLoadFlags;
   final List<String> windowsForbiddenBinaryStrings;
   final List<RegExp> windowsForbiddenPathPatterns;
   final Set<String> forbiddenExactNamesLower;
@@ -360,6 +364,17 @@ final class _ReleasePolicy {
         (windows['requiredPeDllCharacteristics'] as Map<String, dynamic>).map(
       (String k, dynamic v) => MapEntry<String, int>(k, (v as num).toInt()),
     );
+    final List<String> reqCamFeatures =
+        android['requiredOptionalCameraFeatures'] != null
+            ? strList(android['requiredOptionalCameraFeatures'])
+            : const <String>[
+                'android.hardware.camera',
+                'android.hardware.camera.flash',
+              ];
+    final int depLoadFlags =
+        windows['requiredPeDependentLoadFlags'] != null
+            ? (windows['requiredPeDependentLoadFlags'] as num).toInt()
+            : 0x0A00;
 
     return _ReleasePolicy(
       androidAppId: appId,
@@ -377,12 +392,14 @@ final class _ReleasePolicy {
       androidRequiredAppAttrs: reqAppAttrs,
       androidNonExportedComponents:
           strList(android['requiredNonExportedComponents']),
+      androidRequiredOptionalCameraFeatures: reqCamFeatures,
       androidExcludedBackupDomains:
           strList(android['requiredExcludedBackupDomains']).toSet(),
       androidForbiddenArchiveEntries: strList(android['forbiddenArchiveEntries'])
           .map((String s) => s.toLowerCase())
           .toSet(),
       requiredPeDllCharacteristics: peFlags,
+      requiredPeDependentLoadFlags: depLoadFlags,
       windowsForbiddenBinaryStrings: strList(windows['forbiddenBinaryStrings']),
       windowsForbiddenPathPatterns: strList(windows['forbiddenPathPatterns'])
           .map((String p) => RegExp(p, caseSensitive: false))
@@ -438,6 +455,71 @@ final class _ZipEntryData {
   final Uint8List uncompressedBytes;
 }
 
+bool _isZipSlipEntryPath(String name) {
+  if (name.isEmpty || name.contains('\x00')) return true;
+  final String norm = name.replaceAll('\\', '/');
+  if (norm.startsWith('/')) return true;
+  if (RegExp(r'^[A-Za-z]:').hasMatch(norm)) return true;
+  for (final String seg in norm.split('/')) {
+    if (seg == '..') return true;
+  }
+  return false;
+}
+
+final class _BoundedBytesSink implements Sink<List<int>> {
+  _BoundedBytesSink({
+    required this.maxBytes,
+    required this.label,
+    required this.entryName,
+  });
+
+  final int maxBytes;
+  final String label;
+  final String entryName;
+  final BytesBuilder _builder = BytesBuilder(copy: false);
+  int _total = 0;
+
+  @override
+  void add(List<int> data) {
+    _total += data.length;
+    if (_total > maxBytes) {
+      throw _GateFailure(
+        '$label: entry "$entryName" exceeds max uncompressed size cap ($maxBytes bytes).',
+      );
+    }
+    _builder.add(data);
+  }
+
+  @override
+  void close() {}
+
+  Uint8List takeBytes() => _builder.takeBytes();
+}
+
+Uint8List _inflateRawBounded(
+  Uint8List rawPayload, {
+  required int maxBytes,
+  required String label,
+  required String entryName,
+}) {
+  final _BoundedBytesSink outSink = _BoundedBytesSink(
+    maxBytes: maxBytes,
+    label: label,
+    entryName: entryName,
+  );
+  final ByteConversionSink inSink =
+      ZLibDecoder(raw: true).startChunkedConversion(outSink);
+  const int chunkSize = 16 * 1024;
+  for (int offset = 0; offset < rawPayload.length; offset += chunkSize) {
+    final int end = offset + chunkSize < rawPayload.length
+        ? offset + chunkSize
+        : rawPayload.length;
+    inSink.add(Uint8List.sublistView(rawPayload, offset, end));
+  }
+  inSink.close();
+  return outSink.takeBytes();
+}
+
 List<_ZipEntryData> _readZipArchive(
   Uint8List zipBytes, {
   required int maxTotalUncompressed,
@@ -471,7 +553,8 @@ List<_ZipEntryData> _readZipArchive(
 
   final List<_ZipEntryData> entries = <_ZipEntryData>[];
   int cursor = cdOffset;
-  int totalUncompressed = 0;
+  int declaredTotalUncompressed = 0;
+  int actualTotalUncompressed = 0;
 
   for (int i = 0; i < totalEntries; i++) {
     if (cursor + 46 > zipBytes.length ||
@@ -497,14 +580,20 @@ List<_ZipEntryData> _readZipArchive(
         utf8.decode(zipBytes.sublist(nameStart, nameEnd), allowMalformed: true);
     cursor = nameEnd + extraLen + commentLen;
 
+    if (_isZipSlipEntryPath(name)) {
+      throw _GateFailure(
+        '$label: forbidden zip-slip / rooted entry "$name".',
+      );
+    }
+
     // Detect POSIX symlink mode (0xA000) when made-by OS is Unix (3).
     final int unixType = (externalAttrs >> 16) & 0xF000;
     final bool isUnix = (versionMadeBy >> 8) == 3;
     final bool isSymlink = unixType == 0xA000 && (isUnix || externalAttrs != 0);
     final bool isDirectory = name.endsWith('/') || name.endsWith(r'\');
 
-    totalUncompressed += uncompressedSize;
-    if (totalUncompressed > maxTotalUncompressed) {
+    declaredTotalUncompressed += uncompressedSize;
+    if (declaredTotalUncompressed > maxTotalUncompressed) {
       throw _GateFailure(
         '$label: archive exceeds max uncompressed cap ($maxTotalUncompressed bytes).',
       );
@@ -534,19 +623,33 @@ List<_ZipEntryData> _readZipArchive(
     if (dataEnd > zipBytes.length) {
       throw _GateFailure('$label: entry "$name" payload out of bounds.');
     }
-    final Uint8List rawPayload = zipBytes.sublist(dataStart, dataEnd);
+    final int remainingBudget = maxTotalUncompressed - actualTotalUncompressed;
+    final Uint8List rawPayload = Uint8List.sublistView(zipBytes, dataStart, dataEnd);
     final Uint8List decoded;
     if (method == 0) {
-      decoded = rawPayload;
+      if (rawPayload.length > remainingBudget) {
+        throw _GateFailure(
+          '$label: entry "$name" exceeds max uncompressed size cap ($maxTotalUncompressed bytes).',
+        );
+      }
+      decoded = Uint8List.fromList(rawPayload);
     } else if (method == 8) {
-      decoded = Uint8List.fromList(ZLibCodec(raw: true).decode(rawPayload));
+      decoded = _inflateRawBounded(
+        rawPayload,
+        maxBytes: remainingBudget,
+        label: label,
+        entryName: name,
+      );
     } else {
       throw _GateFailure(
         '$label: unsupported ZIP compression method $method for "$name".',
       );
     }
-    if (decoded.length > maxTotalUncompressed) {
-      throw _GateFailure('$label: entry "$name" exceeds max size cap.');
+    actualTotalUncompressed += decoded.length;
+    if (actualTotalUncompressed > maxTotalUncompressed) {
+      throw _GateFailure(
+        '$label: archive exceeds max uncompressed cap ($maxTotalUncompressed bytes).',
+      );
     }
     entries.add(
       _ZipEntryData(
@@ -723,12 +826,16 @@ List<String> _verifyAndroidManifestXml({
     r'<uses-permission(?:-sdk-23)?\b([^>]*)>',
     caseSensitive: false,
   );
+  bool declaresCameraPermission = false;
   for (final Match m in permTag.allMatches(cleaned)) {
     final String? name = _readXmlAttr(m.group(1) ?? '', 'android:name');
     if (name == null || !policy.androidPermissionAllowlist.contains(name)) {
       violations.add(
         '$sourceLabel: disallowed permission "${name ?? '<missing>'}".',
       );
+    }
+    if (name == 'android.permission.CAMERA') {
+      declaresCameraPermission = true;
     }
   }
 
@@ -777,6 +884,39 @@ List<String> _verifyAndroidManifestXml({
     }
     if (!found) {
       violations.add('$sourceLabel: missing required component "$comp".');
+    }
+  }
+
+  // AND-011: assert camera & camera.* <uses-feature> entries explicitly set android:required="false",
+  // and when android.permission.CAMERA is declared, require both camera & camera.flash entries.
+  final Set<String> optionalCameraFeatures = <String>{};
+  final RegExp featureTag = RegExp(
+    r'<uses-feature\b([^>]*)>',
+    caseSensitive: false,
+  );
+  for (final Match m in featureTag.allMatches(cleaned)) {
+    final String attrs = m.group(1) ?? '';
+    final String? featName = _readXmlAttr(attrs, 'android:name');
+    if (featName != null &&
+        (featName == 'android.hardware.camera' ||
+            featName.startsWith('android.hardware.camera.'))) {
+      final String? req = _readXmlAttr(attrs, 'android:required');
+      if (req?.toLowerCase() != 'false') {
+        violations.add(
+          '$sourceLabel: <uses-feature android:name="$featName"> must set android:required="false" (got "$req").',
+        );
+      } else {
+        optionalCameraFeatures.add(featName);
+      }
+    }
+  }
+  if (declaresCameraPermission) {
+    for (final String reqFeat in policy.androidRequiredOptionalCameraFeatures) {
+      if (!optionalCameraFeatures.contains(reqFeat)) {
+        violations.add(
+          '$sourceLabel: declares android.permission.CAMERA but is missing <uses-feature android:name="$reqFeat" android:required="false"/>.',
+        );
+      }
     }
   }
 
@@ -929,6 +1069,165 @@ List<String> _verifyNoticeTokens(
   return violations;
 }
 
+final class _XmlTreeElement {
+  const _XmlTreeElement({required this.tag, required this.attrs});
+  final String tag;
+  final Map<String, String> attrs;
+}
+
+List<_XmlTreeElement> _parseAapt2XmlTreeElements(String xmlTreeOut) {
+  final RegExp elemRegex = RegExp(r'^(\s*)E:\s*(\S+)');
+  final RegExp attrRegex =
+      RegExp(r'^(\s*)A:\s*(?:[^\s=]+:)?([A-Za-z0-9_.-]+)(?:\([^)]*\))?=(.*)$');
+  final List<_XmlTreeElement> elements = <_XmlTreeElement>[];
+  String? curTag;
+  int curIndent = -1;
+  Map<String, String> curAttrs = <String, String>{};
+  bool inDirectAttrs = false;
+
+  void flushCurrent() {
+    if (curTag == null) return;
+    elements.add(_XmlTreeElement(tag: curTag!, attrs: curAttrs));
+    curTag = null;
+    curIndent = -1;
+    curAttrs = <String, String>{};
+    inDirectAttrs = false;
+  }
+
+  for (final String rawLine in xmlTreeOut.split('\n')) {
+    final String line = rawLine.replaceAll('\r', '');
+    final Match? eMatch = elemRegex.firstMatch(line);
+    if (eMatch != null) {
+      flushCurrent();
+      curIndent = eMatch.group(1)!.length;
+      curTag = eMatch.group(2)!;
+      curAttrs = <String, String>{};
+      inDirectAttrs = true;
+      continue;
+    }
+    if (!inDirectAttrs) continue;
+    final Match? aMatch = attrRegex.firstMatch(line);
+    if (aMatch != null && aMatch.group(1)!.length > curIndent) {
+      curAttrs[aMatch.group(2)!] = aMatch.group(3)!.trim();
+    }
+  }
+  flushCurrent();
+  return elements;
+}
+
+String _extractXmlTreeStringValue(String rawVal) {
+  final Match? quoted = RegExp(r'"([^"]*)"').firstMatch(rawVal);
+  return quoted?.group(1) ?? rawVal;
+}
+
+bool _isXmlTreeFalse(String? rawVal) {
+  if (rawVal == null) return false;
+  return RegExp(
+    r'^(?:\(type\s+0x[0-9a-f]+\))?"?(0x0|false)"?(?:\s|$)',
+    caseSensitive: false,
+  ).hasMatch(rawVal.trim());
+}
+
+bool _isXmlTreeTrue(String? rawVal) {
+  if (rawVal == null) return false;
+  return RegExp(
+    r'^(?:\(type\s+0x[0-9a-f]+\))?"?(0xffffffff|0x1|true)"?(?:\s|$)',
+    caseSensitive: false,
+  ).hasMatch(rawVal.trim());
+}
+
+List<String> _verifyAndroidApkXmlTree({
+  required String xmlTree,
+  required Set<String> declaredPerms,
+  required String label,
+  required _ReleasePolicy policy,
+}) {
+  final List<String> violations = <String>[];
+  final List<_XmlTreeElement> elements = _parseAapt2XmlTreeElements(xmlTree);
+  final List<_XmlTreeElement> appEls =
+      elements.where((_XmlTreeElement e) => e.tag == 'application').toList();
+  if (appEls.length != 1) {
+    violations.add(
+      '$label: APK xmltree must contain exactly 1 <application> element (found ${appEls.length}).',
+    );
+    return violations;
+  }
+  final Map<String, String> appAttrs = appEls.single.attrs;
+  if (!_isXmlTreeFalse(appAttrs['allowBackup'])) {
+    violations.add('$label: allowBackup=false missing or violated on <application>.');
+  }
+  if (!_isXmlTreeFalse(appAttrs['usesCleartextTraffic'])) {
+    violations.add('$label: usesCleartextTraffic=false missing or violated on <application>.');
+  }
+  if (_isXmlTreeTrue(appAttrs['debuggable'])) {
+    violations.add('$label: debuggable=true detected in release APK.');
+  }
+  if (!appAttrs.containsKey('dataExtractionRules')) {
+    violations.add('$label: missing dataExtractionRules attribute on <application>.');
+  }
+  if (!appAttrs.containsKey('fullBackupContent')) {
+    violations.add('$label: missing fullBackupContent attribute on <application>.');
+  }
+
+  // AND-011: assert required components are exported="false" in final built APK xmltree.
+  const Set<String> componentTags = <String>{
+    'provider',
+    'receiver',
+    'service',
+    'activity',
+  };
+  for (final String requiredComp in policy.androidNonExportedComponents) {
+    final String fqName = requiredComp.startsWith('.')
+        ? '${policy.androidAppId}$requiredComp'
+        : requiredComp;
+    _XmlTreeElement? matched;
+    for (final _XmlTreeElement el in elements) {
+      if (!componentTags.contains(el.tag)) continue;
+      final String name = _extractXmlTreeStringValue(el.attrs['name'] ?? '');
+      if (name == requiredComp || name == fqName) {
+        matched = el;
+        break;
+      }
+    }
+    if (matched == null) {
+      violations.add('$label: release APK missing required component "$requiredComp".');
+    } else if (!_isXmlTreeFalse(matched.attrs['exported'])) {
+      violations.add(
+        '$label: release APK component "$requiredComp" must set exported=false (found ${matched.attrs['exported']}).',
+      );
+    }
+  }
+
+  // AND-011: assert camera & camera.* <uses-feature> entries set required="false",
+  // and when android.permission.CAMERA is declared, require both camera & camera.flash.
+  final Set<String> optionalCameraFeatures = <String>{};
+  for (final _XmlTreeElement feat
+      in elements.where((_XmlTreeElement e) => e.tag == 'uses-feature')) {
+    final String featName = _extractXmlTreeStringValue(feat.attrs['name'] ?? '');
+    if (featName == 'android.hardware.camera' ||
+        featName.startsWith('android.hardware.camera.')) {
+      if (!_isXmlTreeFalse(feat.attrs['required'])) {
+        violations.add(
+          '$label: release APK <uses-feature "$featName"> must set required=false (found ${feat.attrs['required']}).',
+        );
+      } else {
+        optionalCameraFeatures.add(featName);
+      }
+    }
+  }
+  if (declaredPerms.contains('android.permission.CAMERA')) {
+    for (final String reqFeat in policy.androidRequiredOptionalCameraFeatures) {
+      if (!optionalCameraFeatures.contains(reqFeat)) {
+        violations.add(
+          '$label: release APK declares android.permission.CAMERA but is missing <uses-feature "$reqFeat" required=false>.',
+        );
+      }
+    }
+  }
+
+  return violations;
+}
+
 List<String> _verifyAndroidApk({
   required File apkFile,
   required _ReleasePolicy policy,
@@ -973,8 +1272,10 @@ List<String> _verifyAndroidApk({
         _runChecked(tools.aapt2!, <String>['dump', 'permissions', apkFile.path]);
     final RegExp permLine =
         RegExp(r"uses-permission(?:-sdk-23)?:\s*name='([^']+)'");
+    final Set<String> declaredPerms = <String>{};
     for (final Match m in permLine.allMatches(permsOut)) {
       final String perm = m.group(1)!;
+      declaredPerms.add(perm);
       if (!policy.androidPermissionAllowlist.contains(perm)) {
         violations.add('$label: APK declares disallowed permission "$perm".');
       }
@@ -984,41 +1285,14 @@ List<String> _verifyAndroidApk({
       tools.aapt2!,
       <String>['dump', 'xmltree', apkFile.path, '--file', 'AndroidManifest.xml'],
     );
-    final RegExp falseVal = RegExp(
-      r'=(?:\(type\s+0x[0-9a-f]+\))?"?(0x0|false)"?(?:\s|$)',
-      caseSensitive: false,
+    violations.addAll(
+      _verifyAndroidApkXmlTree(
+        xmlTree: xmlTree,
+        declaredPerms: declaredPerms,
+        label: label,
+        policy: policy,
+      ),
     );
-    final RegExp trueVal = RegExp(
-      r'=(?:\(type\s+0x[0-9a-f]+\))?"?(0xffffffff|0x1|true)"?(?:\s|$)',
-      caseSensitive: false,
-    );
-
-    final List<String> allowLines = xmlTree
-        .split('\n')
-        .where((String l) => l.contains('allowBackup'))
-        .toList();
-    if (allowLines.isEmpty || allowLines.any((String l) => !falseVal.hasMatch(l))) {
-      violations.add('$label: allowBackup=false missing or violated.');
-    }
-    final List<String> clearLines = xmlTree
-        .split('\n')
-        .where((String l) => l.contains('usesCleartextTraffic'))
-        .toList();
-    if (clearLines.isEmpty || clearLines.any((String l) => !falseVal.hasMatch(l))) {
-      violations.add('$label: usesCleartextTraffic=false missing or violated.');
-    }
-    if (xmlTree
-        .split('\n')
-        .where((String l) => l.contains('debuggable'))
-        .any(trueVal.hasMatch)) {
-      violations.add('$label: debuggable=true detected in release APK.');
-    }
-    if (!xmlTree.contains('dataExtractionRules')) {
-      violations.add('$label: missing dataExtractionRules attribute.');
-    }
-    if (!xmlTree.contains('fullBackupContent')) {
-      violations.add('$label: missing fullBackupContent attribute.');
-    }
 
     // Verify split-ABI versionCode matches abiBase + pubspecBuildNumber.
     final String badging =
@@ -1190,23 +1464,90 @@ List<String> _verifyNativeAssetsJson({
       }
     }
     final Object? assets = decoded['native-assets'];
-    if (assets is Map<String, dynamic>) {
-      final Object? winX64 = assets['windows_x64'];
-      if (winX64 is Map<String, dynamic>) {
-        final Object? sqliteMapping =
-            winX64['package:sqlite3/src/ffi/libsqlite3.g.dart'];
-        if (sqliteMapping is List<dynamic> && sqliteMapping.length >= 2) {
-          final String target = sqliteMapping[1].toString();
-          if (target != 'sqlite3mc.dll') {
-            violations.add(
-              '$label: native_assets.json sqlite3 target must be relative "sqlite3mc.dll" (got "$target").',
-            );
-          }
-        }
-      }
+    if (assets is! Map<String, dynamic>) {
+      violations.add('$label: native_assets.json missing "native-assets" map.');
+      return violations;
+    }
+    final Object? winX64 = assets['windows_x64'];
+    if (winX64 is! Map<String, dynamic>) {
+      violations.add('$label: native_assets.json missing "windows_x64" map.');
+      return violations;
+    }
+    final Object? sqliteMapping =
+        winX64['package:sqlite3/src/ffi/libsqlite3.g.dart'];
+    if (sqliteMapping is! List<dynamic> || sqliteMapping.length < 2) {
+      violations.add(
+        '$label: native_assets.json missing sqlite3 native-asset target entry.',
+      );
+      return violations;
+    }
+    final String target = sqliteMapping[1].toString();
+    if (target != 'sqlite3mc.dll') {
+      violations.add(
+        '$label: native_assets.json sqlite3 target must be relative "sqlite3mc.dll" (got "$target").',
+      );
     }
   } on FormatException catch (e) {
     violations.add('$label: native_assets.json is invalid JSON (${e.message}).');
+  }
+  return violations;
+}
+
+final List<RegExp> _binaryHostPathRegexes = <RegExp>[
+  RegExp(r'(?<![A-Za-z0-9_])[A-Za-z]:/[A-Za-z0-9._-]{2,}/', caseSensitive: false),
+  RegExp(r'(?<![A-Za-z0-9_])[A-Za-z]:\\[A-Za-z0-9._-]{2,}\\', caseSensitive: false),
+];
+
+String _decodeUtf16LeLossy(Uint8List bytes, {int byteOffset = 0}) {
+  if (bytes.length <= byteOffset + 1) return '';
+  final int pairs = (bytes.length - byteOffset) >> 1;
+  final Uint16List units = Uint16List(pairs);
+  for (int i = 0; i < pairs; i++) {
+    final int idx = byteOffset + (i * 2);
+    units[i] = bytes[idx] | (bytes[idx + 1] << 8);
+  }
+  return String.fromCharCodes(units);
+}
+
+List<String> _scanWindowsBinaryStrings({
+  required Uint8List bytes,
+  required String label,
+  required _ReleasePolicy policy,
+}) {
+  final List<String> violations = <String>[];
+  final List<String> needles = <String>[
+    ...policy.windowsForbiddenBinaryStrings,
+    'my_project',
+    '/Users/',
+    '/home/',
+  ];
+  for (final String needle in needles) {
+    if (_indexOfAsciiCaseInsensitive(bytes, needle) != -1) {
+      violations.add('$label: binary contains forbidden ASCII string "$needle".');
+    }
+    if (_indexOfUtf16LeCaseInsensitive(bytes, needle) != -1) {
+      violations.add(
+        '$label: binary contains forbidden UTF-16LE string "$needle".',
+      );
+    }
+  }
+
+  final String asciiStr = latin1.decode(bytes);
+  final String utf16Even = _decodeUtf16LeLossy(bytes, byteOffset: 0);
+  final String utf16Odd = _decodeUtf16LeLossy(bytes, byteOffset: 1);
+  for (final RegExp pat in _binaryHostPathRegexes) {
+    final Match? ma = pat.firstMatch(asciiStr);
+    if (ma != null) {
+      violations.add(
+        '$label: binary contains forbidden ASCII build-host path "${ma.group(0)}".',
+      );
+    }
+    final Match? mu = pat.firstMatch(utf16Even) ?? pat.firstMatch(utf16Odd);
+    if (mu != null) {
+      violations.add(
+        '$label: binary contains forbidden UTF-16LE build-host path "${mu.group(0)}".',
+      );
+    }
   }
   return violations;
 }
@@ -1234,6 +1575,8 @@ List<String> _verifyWindowsPeBinary({
     violations.add('$label: missing PE signature.');
     return violations;
   }
+  final int numSections = bd.getUint16(peOffset + 6, Endian.little);
+  final int sizeOfOptHeader = bd.getUint16(peOffset + 20, Endian.little);
   final int optionalOffset = peOffset + 24;
   final int optMagic = bd.getUint16(optionalOffset, Endian.little);
   if (optMagic != 0x010B && optMagic != 0x020B) {
@@ -1252,21 +1595,77 @@ List<String> _verifyWindowsPeBinary({
     }
   });
 
-  // Binary ASCII + UTF-16LE forbidden test-macro & path-leak scan.
-  final List<String> needles = <String>[
-    ...policy.windowsForbiddenBinaryStrings,
-    'my_project',
-  ];
-  for (final String needle in needles) {
-    if (_indexOfAsciiCaseInsensitive(peBytes, needle) != -1) {
-      violations.add('$label: PE binary contains forbidden ASCII string "$needle".');
-    }
-    if (_indexOfUtf16LeCaseInsensitive(peBytes, needle) != -1) {
+  // WIN-009: Assert PE Load Config Directory DependentLoadFlags includes /DEPENDENTLOADFLAG:0xA00.
+  final int numRvaOffset =
+      optMagic == 0x020B ? optionalOffset + 108 : optionalOffset + 92;
+  final int dataDirOffset =
+      optMagic == 0x020B ? optionalOffset + 112 : optionalOffset + 96;
+  final int depFieldOffset = optMagic == 0x020B ? 0x4E : 0x36;
+  if (dataDirOffset + (11 * 8) > peBytes.length) {
+    violations.add(
+      '$label: PE Optional Header too small to contain Load Config DataDirectory[10].',
+    );
+  } else {
+    final int numRva = bd.getUint32(numRvaOffset, Endian.little);
+    if (numRva <= 10) {
       violations.add(
-        '$label: PE binary contains forbidden UTF-16LE string "$needle".',
+        '$label: PE DataDirectory count ($numRva) omits Load Config Directory.',
       );
+    } else {
+      final int lcRva = bd.getUint32(dataDirOffset + (10 * 8), Endian.little);
+      final int lcSize =
+          bd.getUint32(dataDirOffset + (10 * 8) + 4, Endian.little);
+      if (lcRva == 0 || lcSize < depFieldOffset + 2) {
+        violations.add(
+          '$label: PE Load Config Directory missing or too small for DependentLoadFlags (rva=0x${lcRva.toRadixString(16)}, size=$lcSize).',
+        );
+      } else {
+        final int secTableOff = optionalOffset + sizeOfOptHeader;
+        int lcFileOff = -1;
+        int lcSecEnd = -1;
+        for (int si = 0; si < numSections; si++) {
+          final int sh = secTableOff + (si * 40);
+          if (sh + 40 > peBytes.length) break;
+          final int vAddr = bd.getUint32(sh + 12, Endian.little);
+          final int rawSize = bd.getUint32(sh + 16, Endian.little);
+          final int rawPtr = bd.getUint32(sh + 20, Endian.little);
+          if (rawSize > 0 && lcRva >= vAddr && lcRva < vAddr + rawSize) {
+            lcFileOff = rawPtr + (lcRva - vAddr);
+            lcSecEnd = rawPtr + rawSize;
+            break;
+          }
+        }
+        if (lcFileOff < 0 ||
+            lcFileOff + depFieldOffset + 2 > lcSecEnd ||
+            lcFileOff + depFieldOffset + 2 > peBytes.length) {
+          violations.add(
+            '$label: PE Load Config RVA 0x${lcRva.toRadixString(16)} could not be mapped within section raw bounds.',
+          );
+        } else {
+          final int structSize = bd.getUint32(lcFileOff, Endian.little);
+          if (structSize < depFieldOffset + 2) {
+            violations.add(
+              '$label: PE Load Config Size ($structSize) does not cover DependentLoadFlags.',
+            );
+          } else {
+            final int depLoadFlags =
+                bd.getUint16(lcFileOff + depFieldOffset, Endian.little);
+            final int req = policy.requiredPeDependentLoadFlags;
+            if ((depLoadFlags & req) != req) {
+              violations.add(
+                '$label: PE Load Config DependentLoadFlags (0x${depLoadFlags.toRadixString(16)}) missing required /DEPENDENTLOADFLAG:0x${req.toRadixString(16)}.',
+              );
+            }
+          }
+        }
+      }
     }
   }
+
+  // Binary ASCII + UTF-16LE forbidden test-macro & path-leak scan.
+  violations.addAll(
+    _scanWindowsBinaryStrings(bytes: peBytes, label: label, policy: policy),
+  );
   return violations;
 }
 
@@ -1300,10 +1699,12 @@ List<String> _verifyWindowsZip({
 
   bool hasExe = false;
   bool hasSqlite3mc = false;
+  bool hasNativeAssets = false;
   for (final _ZipEntryData e in entries) {
     if (e.isDirectory) continue;
     final String normLower = e.name.replaceAll('\\', '/').toLowerCase();
     if (normLower == 'native_assets.json') {
+      hasNativeAssets = true;
       violations.addAll(
         _verifyNativeAssetsJson(
           rawJson: utf8.decode(e.uncompressedBytes, allowMalformed: true),
@@ -1322,6 +1723,21 @@ List<String> _verifyWindowsZip({
       );
     } else if (normLower == 'sqlite3mc.dll') {
       hasSqlite3mc = true;
+      violations.addAll(
+        _scanWindowsBinaryStrings(
+          bytes: e.uncompressedBytes,
+          label: '$label!sqlite3mc.dll',
+          policy: policy,
+        ),
+      );
+    } else if (normLower == 'data/app.so') {
+      violations.addAll(
+        _scanWindowsBinaryStrings(
+          bytes: e.uncompressedBytes,
+          label: '$label!data/app.so',
+          policy: policy,
+        ),
+      );
     }
   }
   if (!hasExe) {
@@ -1329,6 +1745,9 @@ List<String> _verifyWindowsZip({
   }
   if (!hasSqlite3mc) {
     violations.add('$label: missing sqlite3mc.dll in Windows ZIP root.');
+  }
+  if (!hasNativeAssets) {
+    violations.add('$label: missing mandatory native_assets.json in Windows ZIP.');
   }
   return violations;
 }
@@ -1343,6 +1762,7 @@ List<String> _verifyWindowsDir({
       dir.listSync(recursive: true, followLinks: false);
   bool hasExe = false;
   bool hasSqlite3mc = false;
+  bool hasNativeAssets = false;
   bool hasRootLicense = false;
   bool hasRootNotice = false;
   bool hasRootThirdParty = false;
@@ -1369,6 +1789,7 @@ List<String> _verifyWindowsDir({
       violations.add('$label!$rel (backup JSON keyset leaked)');
     }
     if (relLower == 'native_assets.json') {
+      hasNativeAssets = true;
       violations.addAll(
         _verifyNativeAssetsJson(
           rawJson: utf8.decode(bytes, allowMalformed: true),
@@ -1387,6 +1808,21 @@ List<String> _verifyWindowsDir({
       );
     } else if (relLower == 'sqlite3mc.dll') {
       hasSqlite3mc = true;
+      violations.addAll(
+        _scanWindowsBinaryStrings(
+          bytes: bytes,
+          label: '$label!sqlite3mc.dll',
+          policy: policy,
+        ),
+      );
+    } else if (relLower == 'data/app.so') {
+      violations.addAll(
+        _scanWindowsBinaryStrings(
+          bytes: bytes,
+          label: '$label!data/app.so',
+          policy: policy,
+        ),
+      );
     } else if (relLower == 'license') {
       hasRootLicense = bytes.isNotEmpty;
     } else if (relLower == 'notice') {
@@ -1419,6 +1855,7 @@ List<String> _verifyWindowsDir({
 
   if (!hasExe) violations.add('$label: missing periodiq.exe.');
   if (!hasSqlite3mc) violations.add('$label: missing sqlite3mc.dll.');
+  if (!hasNativeAssets) violations.add('$label: missing mandatory native_assets.json.');
   if (!hasRootLicense) violations.add('$label: missing root LICENSE.');
   if (!hasRootNotice) violations.add('$label: missing root NOTICE.');
   if (!hasRootThirdParty) {
@@ -1643,12 +2080,71 @@ Uint8List _buildSyntheticZip(
   return full.toBytes();
 }
 
+Uint8List _buildSyntheticDeflatedZip({
+  required String entryName,
+  required Uint8List rawUncompressed,
+  int? forgedDeclaredUncompressedSize,
+}) {
+  final Uint8List nameBytes = Uint8List.fromList(utf8.encode(entryName));
+  final Uint8List compressed =
+      Uint8List.fromList(ZLibCodec(raw: true).encode(rawUncompressed));
+  final int crc = _crc32(rawUncompressed);
+  final int declaredUncomp =
+      forgedDeclaredUncompressedSize ?? rawUncompressed.length;
+
+  final ByteData lfh = ByteData(30);
+  lfh.setUint32(0, 0x04034b50, Endian.little);
+  lfh.setUint16(4, 20, Endian.little);
+  lfh.setUint16(8, 8, Endian.little); // DEFLATE
+  lfh.setUint32(14, crc, Endian.little);
+  lfh.setUint32(18, compressed.length, Endian.little);
+  lfh.setUint32(22, declaredUncomp, Endian.little);
+  lfh.setUint16(26, nameBytes.length, Endian.little);
+
+  final int cdOffset = 30 + nameBytes.length + compressed.length;
+  final ByteData cdfh = ByteData(46);
+  cdfh.setUint32(0, 0x02014b50, Endian.little);
+  cdfh.setUint16(4, (3 << 8) | 20, Endian.little);
+  cdfh.setUint16(6, 20, Endian.little);
+  cdfh.setUint16(10, 8, Endian.little); // DEFLATE
+  cdfh.setUint32(16, crc, Endian.little);
+  cdfh.setUint32(20, compressed.length, Endian.little);
+  cdfh.setUint32(24, declaredUncomp, Endian.little);
+  cdfh.setUint16(28, nameBytes.length, Endian.little);
+  cdfh.setUint32(38, 0x81A4 << 16, Endian.little);
+  cdfh.setUint32(42, 0, Endian.little);
+
+  final int cdLen = 46 + nameBytes.length;
+  final ByteData eocd = ByteData(22);
+  eocd.setUint32(0, 0x06054b50, Endian.little);
+  eocd.setUint16(8, 1, Endian.little);
+  eocd.setUint16(10, 1, Endian.little);
+  eocd.setUint32(12, cdLen, Endian.little);
+  eocd.setUint32(16, cdOffset, Endian.little);
+
+  return (BytesBuilder()
+        ..add(lfh.buffer.asUint8List())
+        ..add(nameBytes)
+        ..add(compressed)
+        ..add(cdfh.buffer.asUint8List())
+        ..add(nameBytes)
+        ..add(eocd.buffer.asUint8List()))
+      .toBytes();
+}
+
 Uint8List _buildSyntheticPe({
   required int dllCharacteristics,
+  int dependentLoadFlags = 0x0A00,
+  bool includeLoadConfig = true,
   List<int>? trailingBytes,
 }) {
   const int peOffset = 0x80;
-  final int totalLen = peOffset + 24 + 96 + (trailingBytes?.length ?? 0);
+  const int optSize = 0xF0; // standard PE32+ Optional Header size (16 data dirs)
+  const int sectionRawPtr = 0x200;
+  const int sectionRva = 0x1000;
+  const int loadConfigSize = 0x140;
+  const int baseLen = sectionRawPtr + loadConfigSize;
+  final int totalLen = baseLen + (trailingBytes?.length ?? 0);
   final Uint8List buf = Uint8List(totalLen);
   final ByteData bd = ByteData.sublistView(buf);
   buf[0] = 0x4D; // 'M'
@@ -1656,10 +2152,33 @@ Uint8List _buildSyntheticPe({
   bd.setUint32(0x3C, peOffset, Endian.little);
   buf[peOffset] = 0x50; // 'P'
   buf[peOffset + 1] = 0x45; // 'E'
-  bd.setUint16(peOffset + 24, 0x020B, Endian.little); // PE32+
-  bd.setUint16(peOffset + 24 + 70, dllCharacteristics, Endian.little);
+  bd.setUint16(peOffset + 6, 1, Endian.little); // NumberOfSections = 1
+  bd.setUint16(peOffset + 20, optSize, Endian.little); // SizeOfOptionalHeader
+
+  const int optOff = peOffset + 24;
+  bd.setUint16(optOff, 0x020B, Endian.little); // PE32+
+  bd.setUint16(optOff + 70, dllCharacteristics, Endian.little);
+  bd.setUint32(optOff + 108, 16, Endian.little); // NumberOfRvaAndSizes
+  if (includeLoadConfig) {
+    // DataDirectory[10] = Load Config Directory
+    bd.setUint32(optOff + 112 + (10 * 8), sectionRva, Endian.little);
+    bd.setUint32(optOff + 112 + (10 * 8) + 4, loadConfigSize, Endian.little);
+  }
+
+  // Section header #0 (".rdata") right after Optional Header
+  const int sh = optOff + optSize;
+  buf.setRange(sh, sh + 6, utf8.encode('.rdata'));
+  bd.setUint32(sh + 8, loadConfigSize, Endian.little); // VirtualSize
+  bd.setUint32(sh + 12, sectionRva, Endian.little); // VirtualAddress
+  bd.setUint32(sh + 16, loadConfigSize, Endian.little); // SizeOfRawData
+  bd.setUint32(sh + 20, sectionRawPtr, Endian.little); // PointerToRawData
+
+  if (includeLoadConfig) {
+    bd.setUint32(sectionRawPtr, loadConfigSize, Endian.little); // Size
+    bd.setUint16(sectionRawPtr + 0x4E, dependentLoadFlags, Endian.little);
+  }
   if (trailingBytes != null && trailingBytes.isNotEmpty) {
-    buf.setRange(peOffset + 24 + 96, totalLen, trailingBytes);
+    buf.setRange(baseLen, totalLen, trailingBytes);
   }
   return buf;
 }
@@ -1706,6 +2225,8 @@ void _runSelfTests(Directory repoRoot, _ReleasePolicy policy) {
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
   <application
       android:allowBackup="false"
       android:usesCleartextTraffic="false"
@@ -1985,6 +2506,257 @@ void _runSelfTests(Directory repoRoot, _ReleasePolicy policy) {
         repoRoot: repoRoot,
         allowHeadMismatch: true,
       ).any((String s) => s.contains('hash mismatch')),
+    );
+
+    // 14. WIN-009 / AND-011: Poisoned ZIP zip-slip traversal & rooted paths
+    for (final String badEntry in const <String>[
+      '../evil.dll',
+      'sub/../../escape.txt',
+      '/etc/passwd',
+      r'C:\evil.dll',
+    ]) {
+      final Uint8List slipZip = _buildSyntheticZip(
+        <({String name, Uint8List data, bool isSymlink})>[
+          (name: badEntry, data: Uint8List.fromList(<int>[1]), isSymlink: false),
+        ],
+      );
+      bool threw = false;
+      try {
+        _readZipArchive(
+          slipZip,
+          maxTotalUncompressed: policy.maxArchiveUncompressedBytes,
+          label: 'slip.zip',
+        );
+      } on _GateFailure catch (e) {
+        threw = e.message.contains('zip-slip');
+      }
+      assertTrue('reject-zip-slip-$badEntry', threw);
+    }
+
+    // 15. AND-011: Oversized ZIP entry & forged-header deflate bomb bounded read
+    final Uint8List bombZip = _buildSyntheticDeflatedZip(
+      entryName: 'bomb.bin',
+      rawUncompressed: Uint8List(64 * 1024),
+      forgedDeclaredUncompressedSize: 16,
+    );
+    bool bombThrew = false;
+    try {
+      _readZipArchive(
+        bombZip,
+        maxTotalUncompressed: 4096,
+        label: 'bomb.zip',
+      );
+    } on _GateFailure catch (e) {
+      bombThrew = e.message.contains('max uncompressed');
+    }
+    assertTrue('reject-oversized-deflate-bomb-zip-entry', bombThrew);
+
+    // 16. WIN-009: PE missing /DEPENDENTLOADFLAG:0xA00 (0x0000, 0x0800, or absent Load Config)
+    assertTrue(
+      'reject-pe-missing-dependent-load-flag-zero',
+      _verifyWindowsPeBinary(
+        peBytes: _buildSyntheticPe(
+          dllCharacteristics: 0x4160,
+          dependentLoadFlags: 0x0000,
+        ),
+        label: 'no_dep_flag.exe',
+        policy: policy,
+      ).any((String s) => s.contains('DependentLoadFlags')),
+    );
+    assertTrue(
+      'reject-pe-partial-dependent-load-flag-0x800',
+      _verifyWindowsPeBinary(
+        peBytes: _buildSyntheticPe(
+          dllCharacteristics: 0x4160,
+          dependentLoadFlags: 0x0800,
+        ),
+        label: 'partial_dep_flag.exe',
+        policy: policy,
+      ).any((String s) => s.contains('DependentLoadFlags')),
+    );
+    assertTrue(
+      'reject-pe-missing-load-config-dir',
+      _verifyWindowsPeBinary(
+        peBytes: _buildSyntheticPe(
+          dllCharacteristics: 0x4160,
+          includeLoadConfig: false,
+        ),
+        label: 'no_load_cfg.exe',
+        policy: policy,
+      ).any((String s) => s.contains('Load Config')),
+    );
+    // Malformed PE where Load Config RVA points into virtual-only BSS tail (beyond SizeOfRawData)
+    final Uint8List bssTailPe = _buildSyntheticPe(
+      dllCharacteristics: 0x4160,
+      dependentLoadFlags: 0x0A00,
+    );
+    final ByteData bssBd = ByteData.sublistView(bssTailPe);
+    // Shrink section #0 SizeOfRawData to 0x20 while keeping VirtualSize = 0x140 (so lcRva + depFieldOffset + 2 > rawPtr + rawSize)
+    bssBd.setUint32(0x80 + 24 + 0xF0 + 16, 0x20, Endian.little);
+    assertTrue(
+      'reject-pe-load-config-beyond-section-raw-bounds',
+      _verifyWindowsPeBinary(
+        peBytes: bssTailPe,
+        label: 'bss_tail.exe',
+        policy: policy,
+      ).any((String s) => s.contains('section raw bounds')),
+    );
+
+    // 17. WIN-009: Windows ZIP missing mandatory native_assets.json fails closed
+    final Uint8List missingNaZip = _buildSyntheticZip(
+      <({String name, Uint8List data, bool isSymlink})>[
+        (name: 'periodiq.exe', data: goodPe, isSymlink: false),
+        (name: 'sqlite3mc.dll', data: Uint8List.fromList(<int>[77, 90]), isSymlink: false),
+        (name: 'LICENSE', data: Uint8List.fromList(utf8.encode('PolyForm Noncommercial License 1.0.0')), isSymlink: false),
+        (name: 'NOTICE', data: Uint8List.fromList(utf8.encode('See THIRD_PARTY_NOTICES.txt')), isSymlink: false),
+        (name: 'THIRD_PARTY_NOTICES.txt', data: Uint8List.fromList(utf8.encode(cleanNotices)), isSymlink: false),
+        (name: 'data/flutter_assets/assets/notices/THIRD_PARTY_NOTICES.txt', data: Uint8List.fromList(utf8.encode(cleanNotices)), isSymlink: false),
+        (name: 'data/flutter_assets/NOTICES.Z', data: Uint8List.fromList(<int>[0x1F, 0x8B, 0x08]), isSymlink: false),
+      ],
+    );
+    final File missingNaFile = File(_join(tmp.path, 'missing-na.zip'))
+      ..writeAsBytesSync(missingNaZip);
+    assertTrue(
+      'reject-windows-zip-missing-native-assets',
+      _verifyWindowsZip(zipFile: missingNaFile, policy: policy)
+          .any((String s) => s.contains('native_assets.json')),
+    );
+
+    // 18. WIN-009 / WIN-020: Forbidden /Users/, /home/, C:/ paths in sqlite3mc.dll & data/app.so & native_assets.json
+    final String poisonedFwdSlashNa = jsonEncode(<String, dynamic>{
+      'format-version': <int>[1, 0, 0],
+      'native-assets': <String, dynamic>{
+        'windows_x64': <String, dynamic>{
+          'package:sqlite3/src/ffi/libsqlite3.g.dart': <String>[
+            'absolute',
+            'C:/build/out/sqlite3mc.dll',
+          ],
+        },
+      },
+    });
+    assertTrue(
+      'reject-forward-slash-drive-path-in-native-assets',
+      _verifyNativeAssetsJson(
+        rawJson: poisonedFwdSlashNa,
+        label: 'fwd_slash.json',
+        policy: policy,
+      ).isNotEmpty,
+    );
+    const String leakUsers = '${'/'}Use${'rs/'}alice/dev/x';
+    const String leakHome = '${'/'}ho${'me/'}bob/work/';
+    const String leakWinUsers = 'C:${'/'}Use${'rs/'}carol/secret';
+    final Uint8List poisonedDllZip = _buildSyntheticZip(
+      <({String name, Uint8List data, bool isSymlink})>[
+        (name: 'periodiq.exe', data: goodPe, isSymlink: false),
+        (
+          name: 'sqlite3mc.dll',
+          data: Uint8List.fromList(utf8.encode('MZ_leak_$leakUsers')),
+          isSymlink: false,
+        ),
+        (
+          name: 'data/app.so',
+          data: Uint8List.fromList(<int>[
+            ...utf8.encode('ELF_$leakHome'),
+            ..._encodeUtf16Le(leakWinUsers),
+          ]),
+          isSymlink: false,
+        ),
+        (name: 'native_assets.json', data: Uint8List.fromList(utf8.encode(cleanNativeAssets)), isSymlink: false),
+        (name: 'LICENSE', data: Uint8List.fromList(utf8.encode('PolyForm Noncommercial License 1.0.0')), isSymlink: false),
+        (name: 'NOTICE', data: Uint8List.fromList(utf8.encode('See THIRD_PARTY_NOTICES.txt')), isSymlink: false),
+        (name: 'THIRD_PARTY_NOTICES.txt', data: Uint8List.fromList(utf8.encode(cleanNotices)), isSymlink: false),
+        (name: 'data/flutter_assets/assets/notices/THIRD_PARTY_NOTICES.txt', data: Uint8List.fromList(utf8.encode(cleanNotices)), isSymlink: false),
+        (name: 'data/flutter_assets/NOTICES.Z', data: Uint8List.fromList(<int>[0x1F, 0x8B, 0x08]), isSymlink: false),
+      ],
+    );
+    final File poisonedDllFile = File(_join(tmp.path, 'poison-dll.zip'))
+      ..writeAsBytesSync(poisonedDllZip);
+    final List<String> dllHits =
+        _verifyWindowsZip(zipFile: poisonedDllFile, policy: policy);
+    assertTrue(
+      'reject-forbidden-host-paths-in-dll-and-app-so',
+      dllHits.any((String s) => s.contains('sqlite3mc.dll') && s.contains('/Users/')) &&
+          dllHits.any((String s) => s.contains('data/app.so') && s.contains('/home/')) &&
+          dllHits.any((String s) => s.contains('data/app.so') && s.contains('C:/Users/')),
+      dllHits.join('; '),
+    );
+
+    // 19. AND-011: Android manifest XML missing camera <uses-feature required="false">
+    final List<String> missingCamXmlHits = _verifyAndroidManifestXml(
+      manifestXml: cleanManifest.replaceFirst(
+        '<uses-feature android:name="android.hardware.camera.flash" android:required="false" />',
+        '',
+      ),
+      sourceLabel: 'missing_cam_feat.xml',
+      policy: policy,
+    );
+    assertTrue(
+      'reject-manifest-missing-camera-flash-uses-feature',
+      missingCamXmlHits.any((String s) => s.contains('android.hardware.camera.flash')),
+      missingCamXmlHits.join('; '),
+    );
+
+    // 20. AND-011: aapt2 dump xmltree clean pass & poisoned exported="true" / missing camera <uses-feature required="false">
+    const String cleanXmlTree = '''
+N: android=http://schemas.android.com/apk/res/android
+  E: manifest (line=2)
+    E: uses-permission (line=5)
+      A: android:name(0x01010003)="android.permission.CAMERA" (Raw: "android.permission.CAMERA")
+    E: uses-feature (line=6)
+      A: android:name(0x01010003)="android.hardware.camera" (Raw: "android.hardware.camera")
+      A: android:required(0x0101028e)=(type 0x12)0x0
+    E: uses-feature (line=7)
+      A: android:name(0x01010003)="android.hardware.camera.flash" (Raw: "android.hardware.camera.flash")
+      A: android:required(0x0101028e)=(type 0x12)0x0
+    E: application (line=10)
+      A: android:allowBackup(0x01010280)=(type 0x12)0x0
+      A: android:usesCleartextTraffic(0x010104ec)=(type 0x12)0x0
+      A: android:dataExtractionRules(0x0101063e)=@0x7f0d0000
+      A: android:fullBackupContent(0x010104eb)=@0x7f0d0001
+      E: provider (line=20)
+        A: android:name(0x01010003)=".ExportShareProvider" (Raw: ".ExportShareProvider")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+      E: receiver (line=25)
+        A: android:name(0x01010003)="io.github.yui0818.periodiq.ReminderReceiver" (Raw: "io.github.yui0818.periodiq.ReminderReceiver")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+''';
+    final Set<String> camPerms = <String>{'android.permission.CAMERA'};
+    final List<String> cleanTreeHits = _verifyAndroidApkXmlTree(
+      xmlTree: cleanXmlTree,
+      declaredPerms: camPerms,
+      label: 'clean.apk',
+      policy: policy,
+    );
+    assertTrue('clean-apk-xmltree', cleanTreeHits.isEmpty, cleanTreeHits.join('; '));
+
+    final List<String> exportedTrueTreeHits = _verifyAndroidApkXmlTree(
+      xmlTree: cleanXmlTree.replaceFirst(
+        'A: android:name(0x01010003)=".ExportShareProvider" (Raw: ".ExportShareProvider")\n        A: android:exported(0x01010010)=(type 0x12)0x0',
+        'A: android:name(0x01010003)=".ExportShareProvider" (Raw: ".ExportShareProvider")\n        A: android:exported(0x01010010)=(type 0x12)0xffffffff',
+      ),
+      declaredPerms: camPerms,
+      label: 'poison_exported.apk',
+      policy: policy,
+    );
+    assertTrue(
+      'reject-apk-xmltree-exported-true-provider',
+      exportedTrueTreeHits.any((String s) => s.contains('.ExportShareProvider')),
+      exportedTrueTreeHits.join('; '),
+    );
+
+    final List<String> missingCamTreeHits = _verifyAndroidApkXmlTree(
+      xmlTree: cleanXmlTree.replaceFirst(
+        'A: android:name(0x01010003)="android.hardware.camera.flash" (Raw: "android.hardware.camera.flash")\n      A: android:required(0x0101028e)=(type 0x12)0x0',
+        'A: android:name(0x01010003)="android.hardware.camera.flash" (Raw: "android.hardware.camera.flash")\n      A: android:required(0x0101028e)=(type 0x12)0xffffffff',
+      ),
+      declaredPerms: camPerms,
+      label: 'poison_cam_req.apk',
+      policy: policy,
+    );
+    assertTrue(
+      'reject-apk-xmltree-camera-required-true',
+      missingCamTreeHits.any((String s) => s.contains('android.hardware.camera.flash')),
+      missingCamTreeHits.join('; '),
     );
 
     stdout.writeln(

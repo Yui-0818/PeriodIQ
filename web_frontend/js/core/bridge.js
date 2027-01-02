@@ -140,7 +140,7 @@ const PIQCore = (function () {
         opts &&
         typeof opts === 'object' &&
         typeof opts.timeoutMs === 'number' &&
-        opts.timeoutMs > 0 &&
+        opts.timeoutMs >= 0 &&
         isFinite(opts.timeoutMs)
           ? opts.timeoutMs
           : DEFAULT_TIMEOUT_MS;

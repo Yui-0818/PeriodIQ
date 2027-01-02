@@ -33,6 +33,7 @@ abstract final class CsvCycleCodec {
       'flow_level,mood_level';
   static const int maxColumns = 64;
   static const int maxFieldLength = 4096;
+  static const int maxRows = 65536;
   static const int maxOpenCycleExpansionDays = 3660;
 
   static const String _bom = '\uFEFF';
@@ -138,11 +139,24 @@ abstract final class CsvCycleCodec {
 
     final lines = <String>[header7Col];
     CalendarDate? prevOccupiedEnd;
-    for (final cycle in sortedCycles) {
+    for (var i = 0; i < sortedCycles.length; i++) {
+      final cycle = sortedCycles[i];
       if (cycle.periodStart > today) {
         continue;
       }
+      var hasSuccessor = false;
+      for (var j = i + 1; j < sortedCycles.length; j++) {
+        final nextStart = sortedCycles[j].periodStart;
+        if (nextStart > today) {
+          break;
+        }
+        if (nextStart > cycle.periodStart) {
+          hasSuccessor = true;
+          break;
+        }
+      }
       final end = cycle.periodEnd;
+      final isHistoricalOpen = end == null && hasSuccessor;
       if (prevOccupiedEnd != null && cycle.periodStart <= prevOccupiedEnd) {
         throw DomainError(
           code: DomainErrorCode.invalidImport,
@@ -152,7 +166,7 @@ abstract final class CsvCycleCodec {
           field: 'period_start',
         );
       }
-      final rawLast = end ?? today;
+      final rawLast = end ?? (isHistoricalOpen ? cycle.periodStart : today);
       final last = rawLast > today ? today : rawLast;
       if (cycle.periodStart.daysUntil(last) > maxOpenCycleExpansionDays) {
         throw DomainError(
@@ -165,10 +179,12 @@ abstract final class CsvCycleCodec {
       }
       for (var d = cycle.periodStart; d <= last; d = d.plusDays(1)) {
         final record = dailyByDate[d];
+        final isEndDay =
+            (end != null && d == end) || (isHistoricalOpen && d == last);
         final cells = <String>[
           d.toIso(),
           d == cycle.periodStart ? '1' : '0',
-          (end != null && d == end) ? '1' : '0',
+          isEndDay ? '1' : '0',
           record == null ? '' : (record.painPresent ? '1' : '0'),
           (record != null && record.painPresent && record.painLevel != null)
               ? '${record.painLevel}'
@@ -526,6 +542,24 @@ abstract final class CsvCycleCodec {
       afterClosingQuote = false;
     }
 
+    void emitRow() {
+      // Skip blank lines inline without allocating row objects (`DATA-008`).
+      final isBlank = currentCells.every((String c) => c.isEmpty);
+      if (!isBlank) {
+        if (rows.length >= maxRows) {
+          throw const DomainError(
+            code: DomainErrorCode.validationError,
+            message: 'CSV file exceeds maximum row limit ($maxRows).',
+            field: 'csv',
+          );
+        }
+        rows.add(
+          (lineNumber: rowStartLine, cells: List<String>.of(currentCells)),
+        );
+      }
+      currentCells.clear();
+    }
+
     for (var i = 0; i < text.length; i++) {
       final ch = text[i];
       if (inQuotes) {
@@ -575,10 +609,7 @@ abstract final class CsvCycleCodec {
             i++;
           }
           pushCell();
-          rows.add(
-            (lineNumber: rowStartLine, cells: List<String>.of(currentCells)),
-          );
-          currentCells.clear();
+          emitRow();
           line++;
           rowStartLine = line;
           continue;
@@ -643,10 +674,7 @@ abstract final class CsvCycleCodec {
           i++;
         }
         pushCell();
-        rows.add(
-          (lineNumber: rowStartLine, cells: List<String>.of(currentCells)),
-        );
-        currentCells.clear();
+        emitRow();
         line++;
         rowStartLine = line;
         continue;
@@ -674,7 +702,7 @@ abstract final class CsvCycleCodec {
 
     if (fieldBuffer.isNotEmpty || currentCells.isNotEmpty || afterClosingQuote) {
       pushCell();
-      rows.add((lineNumber: rowStartLine, cells: List<String>.of(currentCells)));
+      emitRow();
     }
 
     return rows;

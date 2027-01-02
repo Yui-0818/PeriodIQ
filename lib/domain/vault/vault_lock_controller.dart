@@ -17,15 +17,15 @@ typedef MonotonicClock = Duration Function();
 /// Pure-Dart state machine governing cold-launch lock and 300-second background
 /// auto-lock (`V4-D03`, `CRV-004`).
 ///
-/// Uses a monotonic [Stopwatch] by default (never fooled by wall-clock
-/// rollback), fails closed on negative elapsed duration, and optionally fires
-/// a proactive background [Timer] when [enableBackgroundTimer] is enabled.
+/// Uses both monotonic [Stopwatch] and wall clock ([clock]) by default so
+/// wall-clock rollback AND OS suspend / Android Doze pauses both fail closed.
+/// Optionally fires a proactive background [Timer] when [enableBackgroundTimer]
+/// is enabled.
 final class VaultLockController {
   static const Duration backgroundLockTimeout = Duration(seconds: 300);
 
   final Clock _clock;
   final MonotonicClock _monotonicClock;
-  final bool _useWallClock;
   final bool enableBackgroundTimer;
   final void Function()? onLockCallback;
 
@@ -44,9 +44,6 @@ final class VaultLockController {
     this.enableBackgroundTimer = false,
   })  : _clock = clock ?? DateTime.now,
         _monotonicClock = monotonicClock ?? _defaultStopwatchElapsed(),
-        // Preserve deterministic fake wall-clock behavior when a caller passes
-        // `clock` without `monotonicClock`; still fail closed on rollback!
-        _useWallClock = clock != null && monotonicClock == null,
         _state = initialState,
         _noPassphraseMode = noPassphraseEnabled;
 
@@ -100,9 +97,10 @@ final class VaultLockController {
     }
   }
 
-  /// Evaluates elapsed background time on resume and locks when
-  /// [noPassphraseEnabled] is `false` and elapsed duration is negative (clock
-  /// rollback — fail closed) or `>= 300s`.
+  /// Evaluates elapsed background time on resume using both monotonic and wall
+  /// clocks, locking fail-closed when [noPassphraseEnabled] is `false` and
+  /// either clock reports a negative delta (rollback) or `>= 300s` (catching
+  /// both partial wall-clock rollback and OS suspend / Android Doze pauses).
   void onAppResumed() {
     _cancelTimer();
     final DateTime? pausedWall = _pausedAt;
@@ -114,10 +112,16 @@ final class VaultLockController {
         (pausedWall == null && pausedMono == null)) {
       return;
     }
-    final Duration elapsed = _useWallClock && pausedWall != null
-        ? _clock().difference(pausedWall)
-        : _monotonicClock() - (pausedMono ?? Duration.zero);
-    if (elapsed < Duration.zero || elapsed >= backgroundLockTimeout) {
+    final Duration monoElapsed = pausedMono == null
+        ? Duration.zero
+        : _monotonicClock() - pausedMono;
+    final Duration wallElapsed = pausedWall == null
+        ? Duration.zero
+        : _clock().difference(pausedWall);
+    if (monoElapsed < Duration.zero ||
+        monoElapsed >= backgroundLockTimeout ||
+        wallElapsed < Duration.zero ||
+        wallElapsed >= backgroundLockTimeout) {
       lockNow();
     }
   }

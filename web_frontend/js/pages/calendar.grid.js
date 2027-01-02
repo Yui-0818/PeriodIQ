@@ -181,7 +181,14 @@ const CalendarGrid = (core, PG, state) => {
   function refresh(L, first, forceLabels) {
     const today = core.m.TODAY,
       loc = core.i18n.locale();
-    const monthLbl = core.i18n.date(toN(L.v.y, L.v.m, 1), { month: 'long' });
+    let monthLbl;
+    try {
+      monthLbl = new Intl.DateTimeFormat(loc, { month: 'long', timeZone: 'UTC' }).format(
+        core.m.dOf(toN(L.v.y, L.v.m, 1))
+      );
+    } catch (_) {
+      monthLbl = core.i18n.date(toN(L.v.y, L.v.m, 1), { month: 'long' });
+    }
     const needLabelLoc = forceLabels || L._lblLoc !== loc;
     L._lblLoc = loc;
     batch = 0;
@@ -687,7 +694,7 @@ const CalendarGrid = (core, PG, state) => {
 
   function setMonthTitle(dir) {
     const mname = core.i18n.date(toN(state.view.y, state.view.m, 1), { month: 'long' });
-    state.roll(state.$('#mt'), `${mname}<small>${state.view.y}</small>`, dir);
+    state.roll(state.$('#mt'), `${mname} <small>${state.view.y}</small>`, dir);
     state.$('#pv').disabled = !canGo(-1);
     state.$('#nx').disabled = !canGo(1);
     state.$('#pv').style.opacity = canGo(-1) ? 1 : 0.35;
@@ -750,16 +757,21 @@ const CalendarGrid = (core, PG, state) => {
     const old0 = state.L3[0],
       old1 = state.L3[1],
       old2 = state.L3[2];
-    if (d > 0) {
-      state.view = v;
-      state.L3 = [old1, build(state.view, old0), build(shift(state.view, 1), old2)];
+    state.view = v;
+    if (d === 1) {
+      state.L3 = [old1, old2, build(shift(state.view, 1), old0)];
       state.off = state.W;
-    } else {
-      old0.el.remove();
-      old2.el.remove();
-      state.view = v;
-      state.L3 = [build(shift(state.view, -1)), build(state.view), old1];
+    } else if (d === -1) {
+      state.L3 = [build(shift(state.view, -1), old2), old0, old1];
       state.off = -state.W;
+    } else {
+      if (old1 && old1.el) old1.el.remove();
+      state.L3 = [
+        build(shift(state.view, -1), old0),
+        build(state.view),
+        build(shift(state.view, 1), old2)
+      ];
+      state.off = state.reduce ? 0 : d > 0 ? state.W : -state.W;
     }
     layout();
     setMonthTitle(d > 0 ? 1 : -1);

@@ -20,12 +20,18 @@ namespace {
 #ifdef PERIODIQ_TEST_ISOLATION
 bool ResolveTempDir(std::wstring* out_dir) {
   if (out_dir == nullptr) return false;
-  wchar_t buf[MAX_PATH + 1]{};
-  const DWORD len = ::GetTempPathW(ARRAYSIZE(buf), buf);
-  if (len == 0 || len >= ARRAYSIZE(buf)) {
+  out_dir->clear();
+  const DWORD needed = ::GetTempPathW(0, nullptr);
+  if (needed == 0 || needed > 32768) {
     return false;
   }
-  *out_dir = buf;
+  std::wstring buf(needed, L'\0');
+  const DWORD len = ::GetTempPathW(needed, buf.data());
+  if (len == 0 || len >= needed) {
+    return false;
+  }
+  buf.resize(len);
+  *out_dir = std::move(buf);
   return true;
 }
 
@@ -101,20 +107,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::SetDllDirectoryW(L"");
 
   // Pin sqlite3mc.dll strictly to the executable's own directory before the
-  // headless Dart isolate resolves native assets.
+  // headless Dart isolate resolves native assets, supporting >MAX_PATH install
+  // paths via dynamic GetModuleFileNameW buffer growth (WIN-007 / ERR-13 / L-01).
   {
-    wchar_t exe_buf[MAX_PATH]{};
-    const DWORD exe_len = ::GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
-    if (exe_len > 0 && exe_len < MAX_PATH) {
-      std::wstring exe_dir(exe_buf, exe_len);
-      const size_t sep = exe_dir.find_last_of(L"\\/");
-      if (sep != std::wstring::npos) {
-        const std::wstring sqlite_path =
-            exe_dir.substr(0, sep + 1) + L"sqlite3mc.dll";
-        (void)::LoadLibraryExW(
-            sqlite_path.c_str(), nullptr,
-            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-      }
+    const std::wstring exe_path =
+        piq_win_runner::ResolveCurrentExecutablePath();
+    const std::wstring sqlite_path =
+        piq_win_runner::BuildSiblingDllPath(exe_path, L"sqlite3mc.dll");
+    if (!sqlite_path.empty()) {
+      (void)::LoadLibraryExW(
+          sqlite_path.c_str(), nullptr,
+          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
   }
 

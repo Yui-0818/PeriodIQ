@@ -627,11 +627,22 @@ class PpgCameraHandler(
                     )
                     session.setRepeatingRequest(initialRequest, null, handler)
                 } catch (ex: Throwable) {
-                    stopCaptureInternal(
-                        emitCode = "CAMERA_ERROR",
-                        emitMessage = ex.message ?: "Failed to start repeating torch capture.",
-                        endStream = false,
-                    )
+                    // AND-004: ignore stale session teardown/failure so a newly started capture is never aborted.
+                    val isCurrent = synchronized(lock) {
+                        PpgSessionGuards.isCurrentCaptureSession(
+                            disposed = disposed,
+                            capturing = capturing,
+                            callbackSessionId = sessionId,
+                            activeSessionId = captureSessionId,
+                        )
+                    }
+                    if (isCurrent) {
+                        stopCaptureInternal(
+                            emitCode = "CAMERA_ERROR",
+                            emitMessage = ex.message ?: "Failed to start repeating torch capture.",
+                            endStream = false,
+                        )
+                    }
                 }
             }
 
@@ -662,11 +673,22 @@ class PpgCameraHandler(
                 camera.createCaptureSession(listOf(surface), sessionCallback, handler)
             }
         } catch (ex: Throwable) {
-            stopCaptureInternal(
-                emitCode = "CAMERA_ERROR",
-                emitMessage = ex.message ?: "Failed to create Camera2 session.",
-                endStream = false,
-            )
+            // AND-004: ignore stale session failure so a newly started capture is never aborted.
+            val isCurrent = synchronized(lock) {
+                PpgSessionGuards.isCurrentCaptureSession(
+                    disposed = disposed,
+                    capturing = capturing,
+                    callbackSessionId = sessionId,
+                    activeSessionId = captureSessionId,
+                )
+            }
+            if (isCurrent) {
+                stopCaptureInternal(
+                    emitCode = "CAMERA_ERROR",
+                    emitMessage = ex.message ?: "Failed to create Camera2 session.",
+                    endStream = false,
+                )
+            }
         }
     }
 
@@ -1218,4 +1240,17 @@ class PpgCameraHandler(
         }
         return true
     }
+}
+
+/**
+ * Pure-Kotlin async Camera2 callback guard (`AND-004`).
+ * Ensures stale teardown/error callbacks never abort a newer active capture session.
+ */
+internal object PpgSessionGuards {
+    fun isCurrentCaptureSession(
+        disposed: Boolean,
+        capturing: Boolean,
+        callbackSessionId: Long,
+        activeSessionId: Long,
+    ): Boolean = !disposed && capturing && callbackSessionId == activeSessionId
 }

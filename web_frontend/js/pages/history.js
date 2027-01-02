@@ -102,6 +102,8 @@ function boot_hist(core, PG) {
     fn = v => (FL[v] ? t('cal.tier' + v) : t('hist.level', { n: v })),
     PX = 7,
     MAXC = 5;
+  const isAuthed = () =>
+    !(core.api && core.api.auth && typeof core.api.auth.state === 'function' && !core.api.auth.state().authed);
   let R = [],
     segs = [],
     ens = [],
@@ -176,8 +178,9 @@ function boot_hist(core, PG) {
       top = s == 0 && (OPEN || isOngoing(o)),
       fs = flv(o).some(v => v != null),
       ongoing = isOngoing(o),
+      abnGap = COV[s] > 90,
       prLabel = ongoing ? t('hist.inProgress') : PN[s] ? plw(PN[s], 'hist.periodN') : '';
-    return `<div class="sg" data-s="${s}" style="height:${COV[s] * PX}px">${
+    return `<div class="sg${abnGap ? ' x-abn-gap' : ''}" data-s="${s}" style="height:${COV[s] * PX}px">${
       top && PRED && NEXT_PRED
         ? `<span class="nx">${t('hist.nextPeriod')} · ${days(NEXT_PRED.s)}</span>`
         : ''
@@ -2219,6 +2222,7 @@ function boot_hist(core, PG) {
   requestAnimationFrame(loop);
 
   core.on('model', e => {
+    if (!isAuthed()) return;
     if (e && e.src === 'api' && core.isCur(PGID)) {
       clearAllTransitions();
       buildList();
@@ -2228,6 +2232,7 @@ function boot_hist(core, PG) {
     }
   });
   core.on('lang', () => {
+    if (!isAuthed()) return;
     clearAllTransitions();
     const oi = openI;
     buildList();
@@ -2314,7 +2319,7 @@ function boot_hist(core, PG) {
     oa.fill(0);
     cOpen = 0;
     coa = 0;
-    ['#list', '#hsubt', '#cd', '#cp'].forEach(sel => {
+    ['#list', '#hsubt', '#cd', '#cp', '.cv', '#cyc .mut'].forEach(sel => {
       const el = PG.querySelector(sel);
       if (el) el.textContent = '';
     });

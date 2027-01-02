@@ -399,38 +399,24 @@ void main() {
       expect(baseCss, contains('--grain'));
     });
 
-    test('all 62 BridgeDispatcher methods and 5 host events are wired under web_frontend/js/', () {
+    test('all 65 BridgeDispatcher methods and 5 host events are bidirectionally wired under web_frontend/js/', () {
       final dispatcherFile = File(_join(repoRoot.path, 'lib/bridge/bridge_dispatcher.dart'));
       expect(dispatcherFile.existsSync(), isTrue);
       final dispatcherSrc = dispatcherFile.readAsStringSync();
 
-      final expectedMethods = RegExp(r"'([a-z]+\.[a-zA-Z]+)'\s*=>")
-          .allMatches(dispatcherSrc)
-          .map((Match m) => m.group(1)!)
-          .toSet();
-      expect(expectedMethods.length, greaterThanOrEqualTo(62),
-          reason: 'Expected >= 62 BridgeDispatcher methods');
-
       final jsFiles = _listWebJsFiles(Directory(_join(webDir.path, 'js')));
       expect(jsFiles, isNotEmpty);
-      final allJs = jsFiles.map((File f) => f.readAsStringSync()).join('\n');
-
-      // Explicit allowlist of routes not yet wired in web_frontend/js/.
-      const pendingOrBackendOnlyRoutes = <String>{
-        'backup.restoreSnapshot', // Permanent backend-only passphrase-verified recovery RPC per BKR-011 / Council D5.2
+      final Map<String, String> jsMap = <String, String>{
+        for (final File f in jsFiles) _rel(repoRoot, f): f.readAsStringSync(),
       };
 
-      for (final method in expectedMethods) {
-        if (pendingOrBackendOnlyRoutes.contains(method)) {
-          continue;
-        }
-        expect(
-          allJs.contains("'$method'") || allJs.contains('"$method"'),
-          isTrue,
-          reason: 'Bridge method "$method" is not wired in web_frontend/js/',
-        );
-      }
+      final List<String> rpcViolations = checkBidirectionalRpcContract(
+        dispatcherSource: dispatcherSrc,
+        jsFiles: jsMap,
+      );
+      expect(rpcViolations, isEmpty, reason: rpcViolations.join('\n'));
 
+      final allJs = jsMap.values.join('\n');
       expect(allJs.contains("'vault:locked'") || allJs.contains('"vault:locked"'), isTrue,
           reason: 'Host event vault:locked is not subscribed under web_frontend/js/');
       expect(
@@ -944,104 +930,11 @@ void _registerCssCompatibilityGate(Directory webDir) {
 
     for (final file in cssFiles) {
       final name = _basename(file.path);
-      final src = file.readAsStringSync();
-      final stack = <({bool isGroup, bool isKf, String hdr})>[];
-      final buf = StringBuffer();
-      var inComment = false;
-      String? quote;
-      var parenDepth = 0;
-      var trueNested = 0;
-      var nestedAtRules = 0;
-      final sampleNested = <String>[];
-
-      for (var i = 0; i < src.length; i++) {
-        final c = src[i];
-        final n = i + 1 < src.length ? src[i + 1] : '';
-        if (inComment) {
-          if (c == '*' && n == '/') {
-            inComment = false;
-            i++;
-          }
-          continue;
-        }
-        if (quote != null) {
-          if (c == '\\') {
-            i++;
-            continue;
-          }
-          if (c == quote) quote = null;
-          continue;
-        }
-        if (c == '/' && n == '*') {
-          inComment = true;
-          i++;
-          continue;
-        }
-        if (c == '"' || c == "'") {
-          quote = c;
-          continue;
-        }
-        if (c == '(') {
-          parenDepth++;
-        } else if (c == ')') {
-          parenDepth--;
-          expect(parenDepth, greaterThanOrEqualTo(0),
-              reason: '$name has unmatched closing parenthesis at offset $i');
-        }
-        if (parenDepth == 0 && c == '{') {
-          final raw = buf.toString();
-          final semiIdx = raw.lastIndexOf(';');
-          final hdr = (semiIdx >= 0 ? raw.substring(semiIdx + 1) : raw).trim();
-          if (stack.isNotEmpty) {
-            final top = stack.last;
-            if (!top.isGroup && !top.isKf) {
-              if (hdr.startsWith('@')) {
-                nestedAtRules++;
-              } else {
-                trueNested++;
-              }
-              if (sampleNested.length < 5) sampleNested.add(hdr);
-            }
-          }
-          final lower = hdr.toLowerCase();
-          final isKf = lower.startsWith('@keyframes ') ||
-              lower.startsWith('@-webkit-keyframes ');
-          final isGroup = lower.startsWith('@media') ||
-              lower.startsWith('@supports') ||
-              lower.startsWith('@container') ||
-              lower.startsWith('@layer') ||
-              lower.startsWith('@scope') ||
-              lower.startsWith('@starting-style');
-          stack.add((isGroup: isGroup, isKf: isKf, hdr: hdr));
-          buf.clear();
-        } else if (parenDepth == 0 && c == '}') {
-          expect(stack, isNotEmpty,
-              reason: '$name has unmatched closing brace at offset $i');
-          stack.removeLast();
-          buf.clear();
-        } else if (parenDepth == 0 && c == ';') {
-          buf.clear();
-        } else {
-          buf.write(c);
-        }
-      }
-
-      expect(inComment, isFalse, reason: '$name has an unclosed /* comment');
-      expect(quote, isNull, reason: '$name has an unclosed string literal');
-      expect(parenDepth, equals(0), reason: '$name has unclosed "("');
-      expect(stack, isEmpty, reason: '$name has unclosed "{"');
-      expect(
-        trueNested,
-        equals(0),
-        reason:
-            '$name must not use native CSS style-rule nesting (breaks WebView <120). Samples: $sampleNested',
+      final violations = checkCssFlatCompatibility(
+        relPath: name,
+        cssSource: file.readAsStringSync(),
       );
-      expect(
-        nestedAtRules,
-        equals(0),
-        reason:
-            '$name must not nest @media/@supports/@container inside style rules (breaks WebView <112). Samples: $sampleNested',
-      );
+      expect(violations, isEmpty, reason: violations.join('\n'));
     }
   });
 }

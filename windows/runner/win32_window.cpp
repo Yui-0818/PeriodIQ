@@ -14,6 +14,8 @@
 
 #include "core/win_frame_calc.h"
 #include "resource.h"
+#define PIQ_WEBVIEW2_PURE_HELPERS_ONLY
+#include "webview2_window.h"
 
 namespace {
 
@@ -223,9 +225,13 @@ LRESULT Win32Window::MessageHandler(HWND hwnd,
       auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
       HMONITOR monitor = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
       const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-      const double scale_factor = dpi / 96.0;
-      info->ptMinTrackSize.x = Scale(420, scale_factor);
-      info->ptMinTrackSize.y = Scale(600, scale_factor);
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(mi);
+      const RECT* work_rect =
+          (monitor != nullptr && ::GetMonitorInfoW(monitor, &mi)) ? &mi.rcWork
+                                                                    : nullptr;
+      info->ptMinTrackSize =
+          piq_win_runner::ComputeClampedMinTrackSize(420, 600, dpi, work_rect);
       return 0;
     }
 

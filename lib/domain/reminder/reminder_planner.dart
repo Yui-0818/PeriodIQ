@@ -146,8 +146,12 @@ abstract final class ReminderPlanner {
     final CalendarDate arrivalThreshold =
         prediction.predictedDate.plusDays(-_arrivalSuppressionLeadDays);
     for (final Cycle cycle in cycles) {
-      // Currently open/ongoing period suppresses upcoming/overdue reminders.
-      if (cycle.periodStart <= today && cycle.periodEnd == null) {
+      final bool isLatest =
+          !cycles.any((Cycle other) => other.periodStart > cycle.periodStart);
+      // Only the chronologically latest open/ongoing period suppresses
+      // upcoming/overdue reminders; historical non-latest open rows occupy
+      // only their periodStart (`V4-I03`).
+      if (isLatest && cycle.periodStart <= today && cycle.periodEnd == null) {
         return true;
       }
       // Today falls inside an already logged period window.

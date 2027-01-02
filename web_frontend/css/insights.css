@@ -1,5 +1,5 @@
 /* Insights (#pg-ins) monochrome; standard flat CSS (zero CSS nesting); <=64KB. */
-#pg-ins{--eg:cubic-bezier(.18,.92,.26,1);--ec:cubic-bezier(.22,.72,.24,1);--t:560ms var(--eg);--i:rgb(var(--ink));--b:rgb(var(--bg));--x-hair:rgba(var(--ink),.14);--h12:rgba(var(--ink),.12);--h09:rgba(var(--ink),.09);--x-snap:cubic-bezier(.34,1.3,.5,1);min-height:100dvh;overflow-x:clip;background:radial-gradient(120% 50% at 50% 14%,rgba(var(--ink),.1),transparent 62%),radial-gradient(70% 40% at 90% 60%,rgba(var(--ink),.05),transparent 60%),var(--b)}
+#pg-ins{--eg:cubic-bezier(.18,.92,.26,1);--ec:cubic-bezier(.22,.72,.24,1);--t:560ms var(--eg);--i:rgb(var(--ink));--b:rgb(var(--bg));--x-hair:rgba(var(--ink),.14);--h12:rgba(var(--ink),.12);--h09:rgba(var(--ink),.09);--x-snap:cubic-bezier(.34,1.3,.5,1);min-height:100vh;min-height:100dvh;overflow-x:clip;background:radial-gradient(120% 50% at 50% 14%,rgba(var(--ink),.1),transparent 62%),radial-gradient(70% 40% at 90% 60%,rgba(var(--ink),.05),transparent 60%),var(--b)}
 #pg-ins #sky{position:fixed;inset:0;width:100%;height:100%;z-index:0;transition:transform 1.45s var(--eg)}
 #pg-ins.is-sky-focus #sky{transform:scale(1.032)}
 #pg-ins main{z-index:1;max-width:430px;margin:0 auto;padding:max(10px,var(--sai-top)) 18px calc(130px + var(--sai-bottom))}

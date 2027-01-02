@@ -49,7 +49,7 @@
     if (document.querySelector('#pg-auth.x-on')) {
       label = tKey('shell.access', 'Access');
     } else {
-      const cur = document.querySelector('.page.cur');
+      const cur = document.querySelector('.page.entering') || document.querySelector('.page.cur');
       label = cur && TITLE[cur.id] ? tKey(TITLE[cur.id], 'PeriodIQ') : 'PeriodIQ';
     }
     const p = bar.querySelector('#titlebar-page');

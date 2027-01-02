@@ -573,21 +573,42 @@ const hist = () => {
       ongoing = c.e == null,
       run = endOf(c) - s + 1,
       fl = [],
-      pn = [];
+      pn = [],
+      md = [],
+      symSet = new Set();
     for (let k = 0; k < run; k++) {
       const g = DAILY[s + k];
       fl.push(g ? tierOf(g.flow_level) : null);
       pn.push(g ? (g.pain_present && g.pain_level ? g.pain_level : 0) : null);
+      if (g) {
+        if (typeof g.mood_level === 'number' && Number.isFinite(g.mood_level) && g.mood_level >= 1 && g.mood_level <= 10) {
+          md.push(g.mood_level);
+        }
+        if (Array.isArray(g.mood_tags)) {
+          for (let j = 0; j < g.mood_tags.length; j++) {
+            const tag = typeof g.mood_tags[j] === 'string' ? g.mood_tags[j].trim() : '';
+            if (tag) symSet.add(tag);
+          }
+        }
+      }
     }
     const pk = pn.filter(v => v != null);
+    let moodStr = '';
+    if (md.length) {
+      const mn = Math.min(...md);
+      const mx = Math.max(...md);
+      const avg = Math.round((md.reduce((a, b) => a + b, 0) / md.length) * 10) / 10;
+      const avgFmt = Number.isInteger(avg) ? String(avg) : avg.toFixed(1);
+      moodStr = mn === mx ? avgFmt + ' / 10' : avgFmt + ' / 10 · ' + mn + '–' + mx;
+    }
     out.push({
       id: c.id,
       s,
       per: ongoing ? null : run,
       fl,
       pain: pk.length ? Math.max(0, ...pk) : null,
-      mood: '',
-      sym: [],
+      mood: moodStr,
+      sym: Array.from(symSet),
       disruptorFlags: c.disruptorFlags | 0,
       first: i == 0
     });

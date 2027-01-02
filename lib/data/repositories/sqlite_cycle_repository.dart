@@ -28,6 +28,8 @@ import 'package:sqlite3/sqlite3.dart';
 /// validation, derived field recomputation, deterministic actual backfill
 /// (`V4-I03`), and prediction regeneration.
 final class SqliteCycleRepository implements CycleRepository {
+  static const int maxCycleNoteLength = 2000;
+
   final SqliteVaultRepository _vault;
   final CyclePredictionEngine _engine;
   final DateTime Function() _clock;
@@ -94,6 +96,7 @@ final class SqliteCycleRepository implements CycleRepository {
     _validateDateOrder(periodStart, periodEnd);
     _validateNotFuture(periodStart, periodEnd, today);
     _validateDisruptorFlags(disruptorFlags);
+    _validateNoteLength(note);
 
     return db.runInTransaction((Database raw) {
       final existing = _readAllCyclesAscSync(raw);
@@ -173,6 +176,7 @@ final class SqliteCycleRepository implements CycleRepository {
     if (disruptorFlags != null) {
       _validateDisruptorFlags(disruptorFlags);
     }
+    _validateNoteLength(note);
 
     return db.runInTransaction((Database raw) {
       final currentRows = raw.select(
@@ -301,10 +305,25 @@ final class SqliteCycleRepository implements CycleRepository {
   Future<bool> isPeriodDay(CalendarDate date) async {
     final db = _vault.requireOpenDatabase();
     final iso = date.toIso();
+    // Only the chronologically latest open cycle (`period_end IS NULL`) extends
+    // forward; historical non-latest open rows match only their `period_start`
+    // while keeping `period_end = NULL` untouched in SQLite (`V4-I03`).
     final rows = db.rawDb.select(
-      'SELECT 1 FROM cycles WHERE period_start <= ? '
-      'AND (period_end IS NULL OR period_end >= ?) LIMIT 1;',
-      <Object?>[iso, iso],
+      'SELECT 1 FROM cycles c '
+      'WHERE c.period_start <= ? '
+      'AND ('
+      '  (c.period_end IS NOT NULL AND c.period_end >= ?) '
+      '  OR ('
+      '    c.period_end IS NULL '
+      '    AND ('
+      '      c.period_start = ? '
+      '      OR NOT EXISTS ('
+      '        SELECT 1 FROM cycles c2 WHERE c2.period_start > c.period_start'
+      '      )'
+      '    )'
+      '  )'
+      ') LIMIT 1;',
+      <Object?>[iso, iso, iso],
     );
     return rows.isNotEmpty;
   }
@@ -648,6 +667,16 @@ final class SqliteCycleRepository implements CycleRepository {
       );
     }
     return updates.length;
+  }
+
+  static void _validateNoteLength(String? note) {
+    if (note != null && PyMath.unicodeCodePointLength(note) > maxCycleNoteLength) {
+      throw const DomainError(
+        code: DomainErrorCode.validationError,
+        message: 'Cycle note exceeds $maxCycleNoteLength characters.',
+        field: 'note',
+      );
+    }
   }
 
   static void _validateDisruptorFlags(int flags) {

@@ -430,7 +430,20 @@ function boot_cal(core, PG) {
     orbDays = null,
     orbReg = null,
     orbSaveTm = 0,
-    orbOpen = false;
+    orbOpen = false,
+    orbDragging = false,
+    needRemount = false;
+  const isAuthed = () =>
+    !(core.api && core.api.auth && typeof core.api.auth.state === 'function' && !core.api.auth.state().authed);
+  const wipeRoll = el => {
+    if (!el) return;
+    if (typeof core.clearRoll === 'function') core.clearRoll(el);
+    else if (core._data && typeof core._data.clearRoll === 'function') core._data.clearRoll(el);
+    else {
+      el.textContent = '';
+      delete el._h;
+    }
+  };
 
   const orbDaysToFrac = d =>
     Math.log(1 + clamp(d - ORB_MIN, 0, ORB_MAX - ORB_MIN) / ORB_LOG_K) / ORB_LOG_DEN;
@@ -611,7 +624,8 @@ function boot_cal(core, PG) {
     }
   }
 
-  function syncOrbitalFromProfile() {
+  function syncOrbitalFromProfile(force) {
+    if (!force && orbOpen && (orbSaveTm !== 0 || orbDragging)) return;
     const prof = core.profile || {};
     orbDays = prof.typicalCycleDays != null ? Math.round(prof.typicalCycleDays) : null;
     orbReg = prof.selfRegularity || null;
@@ -744,20 +758,19 @@ function boot_cal(core, PG) {
         buzz(3);
       }
     };
-    let arcDrag = false;
     orbTrack.addEventListener('pointerdown', e => {
-      arcDrag = true;
+      orbDragging = true;
       try {
         orbTrack.setPointerCapture(e.pointerId);
       } catch (_) {}
       scrubArc(e);
     });
     orbTrack.addEventListener('pointermove', e => {
-      if (arcDrag) scrubArc(e);
+      if (orbDragging) scrubArc(e);
     });
     const endArc = () => {
-      if (!arcDrag) return;
-      arcDrag = false;
+      if (!orbDragging) return;
+      orbDragging = false;
       const r = orbTrack.getBoundingClientRect();
       wave(r.left + r.width / 2, r.top + r.height / 2);
       commitOrbital(true);
@@ -1364,20 +1377,35 @@ function boot_cal(core, PG) {
 
   const syncAll = () => {
     syncTodayAnchor();
-    state.L3.forEach(L => state.grid.refresh(L));
+    if (
+      needRemount ||
+      !state.L3.length ||
+      !state.L3[1] ||
+      !state.L3[1].v ||
+      state.L3[1].v.y !== state.view.y ||
+      state.L3[1].v.m !== state.view.m
+    ) {
+      needRemount = false;
+      state.grid.mount();
+    } else {
+      state.L3.forEach(L => state.grid.refresh(L));
+    }
     state.grid.setMonthTitle(0);
     legend();
     unm();
-    syncOrbitalFromProfile();
+    syncOrbitalFromProfile(true);
     if (state.pOpen) state.detail.fill(0);
   };
   core.on('model', e => {
+    if (!isAuthed()) return;
     if (e && e.src === 'api' && core.isCur(PGID)) syncAll();
   });
   core.on('profile', () => {
-    syncOrbitalFromProfile();
+    if (!isAuthed()) return;
+    syncOrbitalFromProfile(false);
   });
   core.on('lang', () => {
+    if (!isAuthed()) return;
     state.grid.setMonthTitle(0);
     state.L3.forEach(L => state.grid.refresh(L, false, true));
     unm();
@@ -1386,15 +1414,16 @@ function boot_cal(core, PG) {
   });
 
   function resetView() {
+    const authed = isAuthed();
     cancelCalScrollGlide();
     state.detail && state.detail.cancelQlTimer && state.detail.cancelQlTimer();
     syncTodayAnchor();
     if (state.pOpen) state.detail.closeP();
     if (state.detail && state.detail.resetDetailScrub) state.detail.resetDetailScrub();
-    closeOrbital(true);
+    closeOrbital(true, { cancel: !authed });
     orbDays = null;
     orbReg = null;
-    paintOrbital();
+    if (authed) paintOrbital();
     const cf = $('#cf');
     if (cf && !cf.hidden) {
       cf.hidden = true;
@@ -1413,9 +1442,16 @@ function boot_cal(core, PG) {
     }
     if (state.view.y !== state.TDY || state.view.m !== state.TDM) {
       state.view = { y: state.TDY, m: state.TDM };
-      state.grid.mount();
-      state.grid.setMonthTitle(0);
-    } else state.grid.layout();
+      if (authed) {
+        needRemount = false;
+        state.grid.mount();
+        state.grid.setMonthTitle(0);
+      } else {
+        needRemount = true;
+      }
+    } else if (authed) {
+      state.grid.layout();
+    }
     scrollY = 0;
     rectDirty = true;
   }
@@ -1424,11 +1460,13 @@ function boot_cal(core, PG) {
     cancelCalScrollGlide();
     clearTimeout(orbSaveTm);
     orbSaveTm = 0;
+    orbDragging = false;
     orbDays = null;
     orbReg = null;
     closeOrbital(true, { cancel: true });
     if (state.L3 && state.L3.length) {
       state.L3.forEach(L => {
+        if (L) L._lblLoc = '';
         if (L && L.el) {
           L.el.querySelectorAll('.c[aria-label]').forEach(b => b.removeAttribute('aria-label'));
           L.el.querySelectorAll('canvas').forEach(cv => {
@@ -1443,9 +1481,11 @@ function boot_cal(core, PG) {
         }
       });
     }
-    PG.querySelectorAll('#mt,#unm,#dd,#dt,#ds,#s1,#s2,#s3,#lqt,#bxs,#bxm,#sv,#fv,#fc,#pn,#pc,#mv,#mc,#mucus-val,#mucus-sub,#druler,#mtags').forEach(el => {
-      el.textContent = '';
+    PG.querySelectorAll('#mt,#unm,#dd,#dt,#ds,#s1,#s2,#s3,#lqt,#bxs,#bxm,#sv,#fv,#fc,#pn,#pc,#mv,#mc,#mucus-val,#mucus-sub,#druler,#mtags,#cfm,#cft').forEach(el => {
+      wipeRoll(el);
     });
+    const unmEl = PG.querySelector('#unm');
+    if (unmEl) unmEl.classList.remove('on');
     const ntEl = PG.querySelector('#nt');
     if (ntEl) ntEl.value = '';
     [sky, PG.querySelector('#gt'), PG.querySelector('#rf'), PG.querySelector('#rp'), PG.querySelector('#rm'), PG.querySelector('#nc')].forEach(c => {
