@@ -4,6 +4,10 @@
  */
 const YouSettings = (core, PG, state) => {
   const t = (k, v) => core.i18n.t(k, v);
+  const authGuard = () =>
+    core._data && typeof core._data.captureAuthGuard === 'function'
+      ? core._data.captureAuthGuard()
+      : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
   const normAp = m => (m === 'light' ? 'astral_day' : m === 'dark' ? 'astral_night' : m || 'astral_night');
   const apLabel = m => {
     const labels = { astral_day: t('you.light'), astral_night: t('you.dark'), system: t('you.system') };
@@ -30,8 +34,10 @@ const YouSettings = (core, PG, state) => {
     state.wave(x, y);
     state.pulseAt(x, y, 1.2);
     core.buzz(8);
+    const ok = authGuard();
     try {
       const r = await core.api.prefs.setUi({ themeId: next });
+      if (!ok()) return;
       if (r && r.ok === false) {
         window.__piqThemeMode = prev;
         state.appearance = prev;
@@ -187,7 +193,9 @@ const YouSettings = (core, PG, state) => {
       state.wave(p.x, p.y);
       state.pulseAt(p.x, p.y, 0.6);
       core.buzz(6);
+      const ok = authGuard();
       const r = await core.api.prefs.setDevice({ tiltParallaxEnabled: next });
+      if (!ok()) return;
       if (!r || !r.ok) {
         tiltBtn.setAttribute('aria-checked', cur ? 'true' : 'false');
         return;
@@ -205,7 +213,9 @@ const YouSettings = (core, PG, state) => {
     dbtn = [...orb.querySelectorAll('button')];
 
   async function putSet(patch) {
+    const ok = authGuard();
     const r = await core.api.settings(patch);
+    if (!ok()) return false;
     if (r && r.ok) {
       state.ST = r.data;
       if (Object.prototype.hasOwnProperty.call(patch, 'reminder_master') && patch.reminder_master && r.reminderPermissionGranted === false) {
@@ -247,8 +257,10 @@ const YouSettings = (core, PG, state) => {
   }
 
   nmain.onclick = async () => {
+    const guard = authGuard();
     const next = !state.ST.reminder_master;
     const ok = await putSet({ reminder_master: next });
+    if (!guard()) return;
     paintSettings();
     if (!ok) return;
     const p = state.pos(nmain);
@@ -259,8 +271,10 @@ const YouSettings = (core, PG, state) => {
 
   swRows.forEach(b => {
     b.onclick = async () => {
+      const guard = authGuard();
       const k = b.dataset.k;
       if (!(await putSet({ [k]: !state.ST[k] }))) return;
+      if (!guard()) return;
       paintSettings();
       const p = state.pos(b.querySelector('.tk2'));
       state.wave(p.x, p.y);
@@ -271,9 +285,11 @@ const YouSettings = (core, PG, state) => {
 
   dbtn.forEach(b => {
     b.onclick = async () => {
+      const guard = authGuard();
       const d = +b.dataset.d;
       if (d === state.ST.reminder_days) return;
       if (!(await putSet({ reminder_days: d }))) return;
+      if (!guard()) return;
       selDays(d);
       const p = state.pos(b);
       state.wave(p.x, p.y);
@@ -316,14 +332,16 @@ const YouSettings = (core, PG, state) => {
         d.rings.push({ t: state.now, a: th(h) });
         core.buzz(4);
         const token = ++d.req,
+          guard = authGuard(),
           p = cfg.on(h);
         if (p && typeof p.then === 'function') {
           const revert = () => {
-            if (token !== d.req) return;
+            if (!guard() || token !== d.req) return;
             const v = state.ST[cfg.key];
             if (typeof v === 'number') d.set(v, true);
           };
           p.then(ok => {
+            if (!guard()) return;
             if (!ok) revert();
           }, revert);
         }

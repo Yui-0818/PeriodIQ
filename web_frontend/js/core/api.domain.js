@@ -519,12 +519,22 @@ const installReal = function installReal() {
     );
   }
 
+  // Interactive OS file picker/save/share dialogs may stay open > 30s;
+  // paired strictly with capAuth() / LOCK_EPOCH guards (WSEC-001 + WSEC-007).
+  const INTERACTIVE_PICKER_TIMEOUT_MS = 600000;
+
   A.backup = {
     exportJson: function () {
-      return rpc('backup.exportJson', {});
+      const ok = capAuth();
+      return rpc('backup.exportJson', {}).then(function (r) {
+        return ok() ? r : staleDrop();
+      });
     },
     exportCsv: function () {
-      return rpc('backup.exportCsv', {});
+      const ok = capAuth();
+      return rpc('backup.exportCsv', {}).then(function (r) {
+        return ok() ? r : staleDrop();
+      });
     },
     importJson: function (rawJson, allowAnomalies) {
       const ok = capAuth();
@@ -545,22 +555,40 @@ const installReal = function installReal() {
       });
     },
     listSnapshots: function () {
-      return rpc('backup.listSnapshots', {});
+      const ok = capAuth();
+      return rpc('backup.listSnapshots', {}).then(function (r) {
+        return ok() ? r : staleDrop();
+      });
     },
-    saveExportFile: function (format, suggestedFileName, content) {
-      const params = { format: format, suggestedFileName: suggestedFileName };
-      if (content !== undefined && content !== null) params.content = content;
-      return rpc('backup.saveExportFile', params);
+    saveExportFile: function (format, suggestedFileName) {
+      const ok = capAuth();
+      return rpc(
+        'backup.saveExportFile',
+        { format: format, suggestedFileName: suggestedFileName },
+        { timeoutMs: INTERACTIVE_PICKER_TIMEOUT_MS }
+      ).then(function (r) {
+        return ok() ? r : staleDrop();
+      });
     },
-    shareExportFile: function (format, suggestedFileName, content) {
-      const params = { format: format, suggestedFileName: suggestedFileName };
-      if (content !== undefined && content !== null) params.content = content;
-      return rpc('backup.shareExportFile', params);
+    shareExportFile: function (format, suggestedFileName) {
+      const ok = capAuth();
+      return rpc(
+        'backup.shareExportFile',
+        { format: format, suggestedFileName: suggestedFileName },
+        { timeoutMs: INTERACTIVE_PICKER_TIMEOUT_MS }
+      ).then(function (r) {
+        return ok() ? r : staleDrop();
+      });
     },
     pickBackupFile: function (format, maxBytes) {
+      const ok = capAuth();
       const params = { format: format };
       if (typeof maxBytes === 'number' && isFinite(maxBytes)) params.maxBytes = maxBytes;
-      return rpc('backup.pickBackupFile', params);
+      return rpc('backup.pickBackupFile', params, {
+        timeoutMs: INTERACTIVE_PICKER_TIMEOUT_MS
+      }).then(function (r) {
+        return ok() ? r : staleDrop();
+      });
     }
   };
 

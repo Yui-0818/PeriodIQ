@@ -46,6 +46,17 @@ const editHydrate = async function editHydrate() {
   }
 };
 
+const editStale = (op, n) => ({
+  ok: false,
+  stale: true,
+  op,
+  n,
+  msg: '',
+  added: [],
+  removed: [],
+  merged: []
+});
+
 const edit = async function edit(op, n) {
   if (op !== 'start' && op !== 'end' && op !== 'clear' && op !== 'remove') {
     return editNoop(op, n, core.i18n.t('cal.unknownOp'));
@@ -61,12 +72,21 @@ const edit = async function edit(op, n) {
     return editNoop(op, n, core.i18n.t('cal.editRejected'));
   }
 
+  const ok =
+    typeof captureAuthGuard === 'function'
+      ? captureAuthGuard()
+      : typeof core !== 'undefined' && core._data && typeof core._data.captureAuthGuard === 'function'
+        ? core._data.captureAuthGuard()
+        : () => true;
   const before = days();
   let res;
   try {
     res = await api.cycles.applyBoundary(op, dayIso);
   } catch (_) {
-    return editNoop(op, n, core.i18n.t('cal.editRejected'));
+    return ok() ? editNoop(op, n, core.i18n.t('cal.editRejected')) : editStale(op, n);
+  }
+  if (!ok()) {
+    return editStale(op, n);
   }
 
   if (!res || !res.ok) {
@@ -87,6 +107,9 @@ const edit = async function edit(op, n) {
   }
 
   const h = await editHydrate();
+  if (!ok()) {
+    return editStale(op, n);
+  }
   let stale = false;
   if (!editApplied(h)) {
     stale = true;

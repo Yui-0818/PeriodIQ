@@ -211,9 +211,10 @@ const YouDialog = (core, PG, state) => {
     } catch (_) {}
   }
 
-  function closeDlg() {
+  function closeDlg(fromScrub) {
     if (!state.dS) return;
-    const op = state.dS.opener;
+    const prev = state.dS;
+    const op = prev.opener;
     state.dS = null;
     state.holding = false;
     state.hp = 0;
@@ -229,9 +230,16 @@ const YouDialog = (core, PG, state) => {
     dlg.inert = true;
     dlg.setAttribute('aria-hidden', 'true');
     state.$$('.sat,#pf').forEach(e => (e.inert = false));
-    try {
-      op && op.focus && op.focus({ preventScroll: true });
-    } catch (_) {}
+    if (prev && typeof prev.onScrub === 'function') {
+      try {
+        prev.onScrub();
+      } catch (_) {}
+    }
+    if (!fromScrub) {
+      try {
+        op && op.focus && op.focus({ preventScroll: true });
+      } catch (_) {}
+    }
   }
 
   function runAfter(o, r) {
@@ -533,7 +541,7 @@ const YouDialog = (core, PG, state) => {
   }
 
   function scrubLock() {
-    closeDlg();
+    closeDlg(true);
     secin.value = '';
     SKs.length = 0;
     ghosts.length = 0;

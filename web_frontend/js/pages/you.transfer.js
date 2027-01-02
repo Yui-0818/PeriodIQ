@@ -5,6 +5,10 @@
  */
 const YouTransfer = (core, PG, state) => {
   const t = (k, v) => core.i18n.t(k, v);
+  const authGuard = () =>
+    core._data && typeof core._data.captureAuthGuard === 'function'
+      ? core._data.captureAuthGuard()
+      : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
 
   const dl = (name, txt, type) => {
     try {
@@ -57,10 +61,7 @@ const YouTransfer = (core, PG, state) => {
     bar.classList.add('x-go');
     state.say('#exs', t('tra.packing'));
     clearTimeout(exportTimer);
-    const ok =
-      core._data && typeof core._data.captureAuthGuard === 'function'
-        ? core._data.captureAuthGuard()
-        : () => !!(core.api && core.api.auth && core.api.auth.state().authed);
+    const ok = authGuard();
     exportTimer = setTimeout(async () => {
       exportTimer = 0;
       if (!ok()) return;
@@ -71,6 +72,7 @@ const YouTransfer = (core, PG, state) => {
         core.platform && (core.platform.has('supportsNativePicker') || core.platform.hasNativeBridge());
       if (useNative) {
         const r = await core.api.backup.saveExportFile(kind, suggested);
+        if (!ok()) return;
         if (!r || !r.ok) {
           state.say('#exs', (r && r.message) || core.errors.text('FILE_IO_FAILED'));
           return;
@@ -90,6 +92,7 @@ const YouTransfer = (core, PG, state) => {
         }
       } else {
         const r = await core.api.export();
+        if (!ok()) return;
         if (!r.ok) {
           state.say('#exs', r.message);
           return;
@@ -109,6 +112,7 @@ const YouTransfer = (core, PG, state) => {
           state.say('#exs', t('tra.savedCsv', { c: state.pl((d.cycles || []).length, 'cycle') }));
         }
       }
+      if (!ok()) return;
       core.fx({ type: 'orb', from: { x: p.x, y: p.y }, to: { x: innerWidth * 0.86, y: 64 }, dur: 1100 });
       state.wave(p.x, p.y);
       state.pulseAt(p.x, p.y, 0.8);
@@ -116,10 +120,12 @@ const YouTransfer = (core, PG, state) => {
   }
 
   async function runShare(kind, btn) {
+    const ok = authGuard();
     const p = state.pos(btn);
     const suggested = kind === 'json' ? 'periodiq-backup.json' : 'periodiq-cycles.csv';
     state.say('#exs', t('tra.packing'));
     const r = await core.api.backup.shareExportFile(kind, suggested);
+    if (!ok()) return;
     if (!r || !r.ok) {
       state.say('#exs', (r && r.message) || core.errors.text('FILE_IO_FAILED'));
       return;
@@ -171,7 +177,9 @@ const YouTransfer = (core, PG, state) => {
   async function refreshSnapshots() {
     try {
       if (!core.api.auth.state().authed) return;
+      const ok = authGuard();
       const r = await core.api.backup.listSnapshots();
+      if (!ok()) return;
       if (r && r.ok && r.data && Array.isArray(r.data.snapshots)) {
         snapCount = r.data.snapshots.length;
         paintSnapCount();
@@ -316,6 +324,7 @@ const YouTransfer = (core, PG, state) => {
     imTxt = '';
     imName = '';
     imSz = 0;
+    imSt = 0;
     snapCount = null;
     const fi = state.$('#fi');
     if (fi) fi.value = '';
@@ -327,6 +336,10 @@ const YouTransfer = (core, PG, state) => {
     if (exs) exs.textContent = '';
     const ims = state.$('#ims');
     if (ims) ims.textContent = '';
+    ['#e1', '#e2', '#e3'].forEach(sel => {
+      const el = state.$(sel);
+      if (el) el.textContent = '';
+    });
     if (snapCntEl) snapCntEl.textContent = '';
     if (typeof air !== 'undefined' && air && typeof airx !== 'undefined' && airx) {
       airx.setTransform(1, 0, 0, 1, 0, 0);
@@ -445,7 +458,9 @@ const YouTransfer = (core, PG, state) => {
 
   state.$('#imp-file').onclick = async () => {
     if (core.platform && core.platform.has('supportsNativePicker')) {
+      const ok = authGuard();
       const r = await core.api.backup.pickBackupFile(imK, core.api.importBytes);
+      if (!ok()) return;
       if (!r || !r.ok) {
         state.say('#ims', (r && r.message) || t('tra.readFail'));
         return;
@@ -496,8 +511,10 @@ const YouTransfer = (core, PG, state) => {
       state.say('#ims', core.errors.text('IMPORT_TOO_LARGE'));
       return;
     }
+    const ok = authGuard();
     const rd = new FileReader();
     rd.onload = () => {
+      if (!ok()) return;
       imTxt = String(rd.result || '');
       imName = f.name;
       imSz = f.size;
@@ -508,7 +525,10 @@ const YouTransfer = (core, PG, state) => {
       state.wave(p.x, p.y);
       core.buzz(6);
     };
-    rd.onerror = () => state.say('#ims', t('tra.readFail'));
+    rd.onerror = () => {
+      if (!ok()) return;
+      state.say('#ims', t('tra.readFail'));
+    };
     rd.readAsText(f);
   };
 
@@ -606,10 +626,12 @@ const YouTransfer = (core, PG, state) => {
       state.say('#ims', f.err);
       return;
     }
+    const ok = authGuard();
     const r =
       imK === 'csv'
         ? await core.api.backup.importCsv(imTxt, !!allow)
         : await core.api.backup.importJson(imTxt, !!allow);
+    if (!ok()) return;
     if (r && r.ok) {
       const d = r.data || {};
       const cycN = d.cyclesCount != null ? d.cyclesCount : d.imported_cycles || 0;
@@ -660,6 +682,8 @@ const YouTransfer = (core, PG, state) => {
 
   function countUp(sel, to) {
     const el = state.$(sel);
+    const ok = authGuard();
+    if (!ok()) return;
     el.parentNode.classList.toggle('x-nil', !to);
     if (state.reduce) {
       el.textContent = to;
@@ -667,6 +691,7 @@ const YouTransfer = (core, PG, state) => {
     }
     const t0 = state.now;
     (function f(ts) {
+      if (!ok()) return;
       const u = state.clamp((ts / 1000 - t0) / 0.9);
       el.textContent = Math.round(to * (1 - Math.pow(1 - u, 3)));
       if (u < 1) state.requestAnimationFrame(f);
