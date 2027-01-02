@@ -333,7 +333,7 @@ CREATE TABLE daily_journal (
       expect(passStatus.noPassphraseEnabled, isTrue);
       final upgradedMeta = VaultMetaStore(metaPath()).readSync()!;
       expect(upgradedMeta.schemaVersion, equals(VaultMeta.currentSchemaVersion));
-      expect(upgradedMeta.metaEpoch, equals(1));
+      expect(upgradedMeta.metaEpoch, equals(2));
       expect(upgradedMeta.metaMacBase64, isNotNull);
       expect(await VaultMetaStore.verifyMetaMac(upgradedMeta, dek), isTrue);
 
@@ -425,9 +425,9 @@ CREATE TABLE daily_journal (
 
       final VaultMeta rekeyedMeta = VaultMetaStore(metaPath()).readSync()!;
       expect(rekeyedMeta.noPassphraseEnabled, isFalse);
-      expect(rekeyedMeta.metaEpoch, equals(2));
+      expect(rekeyedMeta.metaEpoch, equals(3));
 
-      // Roll back vault_meta.json to pre-rekey epoch=1 -> rejected by DB meta_epoch=2!
+      // Roll back vault_meta.json to pre-rekey epoch=2 -> rejected by DB meta_epoch=3!
       File(metaPath()).writeAsStringSync(savedOldMetaJson, flush: true);
       await expectLater(
         () => vault.unlock(passphrase: 'alpha-secure-pass'),

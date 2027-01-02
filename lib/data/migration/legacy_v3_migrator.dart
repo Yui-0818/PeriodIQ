@@ -35,6 +35,7 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
   static const String v4DbFileName = 'periodiq_v4.db';
   static const String metaFileName = 'vault_meta.json';
   static const String stagedSuffix = '.migrating';
+  static const int initialV2MetaEpoch = 2;
   static const int _sqliteBusy = 5;
   static const int _sqliteLocked = 6;
 
@@ -76,47 +77,13 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
   /// `SQLITE_BUSY` / `SQLITE_LOCKED` instead of an empty or missing database.
   bool get lastInspectWasBusy => _lastInspectWasBusy;
 
-  /// Finishes an interrupted legacy wipe ONLY when safe (`DBM-002`):
-  /// - Refuses blind pre-unlock wipe whenever `migrationStage == 'pending_rename'`
-  ///   or `migrationMarkerId != null` (must be verified post-unlock against
-  ///   encrypted `vault_security_state.migration_marker_id` in
-  ///   `SqliteVaultRepository`).
-  /// - For legacy `schemaVersion == 1` metadata without a marker, wipes only if
-  ///   `periodiq_v4.db` exists and no orphaned `.migrating` staging file remains.
+  /// Always defers legacy `app.db` wipe until authenticated post-unlock
+  /// verification inside `SqliteVaultRepository._finishUnlockWithDek`
+  /// (`DATA-006`, `DBM-002`). Pre-unlock blind deletion is prohibited so a
+  /// downgraded `VaultMeta v1` file can never trigger an unauthenticated wipe.
   @override
   Future<bool> completePendingLegacyCleanupIfNeeded() async {
-    final locations = await _storagePaths.resolve();
-    final metaStore = VaultMetaStore(_metaPath(locations));
-    final VaultMeta? meta;
-    try {
-      meta = metaStore.readSync();
-    } catch (_) {
-      return false;
-    }
-    if (meta == null || !meta.migrationPendingLegacyCleanup) {
-      return false;
-    }
-    // `VaultMeta v2` updates must be signed by DEK post-unlock; any record
-    // carrying a migration marker or pending_rename must also verify its DB
-    // marker post-unlock before wiping legacy app.db (`DBM-002`, `CRV-002`).
-    if (meta.schemaVersion != VaultMeta.legacySchemaVersion ||
-        meta.migrationStage == VaultMeta.stagePendingRename ||
-        meta.migrationMarkerId != null) {
-      return false;
-    }
-    final String v4DbPath = _v4DbPath(locations);
-    if (!File(v4DbPath).existsSync() ||
-        File('$v4DbPath$stagedSuffix').existsSync()) {
-      return false;
-    }
-
-    try {
-      _wipeLegacyFilesSync(locations.legacyV3DbPath);
-      metaStore.writeSync(meta.copyWith(migrationPendingLegacyCleanup: false));
-      return true;
-    } catch (_) {
-      return false;
-    }
+    return false;
   }
 
   /// Inspects `legacyV3DbPath` read-only when neither `periodiq_v4.db` nor
@@ -417,7 +384,7 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         kek: kek,
         salt: salt,
         kdfIterations: _v4KdfIterations,
-        metaEpoch: 1,
+        metaEpoch: initialV2MetaEpoch,
         noPassphraseEnabled: false,
         migrationStage: VaultMeta.stagePendingRename,
         migrationPendingLegacyCleanup: shouldCleanupLegacy,
@@ -906,8 +873,8 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
         weightKg >= WeightLog.minWeightKg &&
         weightKg <= WeightLog.maxWeightKg) {
       final CalendarDate createdDate =
-          PyMath.parseDateFromIsoFormat(snapshot.profile.createdAt) ??
-              PyMath.parseDateFromIsoFormat(nowUtc) ??
+          PyMath.parseIsoDate(snapshot.profile.createdAt) ??
+              PyMath.parseIsoDate(nowUtc) ??
               CalendarDate(1970, 1, 1);
       raw.execute(
         'INSERT INTO weight_logs (recorded_date, weight_kg, created_at) '
@@ -1003,7 +970,7 @@ final class LegacyV3Migrator implements LegacyMigrationRepository {
 
     SchemaV3.upsertMetaEpoch(
       raw,
-      metaEpoch: 1,
+      metaEpoch: initialV2MetaEpoch,
       migrationMarkerId: markerId,
       updatedAtUtc: nowUtc,
     );

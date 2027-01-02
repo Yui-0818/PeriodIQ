@@ -223,10 +223,25 @@ final class SqliteDailyRepository implements DailyRepository {
 
   static bool _isPeriodDaySync(Database raw, CalendarDate day) {
     final iso = day.toIso();
+    // Only the chronologically latest open cycle (`period_end IS NULL`) extends
+    // forward; historical non-latest open rows match only their `period_start`
+    // while keeping `period_end = NULL` untouched in SQLite (`V4-I03`).
     final rows = raw.select(
-      'SELECT 1 FROM cycles WHERE period_start <= ? '
-      'AND (period_end IS NULL OR period_end >= ?) LIMIT 1;',
-      <Object?>[iso, iso],
+      'SELECT 1 FROM cycles c '
+      'WHERE c.period_start <= ? '
+      'AND ('
+      '  (c.period_end IS NOT NULL AND c.period_end >= ?) '
+      '  OR ('
+      '    c.period_end IS NULL '
+      '    AND ('
+      '      c.period_start = ? '
+      '      OR NOT EXISTS ('
+      '        SELECT 1 FROM cycles c2 WHERE c2.period_start > c.period_start'
+      '      )'
+      '    )'
+      '  )'
+      ') LIMIT 1;',
+      <Object?>[iso, iso, iso],
     );
     return rows.isNotEmpty;
   }

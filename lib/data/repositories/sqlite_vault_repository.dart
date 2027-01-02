@@ -35,6 +35,7 @@ final class SqliteVaultRepository implements VaultRepository {
   static const String dbFileName = 'periodiq_v4.db';
   static const String metaFileName = 'vault_meta.json';
   static const String hostedDekKey = 'periodiq_vault_dek';
+  static const int initialV2MetaEpoch = 2;
   static const String requiredEmergencyWipeToken = 'WIPE VAULT';
 
   final AppStoragePaths _storagePaths;
@@ -42,11 +43,14 @@ final class SqliteVaultRepository implements VaultRepository {
   final Pbkdf2Engine _pbkdf2Engine;
   final int _kdfIterations;
   final DateTime Function() _clock;
+  final MonotonicClock _monotonicClock;
+  final bool enableBackgroundTimer;
   final void Function()? _onLockedCallback;
 
   late VaultLockController _lockController;
   EncryptedDatabase? _db;
   Uint8List? _activeDek;
+  int _lifecycleEpoch = 0;
 
   SqliteVaultRepository({
     required this._storagePaths,
@@ -54,10 +58,13 @@ final class SqliteVaultRepository implements VaultRepository {
     Pbkdf2Engine? pbkdf2Engine,
     int kdfIterations = VaultMeta.defaultKdfIterations,
     DateTime Function()? clock,
+    MonotonicClock? monotonicClock,
+    this.enableBackgroundTimer = false,
     void Function()? onLocked,
   })  : _pbkdf2Engine = pbkdf2Engine ?? Pbkdf2Engine.createPlatformDefault(),
         _kdfIterations = kdfIterations,
         _clock = clock ?? DateTime.now,
+        _monotonicClock = monotonicClock ?? _defaultStopwatchElapsed(),
         _onLockedCallback = onLocked {
     if (kdfIterations < Pbkdf2Engine.minIterations ||
         kdfIterations > Pbkdf2Engine.maxIterations) {
@@ -170,14 +177,21 @@ final class SqliteVaultRepository implements VaultRepository {
     return matched ?? getDismissedTzCycleStartSync();
   }
 
+  static MonotonicClock _defaultStopwatchElapsed() {
+    final Stopwatch stopwatch = Stopwatch()..start();
+    return () => stopwatch.elapsed;
+  }
+
   VaultLockController _newController({
     required VaultState initialState,
     required bool noPassphraseEnabled,
   }) {
     return VaultLockController(
       clock: _clock,
+      monotonicClock: _monotonicClock,
       initialState: initialState,
       noPassphraseEnabled: noPassphraseEnabled,
+      enableBackgroundTimer: enableBackgroundTimer,
       onLockCallback: _handleControllerLocked,
     );
   }
@@ -188,6 +202,7 @@ final class SqliteVaultRepository implements VaultRepository {
   }
 
   void _clearMemoryAndCloseDb() {
+    _lifecycleEpoch++;
     final db = _db;
     _db = null;
     if (db != null) {
@@ -307,7 +322,7 @@ final class SqliteVaultRepository implements VaultRepository {
         kek: kek,
         salt: salt,
         kdfIterations: _kdfIterations,
-        metaEpoch: 1,
+        metaEpoch: initialV2MetaEpoch,
         noPassphraseEnabled: false,
       );
       openedDb = EncryptedDatabase.openEncrypted(dbPath: dbPath, dek: dek);
@@ -344,7 +359,11 @@ final class SqliteVaultRepository implements VaultRepository {
           'INSERT INTO model_params (id, updated_at) VALUES (1, ?);',
           <Object?>[nowUtc],
         );
-        SchemaV3.upsertMetaEpoch(raw, metaEpoch: 1, updatedAtUtc: nowUtc);
+        SchemaV3.upsertMetaEpoch(
+          raw,
+          metaEpoch: initialV2MetaEpoch,
+          updatedAtUtc: nowUtc,
+        );
       });
 
       metaStore.writeSync(meta);
@@ -392,8 +411,9 @@ final class SqliteVaultRepository implements VaultRepository {
       iterations: meta.kdfIterations,
       engine: _pbkdf2Engine,
     );
-    final Uint8List? upgradeV1Kek =
-        meta.schemaVersion == VaultMeta.legacySchemaVersion
+    final Uint8List? upgradeV2Kek =
+        (meta.schemaVersion == VaultMeta.legacySchemaVersion ||
+                meta.metaEpoch < initialV2MetaEpoch)
             ? Uint8List.fromList(kek)
             : null;
     final Uint8List dek;
@@ -412,8 +432,8 @@ final class SqliteVaultRepository implements VaultRepository {
         );
       }
     } catch (_) {
-      if (upgradeV1Kek != null) {
-        VaultCryptoIsolate.zeroFill(upgradeV1Kek);
+      if (upgradeV2Kek != null) {
+        VaultCryptoIsolate.zeroFill(upgradeV2Kek);
       }
       rethrow;
     } finally {
@@ -427,11 +447,11 @@ final class SqliteVaultRepository implements VaultRepository {
         meta: meta,
         dek: dek,
         allowQuarantine: true,
-        upgradeV1Kek: upgradeV1Kek,
+        upgradeV1Kek: upgradeV2Kek,
       );
     } finally {
-      if (upgradeV1Kek != null) {
-        VaultCryptoIsolate.zeroFill(upgradeV1Kek);
+      if (upgradeV2Kek != null) {
+        VaultCryptoIsolate.zeroFill(upgradeV2Kek);
       }
     }
   }
@@ -456,7 +476,19 @@ final class SqliteVaultRepository implements VaultRepository {
       );
     }
 
-    final hostedDek = await _secureStore.readBytes(hostedDekKey);
+    final Uint8List? hostedDek;
+    try {
+      hostedDek = await _secureStore.readBytes(hostedDekKey);
+    } catch (_) {
+      // Fail closed without deleting on read exception (`ERR-06`); next
+      // passphrase unlock reconciles `noPassphraseEnabled = false` (`DATA-007`).
+      _lockController.setNoPassphraseEnabled(false);
+      throw const DomainError(
+        code: DomainErrorCode.vaultLocked,
+        message:
+            'Hosted vault key could not be read; please unlock with passphrase.',
+      );
+    }
     if (hostedDek == null ||
         hostedDek.length != VaultCryptoIsolate.dekLengthBytes) {
       if (hostedDek != null) {
@@ -606,10 +638,53 @@ final class SqliteVaultRepository implements VaultRepository {
         }
       }
 
-      // Transparent v4.1.0 VaultMeta v1 -> v2 upgrade on passphrase unlock (`CRV-002`).
-      if (effectiveMeta.schemaVersion == VaultMeta.legacySchemaVersion &&
+      // Reconcile desynchronized noPassphraseEnabled on passphrase unlock when
+      // hosted DEK is missing or mismatched (`DATA-007`, restores `V4-D03`
+      // 300s auto-lock).
+      if (allowQuarantine && effectiveMeta.noPassphraseEnabled) {
+        Uint8List? hosted;
+        try {
+          hosted = await _secureStore.readBytes(hostedDekKey);
+        } catch (_) {
+          // Treat KeyStore/DPAPI read failure (e.g. KeyPermanentlyInvalidated)
+          // as missing/invalid so passphrase unlock never locks out (`ERR-06`,
+          // `DATA-007`).
+          hosted = null;
+        }
+        bool matches = false;
+        try {
+          matches = hosted != null &&
+              hosted.length == VaultCryptoIsolate.dekLengthBytes &&
+              VaultCryptoIsolate.constantTimeEquals(hosted, dek);
+        } finally {
+          if (hosted != null) {
+            VaultCryptoIsolate.zeroFill(hosted);
+          }
+        }
+        if (!matches) {
+          try {
+            await _secureStore.delete(hostedDekKey);
+          } catch (_) {
+            // Best-effort cleanup of stale/missing hosted key during reconcile.
+          }
+          effectiveMeta = effectiveMeta.copyWith(noPassphraseEnabled: false);
+          if (effectiveMeta.schemaVersion == VaultMeta.currentSchemaVersion) {
+            effectiveMeta =
+                await VaultMetaStore.signMetaV2(effectiveMeta, dek);
+          }
+          metaStore.writeSync(effectiveMeta);
+        }
+      }
+
+      // Transparent v4.1.0 VaultMeta v1 -> v2 upgrade (and epoch >= 2 bump so
+      // stripping v2 down to v1 fails closed with vaultMetaRollbackDetected on
+      // hosted-key unlock) strictly on authenticated passphrase unlock (`L-03`,
+      // `DATA-006`).
+      if ((effectiveMeta.schemaVersion == VaultMeta.legacySchemaVersion ||
+              effectiveMeta.metaEpoch < initialV2MetaEpoch) &&
           upgradeV1Kek != null) {
-        final int upgradedEpoch = math.max(1, secState.metaEpoch);
+        final int upgradedEpoch =
+            math.max(initialV2MetaEpoch, secState.metaEpoch);
         effectiveMeta = await VaultMetaStore.buildSignedMetaV2(
           dek: dek,
           kek: upgradeV1Kek,
@@ -624,6 +699,15 @@ final class SqliteVaultRepository implements VaultRepository {
           pendingCorruptionNotice: effectiveMeta.pendingCorruptionNotice,
         );
         metaStore.writeSync(effectiveMeta);
+        if (upgradedEpoch > secState.metaEpoch) {
+          openedDb.runInTransaction((Database raw) {
+            SchemaV3.upsertMetaEpoch(
+              raw,
+              metaEpoch: upgradedEpoch,
+              updatedAtUtc: nowUtc,
+            );
+          });
+        }
       }
 
       // One-shot v4.1.0 legacy `tz:` token migration & scrub (`CRV-001`).
@@ -738,6 +822,7 @@ final class SqliteVaultRepository implements VaultRepository {
     required String currentPassphrase,
     required String newPassphrase,
   }) async {
+    final int startEpoch = _lifecycleEpoch;
     final locations = await _storagePaths.resolve();
     final metaStore = _metaStoreFor(locations);
     final meta = metaStore.readSync();
@@ -749,25 +834,37 @@ final class SqliteVaultRepository implements VaultRepository {
     }
 
     final dek = await _verifyPassphraseAndUnwrapDek(meta, currentPassphrase);
-    EncryptedDatabase? tempDb;
     try {
+      if (_lifecycleEpoch != startEpoch) {
+        throw const DomainError(
+          code: DomainErrorCode.vaultLocked,
+          message: 'Vault state changed during passphrase update.',
+        );
+      }
       PassphrasePolicy.validate(newPassphrase);
 
-      final EncryptedDatabase targetDb;
-      if (_db != null && !_db!.isClosed) {
-        targetDb = _db!;
-      } else {
-        // Direct locked call: open bare encrypted DB without quarantine.
-        tempDb = EncryptedDatabase.openEncrypted(
-          dbPath: _dbPathFor(locations),
-          dek: dek,
-        );
-        targetDb = tempDb;
+      final int initialDbEpoch;
+      EncryptedDatabase? readDb;
+      bool ownsReadDb = false;
+      try {
+        if (_db != null && !_db!.isClosed) {
+          readDb = _db!;
+        } else {
+          // Direct locked call: open bare encrypted DB without quarantine.
+          readDb = EncryptedDatabase.openEncrypted(
+            dbPath: _dbPathFor(locations),
+            dek: dek,
+          );
+          ownsReadDb = true;
+        }
+        initialDbEpoch = SchemaV3.readSecurityState(readDb.rawDb).metaEpoch;
+      } finally {
+        if (ownsReadDb) {
+          readDb?.close();
+        }
       }
 
-      final VaultSecurityState secState =
-          SchemaV3.readSecurityState(targetDb.rawDb);
-      if (meta.metaEpoch < secState.metaEpoch) {
+      if (meta.metaEpoch < initialDbEpoch) {
         throw const DomainError(
           code: DomainErrorCode.validationError,
           message:
@@ -776,11 +873,7 @@ final class SqliteVaultRepository implements VaultRepository {
         );
       }
 
-      // Revoke hosted DEK FIRST before mutating vault_meta.json or DB (`SEAM4-003`).
-      // If this throws, old passphrase remains valid and zero half-rekey occurs.
-      await _secureStore.delete(hostedDekKey);
-
-      final int nextEpoch = math.max(meta.metaEpoch, secState.metaEpoch) + 1;
+      final int nextEpoch = math.max(meta.metaEpoch, initialDbEpoch) + 1;
       final newSalt = VaultCryptoIsolate.generateRandomBytes(
         VaultCryptoIsolate.saltLengthBytes,
       );
@@ -791,6 +884,32 @@ final class SqliteVaultRepository implements VaultRepository {
         engine: _pbkdf2Engine,
       );
       try {
+        // Guard against concurrent lock/unlock/wipe across PBKDF2 #2 (`BRG-003`).
+        if (_lifecycleEpoch != startEpoch) {
+          throw const DomainError(
+            code: DomainErrorCode.vaultLocked,
+            message: 'Vault state changed during passphrase update.',
+          );
+        }
+        final VaultMeta? freshMeta = metaStore.readSync();
+        if (freshMeta == null || freshMeta.metaEpoch != meta.metaEpoch) {
+          throw const DomainError(
+            code: DomainErrorCode.vaultLocked,
+            message: 'Vault metadata changed during passphrase update.',
+          );
+        }
+
+        // Revoke hosted DEK FIRST before mutating vault_meta.json or DB (`SEAM4-003`).
+        // If this throws, old passphrase remains valid and zero half-rekey occurs.
+        await _secureStore.delete(hostedDekKey);
+
+        if (_lifecycleEpoch != startEpoch) {
+          throw const DomainError(
+            code: DomainErrorCode.vaultLocked,
+            message: 'Vault state changed during passphrase update.',
+          );
+        }
+
         final VaultMeta updatedMeta = await VaultMetaStore.buildSignedMetaV2(
           dek: dek,
           kek: newKek,
@@ -799,26 +918,72 @@ final class SqliteVaultRepository implements VaultRepository {
           metaEpoch: nextEpoch,
           noPassphraseEnabled: false,
           migrationStage: VaultMeta.stageActive,
-          migrationPendingLegacyCleanup: meta.migrationPendingLegacyCleanup,
-          migrationMarkerId: meta.migrationMarkerId,
-          pendingCorruptionNotice: meta.pendingCorruptionNotice,
+          migrationPendingLegacyCleanup:
+              freshMeta.migrationPendingLegacyCleanup,
+          migrationMarkerId: freshMeta.migrationMarkerId,
+          pendingCorruptionNotice: freshMeta.pendingCorruptionNotice,
         );
-        metaStore.writeSync(updatedMeta);
 
-        final String nowUtc = PyMath.formatSqliteUtc(_clock());
-        targetDb.runInTransaction((Database raw) {
-          SchemaV3.upsertMetaEpoch(
-            raw,
-            metaEpoch: nextEpoch,
-            updatedAtUtc: nowUtc,
+        if (_lifecycleEpoch != startEpoch) {
+          throw const DomainError(
+            code: DomainErrorCode.vaultLocked,
+            message: 'Vault state changed during passphrase update.',
           );
-        });
-        _lockController.setNoPassphraseEnabled(false);
+        }
+
+        // Never reuse a stale `targetDb` handle captured before PBKDF2 #2.
+        EncryptedDatabase? writeDb;
+        bool ownsWriteDb = false;
+        bool metaWritten = false;
+        try {
+          if (_db != null && !_db!.isClosed) {
+            writeDb = _db!;
+          } else {
+            writeDb = EncryptedDatabase.openEncrypted(
+              dbPath: _dbPathFor(locations),
+              dek: dek,
+            );
+            ownsWriteDb = true;
+          }
+          final VaultSecurityState currentSec =
+              SchemaV3.readSecurityState(writeDb.rawDb);
+          if (freshMeta.metaEpoch < currentSec.metaEpoch) {
+            throw const DomainError(
+              code: DomainErrorCode.validationError,
+              message:
+                  'vaultMetaRollbackDetected: Vault metadata epoch is older than database state.',
+              field: 'vault_meta',
+            );
+          }
+
+          metaStore.writeSync(updatedMeta);
+          metaWritten = true;
+
+          final String nowUtc = PyMath.formatSqliteUtc(_clock());
+          writeDb.runInTransaction((Database raw) {
+            SchemaV3.upsertMetaEpoch(
+              raw,
+              metaEpoch: nextEpoch,
+              updatedAtUtc: nowUtc,
+            );
+          });
+          _lockController.setNoPassphraseEnabled(false);
+        } catch (_) {
+          if (metaWritten) {
+            try {
+              metaStore.writeSync(freshMeta);
+            } catch (_) {}
+          }
+          rethrow;
+        } finally {
+          if (ownsWriteDb) {
+            writeDb?.close();
+          }
+        }
       } finally {
         VaultCryptoIsolate.zeroFill(newKek);
       }
     } finally {
-      tempDb?.close();
       VaultCryptoIsolate.zeroFill(dek);
     }
   }
@@ -872,7 +1037,14 @@ final class SqliteVaultRepository implements VaultRepository {
     if (_activeDek != null) {
       signingDek = _activeDek;
     } else {
-      final Uint8List? hosted = await _secureStore.readBytes(hostedDekKey);
+      Uint8List? hosted;
+      try {
+        hosted = await _secureStore.readBytes(hostedDekKey);
+      } catch (_) {
+        // Still proceed to delete(hostedDekKey) and clear controller flag
+        // without corrupting vault_meta.json (`ERR-06`, `DATA-004`).
+        hosted = null;
+      }
       if (hosted != null &&
           hosted.length == VaultCryptoIsolate.dekLengthBytes) {
         signingDek = hosted;
@@ -883,16 +1055,27 @@ final class SqliteVaultRepository implements VaultRepository {
     }
 
     try {
-      // Delete ONLY the hosted DEK key (never `deleteAll()`, `SEAM4-003`).
-      await _secureStore.delete(hostedDekKey);
-
       final locations = await _storagePaths.resolve();
       final metaStore = _metaStoreFor(locations);
       final meta = metaStore.readSync();
+      // When locked and signing with OS-escrowed DEK (`ownsSigningDek`),
+      // verify `verifyMetaMac` BEFORE re-signing so a stale/corrupted hosted
+      // key can never overwrite `vault_meta.json` (`DATA-004`).
+      bool canSignMeta = true;
+      if (meta != null &&
+          meta.schemaVersion == VaultMeta.currentSchemaVersion &&
+          ownsSigningDek &&
+          signingDek != null) {
+        canSignMeta = await VaultMetaStore.verifyMetaMac(meta, signingDek);
+      }
+
+      // Delete ONLY the hosted DEK key (never `deleteAll()`, `SEAM4-003`).
+      await _secureStore.delete(hostedDekKey);
+
       if (meta != null) {
         VaultMeta updated = meta.copyWith(noPassphraseEnabled: false);
         if (updated.schemaVersion == VaultMeta.currentSchemaVersion) {
-          if (signingDek != null) {
+          if (signingDek != null && canSignMeta) {
             updated = await VaultMetaStore.signMetaV2(updated, signingDek);
             metaStore.writeSync(updated);
           }

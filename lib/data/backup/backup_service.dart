@@ -513,6 +513,7 @@ final class BackupService implements BackupRepository {
         today: today,
         fallbackCreatedAt: nowUtc,
         allowEmptyCycles: true,
+        isInternalSnapshot: true,
       );
 
       // Take a pre-restore safety snapshot before overwriting the DB (BKR-011).
@@ -591,7 +592,10 @@ final class BackupService implements BackupRepository {
     required CalendarDate today,
     required String fallbackCreatedAt,
     required bool allowEmptyCycles,
+    bool isInternalSnapshot = false,
   }) {
+    final CalendarDate maxDate =
+        isInternalSnapshot ? today.plusDays(1) : today;
     final transferable = TransferableTypedData.fromList(<Uint8List>[rawBytes]);
     return Isolate.run<_ParsedBackupBundle>(() {
       final bytesCopy = transferable.materialize().asUint8List();
@@ -694,10 +698,11 @@ final class BackupService implements BackupRepository {
               field: 'daily_records',
             );
           }
-          if (rawCycles.length > ImportBodyGate.maxImportCycles ||
-              rawPreds.length > ImportBodyGate.maxImportPredictions ||
-              (rawDaily != null &&
-                  rawDaily.length > ImportBodyGate.maxImportDailyRecords)) {
+          if (!isInternalSnapshot &&
+              (rawCycles.length > ImportBodyGate.maxImportCycles ||
+                  rawPreds.length > ImportBodyGate.maxImportPredictions ||
+                  (rawDaily != null &&
+                      rawDaily.length > ImportBodyGate.maxImportDailyRecords))) {
             throw const DomainError(
               code: DomainErrorCode.validationError,
               message: 'Snapshot exceeds maximum import row limits.',
@@ -727,27 +732,29 @@ final class BackupService implements BackupRepository {
 
         final validatedCycles = _validateImportedCycles(
           cycleMaps,
-          today: today,
+          today: maxDate,
           fallbackCreatedAt: fallbackCreatedAt,
+          allowLongLegacyNote: isInternalSnapshot,
         );
         _checkNoOverlappingCycles(validatedCycles);
 
         final validatedPreds = _validateImportedPredictions(
           predMaps,
-          today: today,
+          today: maxDate,
           fallbackCreatedAt: fallbackCreatedAt,
         );
         final validatedDaily = dailyMaps == null
             ? null
             : _validateImportedDailyRecords(
                 dailyMaps,
-                today: today,
+                today: maxDate,
                 fallbackTimestamp: fallbackCreatedAt,
               );
         final v2Extras = _validateV2ExtrasMap(
           root,
-          today: today,
+          today: maxDate,
           fallbackCreatedAt: fallbackCreatedAt,
+          isInternalSnapshot: isInternalSnapshot,
         );
 
         return _ParsedBackupBundle(
@@ -1208,6 +1215,7 @@ final class BackupService implements BackupRepository {
     List<Map<String, Object?>> rows, {
     required CalendarDate today,
     required String fallbackCreatedAt,
+    bool allowLongLegacyNote = false,
   }) {
     final out = <_ValidatedImportCycle>[];
     for (final row in rows) {
@@ -1288,7 +1296,8 @@ final class BackupService implements BackupRepository {
       if (rawNote == null) {
         note = null;
       } else if (rawNote is String) {
-        if (PyMath.unicodeCodePointLength(rawNote) > _maxCycleNoteLength) {
+        if (!allowLongLegacyNote &&
+            PyMath.unicodeCodePointLength(rawNote) > _maxCycleNoteLength) {
           throw DomainError(
             code: DomainErrorCode.invalidImport,
             message:
@@ -1803,6 +1812,7 @@ final class BackupService implements BackupRepository {
     Map<String, Object?> decoded, {
     required CalendarDate today,
     required String fallbackCreatedAt,
+    bool isInternalSnapshot = false,
   }) {
     List<WeightLog>? weightLogs;
     if (decoded.containsKey('weight_logs')) {
@@ -1814,7 +1824,8 @@ final class BackupService implements BackupRepository {
           field: 'weight_logs',
         );
       }
-      if (rawWeights.length > ImportBodyGate.maxImportWeightLogs) {
+      if (!isInternalSnapshot &&
+          rawWeights.length > ImportBodyGate.maxImportWeightLogs) {
         throw const DomainError(
           code: DomainErrorCode.validationError,
           message:
@@ -1889,7 +1900,8 @@ final class BackupService implements BackupRepository {
           field: 'cycle_signals',
         );
       }
-      if (rawSignals.length > ImportBodyGate.maxImportCycleSignals) {
+      if (!isInternalSnapshot &&
+          rawSignals.length > ImportBodyGate.maxImportCycleSignals) {
         throw const DomainError(
           code: DomainErrorCode.validationError,
           message:

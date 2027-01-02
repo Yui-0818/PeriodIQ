@@ -18,6 +18,7 @@ typedef AtomicBytesWriter = void Function(String targetPath, List<int> bytes);
 /// Zero plaintext is ever written to disk.
 final class EncryptedSnapshotStore {
   static const int maxSnapshots = 15;
+  static const int maxSnapshotFileBytes = 8 * 1024 * 1024;
   static const String filePrefix = 'pre-import-';
   static const String fileExtension = '.enc';
 
@@ -92,6 +93,13 @@ final class EncryptedSnapshotStore {
     final file = File(resolved.path);
     if (!file.existsSync()) {
       throw FileSystemException('Snapshot not found.', resolved.path);
+    }
+    final int sizeBytes = file.lengthSync();
+    if (sizeBytes > maxSnapshotFileBytes) {
+      throw FileSystemException(
+        'Snapshot file exceeds maximum size limit ($maxSnapshotFileBytes bytes).',
+        resolved.path,
+      );
     }
     final blob = file.readAsBytesSync();
     final version = VaultCryptoIsolate.peekBlobVersion(blob);
