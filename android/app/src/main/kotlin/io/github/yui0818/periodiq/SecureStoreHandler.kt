@@ -12,7 +12,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -20,12 +22,15 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.ProviderException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import javax.crypto.AEADBadTagException
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -129,6 +134,7 @@ class SecureStoreHandler(
                     result = result,
                     errorCode = "secure_store_delete_failed",
                     errorMessage = "Failed to delete secure store entry.",
+                    runEvenIfDisposed = true,
                 ) {
                     deleteEntry(key)
                     null
@@ -139,6 +145,7 @@ class SecureStoreHandler(
                     result = result,
                     errorCode = "secure_store_delete_failed",
                     errorMessage = "Failed to clear secure store.",
+                    runEvenIfDisposed = true,
                 ) {
                     deleteAllEntries()
                     null
@@ -151,7 +158,8 @@ class SecureStoreHandler(
     fun shutdown() {
         disposed = true
         channel.setMethodCallHandler(null)
-        executor.shutdownNow()
+        // AND-010: use shutdown() instead of shutdownNow() so queued wipes drain cleanly.
+        executor.shutdown()
     }
 
     private fun runOffMain(
@@ -159,6 +167,7 @@ class SecureStoreHandler(
         errorCode: String,
         errorMessage: String,
         zeroByteArrayAfterReply: Boolean = false,
+        runEvenIfDisposed: Boolean = false,
         onCleanup: (() -> Unit)? = null,
         block: () -> Any?,
     ) {
@@ -167,7 +176,7 @@ class SecureStoreHandler(
                 var value: Any? = null
                 var handedOff = false
                 try {
-                    if (disposed) {
+                    if (disposed && !runEvenIfDisposed) {
                         return@execute
                     }
                     value = block()
@@ -216,14 +225,44 @@ class SecureStoreHandler(
         if (!storeDir.exists() && !storeDir.mkdirs()) {
             throw IllegalStateException("Unable to create secure store directory.")
         }
-        val secretKey = getOrCreateSecretKey()
+        // AND-003 (ERR-06): self-heal invalidated AndroidKeyStore alias strictly on write
+        // (never on read, so DATA-007 reconciles cleanly on next passphrase unlock).
+        val aad = key.toByteArray(Charsets.UTF_8)
+        try {
+            SecureStoreSelfHeal.runWriteWithSelfHeal(
+                isRecoverableKeyError = { ex ->
+                    ex is KeyPermanentlyInvalidatedException ||
+                        ex is UserNotAuthenticatedException ||
+                        ex is InvalidKeyException ||
+                        ex is ProviderException
+                },
+                isAuthNotSatisfied = { ex -> ex is UserNotAuthenticatedException },
+                deleteAlias = { deleteKeyStoreAliasLocked() },
+                attemptWrite = { forceDisableUnlockedRequired ->
+                    sealAndWriteEntryLocked(key, plaintext, aad, forceDisableUnlockedRequired)
+                },
+            )
+        } finally {
+            aad.fill(0)
+        }
+    }
+
+    private fun sealAndWriteEntryLocked(
+        key: String,
+        plaintext: ByteArray,
+        aad: ByteArray,
+        forceDisableUnlockedRequired: Boolean,
+    ) {
+        val secretKey = if (forceDisableUnlockedRequired) {
+            generateKey(unlockedDeviceRequired = false)
+        } else {
+            getOrCreateSecretKey()
+        }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey)
-        val aad = key.toByteArray(Charsets.UTF_8)
         cipher.updateAAD(aad)
         val iv = cipher.iv
         if (iv == null || iv.size != IV_LENGTH_BYTES) {
-            aad.fill(0)
             throw IllegalStateException("Unexpected GCM IV length.")
         }
         val ciphertext = cipher.doFinal(plaintext)
@@ -246,7 +285,6 @@ class SecureStoreHandler(
             zeroAndDeleteFile(tmp)
             throw ex
         } finally {
-            aad.fill(0)
             ciphertext.fill(0)
             payload.fill(0)
         }
@@ -277,7 +315,10 @@ class SecureStoreHandler(
                     cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
                     cipher.updateAAD(aad)
                     cipher.doFinal(ciphertext)
-                } catch (_: AEADBadTagException) {
+                } catch (ex: Throwable) {
+                    if (ex !is AEADBadTagException && ex !is BadPaddingException) {
+                        throw ex
+                    }
                     // One-time v4.1.0 compatibility fallback: pre-AAD ciphertexts are
                     // decrypted once without AAD and immediately re-sealed with key-name AAD.
                     val legacyCipher = Cipher.getInstance(TRANSFORMATION)
@@ -423,6 +464,29 @@ class SecureStoreHandler(
             // Always attempt deletion even if secure overwrite fails.
         } finally {
             file.delete()
+        }
+    }
+}
+
+/**
+ * Pure-Kotlin write-only KeyStore self-heal helper (`AND-003`, `ERR-06`).
+ * Deletes the alias and retries exactly once on recoverable KeyStore failures.
+ */
+internal object SecureStoreSelfHeal {
+    fun runWriteWithSelfHeal(
+        isRecoverableKeyError: (Throwable) -> Boolean,
+        isAuthNotSatisfied: (Throwable) -> Boolean,
+        deleteAlias: () -> Unit,
+        attemptWrite: (forceDisableUnlockedRequired: Boolean) -> Unit,
+    ) {
+        try {
+            attemptWrite(false)
+        } catch (ex: Throwable) {
+            if (!isRecoverableKeyError(ex)) {
+                throw ex
+            }
+            deleteAlias()
+            attemptWrite(isAuthNotSatisfied(ex))
         }
     }
 }

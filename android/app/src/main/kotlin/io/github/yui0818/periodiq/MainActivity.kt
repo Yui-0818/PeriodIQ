@@ -65,13 +65,14 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     companion object {
         private const val TAG = "PIQ_ANDROID"
         private const val TILT_TAG = "PIQ_TILT"
-        private const val TILT_ACK_TIMEOUT_MS = 800L
+        private const val TILT_ACK_TIMEOUT_MS = TiltPortStateMachine.ACK_TIMEOUT_MS
         private const val TILT_EVAL_MIN_INTERVAL_MS = 16L
-        private const val MAX_TILT_PORT_ATTEMPTS = 2
+        private const val MAX_LEGACY_INDEX_HTML_BYTES = 2 * 1024 * 1024
         private const val ORIGIN = "https://appassets.androidplatform.net"
         private const val HOST = "appassets.androidplatform.net"
         private const val PATH_WWW = "/www/"
         private const val PATH_FAVICON = "/favicon.ico"
+        internal const val LEGACY_TOKEN_SCRIPT_PATH = LegacyBootBootstrap.SCRIPT_PATH
         private const val BRIDGE_CHANNEL = "io.github.yui0818.periodiq/bridge"
         private const val WINDOW_CHANNEL = "io.github.yui0818.periodiq/window"
         private const val JS_BRIDGE_NAME = "PIQBridge"
@@ -79,8 +80,6 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         private const val MAX_RAW_RPC_UTF8_BYTES = 32 * 1024 * 1024
         private const val MAX_UI_PREFS_BYTES = 64 * 1024
         private val ALLOWED_LOCALES = setOf("zh-CN", "en", "es")
-        private val VALID_THEME_SLUG = Regex("^[a-z0-9_-]{1,32}$")
-        private val RESERVED_THEME_SLUGS = setOf("__proto__", "constructor", "prototype")
         private val SECURITY_HEADERS = mapOf(
             "Cache-Control" to "no-store, no-cache, must-revalidate",
             "X-Content-Type-Options" to "nosniff",
@@ -150,11 +149,12 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private var currentThemeMode: String = "astral_night"
     private var currentIsDark: Boolean = true
     private var tiltHostPort: WebMessagePortCompat? = null
+    private val tiltPortFsm = TiltPortStateMachine()
     private var tiltDirectEnabled: Boolean = false
-    private var tiltPortReady: Boolean = false
-    private var tiltEvalFallbackActive: Boolean = false
-    private var tiltPortAttempts: Int = 0
     private var lastTiltEvalElapsedMs: Long = 0L
+    private var windowChannelBackInterceptSeen: Boolean = false
+    private var legacyBootTokenGate: LegacyBootTokenGate = LegacyBootTokenGate(documentStartSupported = true)
+    private var legacyBootScript: String = ""
     private val tiltDispatchPending = AtomicBoolean(false)
     @Volatile
     private var pendingTiltX: Double = 0.0
@@ -165,15 +165,14 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         emitTiltOnMain(pendingTiltX, pendingTiltY)
     }
     private val tiltAckTimeoutRunnable = Runnable {
-        if (!tiltDirectEnabled || !pageLoaded || tiltPortReady) return@Runnable
-        if (tiltPortAttempts < MAX_TILT_PORT_ATTEMPTS && isTrustedOrigin(currentPageUrl)) {
-            Log.w(TILT_TAG, "tilt_port_ack_timeout attempt=$tiltPortAttempts action=retry")
-            setupTiltMessagePort(resetAttempts = false)
-        } else {
-            Log.w(TILT_TAG, "tilt_port_ack_timeout attempts=$tiltPortAttempts action=eval_fallback")
-            closeTiltPort(notifyJs = true)
-            tiltEvalFallbackActive = true
+        val canHandshake = pageLoaded && isTrustedOrigin(currentPageUrl)
+        val action = tiltPortFsm.onAckTimeout(canHandshake)
+        if (action == TiltPortAction.START_PORT_ATTEMPT) {
+            Log.w(TILT_TAG, "tilt_port_ack_timeout attempt=${tiltPortFsm.attempts - 1} action=retry")
+        } else if (action == TiltPortAction.FALLBACK_TO_EVAL) {
+            Log.w(TILT_TAG, "tilt_port_ack_timeout attempts=${tiltPortFsm.attempts} action=eval_fallback")
         }
+        handleTiltPortAction(action)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -356,6 +355,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                         is Map<*, *> -> arg["enabled"] == true
                         else -> false
                     }
+                    windowChannelBackInterceptSeen = true
                     setBackInterceptEnabled(enabled)
                     result.success(null)
                 }
@@ -526,10 +526,16 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         })();
         """.trimIndent()
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        val docStartSupported =
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        legacyBootTokenGate = LegacyBootTokenGate(documentStartSupported = docStartSupported)
+        legacyBootScript = bootScript
+        if (docStartSupported) {
             WebViewCompat.addDocumentStartJavaScript(webView, bootScript, setOf(ORIGIN))
         } else {
-            Log.w(TAG, "document_start_script_unsupported")
+            // AND-002: API 26-29 stock WebView < 79 fallback uses a one-shot same-origin
+            // virtual script injected into index.html in shouldInterceptRequest (zero 'unsafe-inline').
+            Log.w(TAG, "document_start_script_unsupported action=legacy_virtual_token_script")
         }
 
         // SEAM3-001: Prefer origin-locked, main-frame WebMessageListener over all-frame @JavascriptInterface.
@@ -568,7 +574,26 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                         ByteArrayInputStream(ByteArray(0)),
                     )
                 }
+                if (isLegacyTokenScriptUri(url)) {
+                    val jsBody = legacyBootTokenGate.consumeScriptOrEmpty(request.isForMainFrame) {
+                        legacyBootScript
+                    }
+                    return WebResourceResponse(
+                        "text/javascript",
+                        "utf-8",
+                        200,
+                        "OK",
+                        SECURITY_HEADERS,
+                        ByteArrayInputStream(jsBody.toByteArray(Charsets.UTF_8)),
+                    )
+                }
                 if (isTrustedUri(url)) {
+                    if (legacyBootTokenGate.shouldInjectHtml() &&
+                        request.isForMainFrame &&
+                        isIndexHtmlUri(url)
+                    ) {
+                        return serveLegacyInjectedIndexHtml()
+                    }
                     val intercepted = assetLoader.shouldInterceptRequest(url)
                     if (intercepted != null) {
                         return intercepted
@@ -591,8 +616,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 navEpoch.incrementAndGet()
                 pendingRpcQueue.clear()
                 setBackInterceptEnabled(false)
-                tiltEvalFallbackActive = false
-                tiltPortAttempts = 0
+                tiltPortFsm.onPageStarted()
                 closeTiltPort(notifyJs = false)
                 currentPageUrl = url
                 pageLoaded = false
@@ -605,9 +629,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             override fun onPageFinished(view: WebView, url: String) {
                 currentPageUrl = url
                 pageLoaded = true
-                if (tiltDirectEnabled && tiltHostPort == null) {
-                    setupTiltMessagePort(resetAttempts = true)
-                }
+                handleTiltPortAction(
+                    tiltPortFsm.onPageFinished(isTrustedOrigin(currentPageUrl)),
+                )
                 lastInsets?.let { pushInsetsAndIme(it) }
                 pendingNavTarget?.let { target ->
                     pendingNavTarget = null
@@ -667,15 +691,14 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                 tiltDirectEnabled = enabled
                 tiltSensorHandler?.setDirectEnabled(enabled)
                 if (enabled) {
-                    tiltEvalFallbackActive = false
-                    if (pageLoaded && isTrustedOrigin(currentPageUrl) && (tiltHostPort == null || !tiltPortReady)) {
-                        setupTiltMessagePort(resetAttempts = true)
-                    }
+                    val canHandshake = pageLoaded && isTrustedOrigin(currentPageUrl)
+                    handleTiltPortAction(tiltPortFsm.onSetEnabled(true, canHandshake))
                 } else {
-                    tiltEvalFallbackActive = false
-                    tiltPortAttempts = 0
-                    pushTilt(0.0, 0.0)
-                    closeTiltPort(notifyJs = true)
+                    // AND-005: emit (0.0, 0.0) recenter BEFORE clearing evalFallbackActive.
+                    tiltPortFsm.disable(
+                        emitZero = { pushTilt(0.0, 0.0) },
+                        closePort = { closeTiltPort(notifyJs = true) },
+                    )
                 }
                 result.success(null)
             }
@@ -781,18 +804,10 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             return
         }
 
-        syncHostStateFromRpc(parsed)
-
         val method = parsed.optString("method", "").trim()
         if (method == "window.syncTiltPort") {
-            if (tiltDirectEnabled &&
-                pageLoaded &&
-                isTrustedOrigin(activeUrl) &&
-                (tiltHostPort == null || !tiltPortReady)
-            ) {
-                tiltEvalFallbackActive = false
-                setupTiltMessagePort(resetAttempts = true)
-            }
+            val canHandshake = pageLoaded && isTrustedOrigin(activeUrl)
+            handleTiltPortAction(tiltPortFsm.onSyncRequested(canHandshake))
             if (reqId.isNotEmpty()) {
                 val resJson = JSONObject()
                     .put("id", reqId)
@@ -801,8 +816,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                         "result",
                         JSONObject()
                             .put("enabled", tiltDirectEnabled)
-                            .put("ready", tiltPortReady)
-                            .put("fallback", tiltEvalFallbackActive),
+                            .put("ready", tiltPortFsm.portReady)
+                            .put("fallback", tiltPortFsm.evalFallbackActive),
                     )
                     .toString()
                 deliverJsBridgeCallback("__onNativeResponse", resJson, "response")
@@ -824,40 +839,55 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             return
         }
 
-        invokeDispatchJson(rawJson, reqId.takeIf { it.isNotEmpty() }, capturedEpoch)
+        invokeDispatchJson(rawJson, reqId.takeIf { it.isNotEmpty() }, capturedEpoch, method)
     }
 
-    private fun syncHostStateFromRpc(parsed: JSONObject) {
-        val method = parsed.optString("method", "").trim()
-        val params = parsed.optJSONObject("params") ?: return
-        when (method) {
-            "prefs.setUi" -> {
-                val rawTheme = params.optString("themeId", "")
-                    .ifEmpty { params.optString("themeMode", "") }
-                if (rawTheme.isNotEmpty()) {
-                    currentThemeMode = normalizeThemeId(rawTheme) ?: currentThemeMode
-                    val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                        Configuration.UI_MODE_NIGHT_YES
-                    currentIsDark = resolveDarkTheme(currentThemeMode, systemDark)
-                    applyHostThemeSurface(currentIsDark)
-                }
+    private fun applyHostStateFromValidatedResponse(method: String, responseJson: String) {
+        if (method != "prefs.setUi" &&
+            method != "window.setDarkAppearance" &&
+            method != "window.setBackInterceptEnabled"
+        ) {
+            return
+        }
+        val resp = runCatching { JSONObject(responseJson) }.getOrNull() ?: return
+        val ok = resp.opt("ok") as? Boolean ?: false
+        val resultObj = resp.optJSONObject("result")
+        val mutation = HostChromeSyncHelper.resolveValidatedMutation(
+            method = method,
+            ok = ok,
+            rawThemeId = resultObj?.opt("themeId") as? String,
+            rawIsDark = resultObj?.opt("isDark") as? Boolean,
+            rawBackInterceptEnabled = resultObj?.opt("enabled") as? Boolean,
+            windowChannelHandledBackIntercept = windowChannelBackInterceptSeen,
+        )
+        when (mutation) {
+            is HostChromeMutation.ThemeId -> {
+                currentThemeMode = mutation.themeId
+                val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+                currentIsDark = resolveDarkTheme(currentThemeMode, systemDark)
+                applyHostThemeSurface(currentIsDark)
             }
-            "window.setDarkAppearance" -> {
-                if (params.has("isDark")) {
-                    val isDark = params.optBoolean("isDark", currentIsDark)
-                    currentIsDark = isDark
-                    applyHostThemeSurface(isDark)
-                }
+            is HostChromeMutation.DarkAppearance -> {
+                currentIsDark = mutation.isDark
+                applyHostThemeSurface(mutation.isDark)
             }
-            "window.setBackInterceptEnabled" -> {
-                if (params.has("enabled")) {
-                    setBackInterceptEnabled(params.optBoolean("enabled", false))
-                }
+            is HostChromeMutation.BackIntercept -> {
+                setBackInterceptEnabled(mutation.enabled)
             }
+            HostChromeMutation.None -> Unit
         }
     }
 
-    private fun invokeDispatchJson(rawJson: String, reqId: String?, capturedEpoch: Long) {
+    private fun invokeDispatchJson(
+        rawJson: String,
+        reqId: String?,
+        capturedEpoch: Long,
+        methodOverride: String? = null,
+    ) {
+        val method = methodOverride ?: runCatching {
+            JSONObject(rawJson).optString("method", "").trim()
+        }.getOrDefault("")
         val channel = bridgeChannel
         if (channel == null) {
             if (!reqId.isNullOrEmpty() && capturedEpoch == navEpoch.get()) {
@@ -874,6 +904,8 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                         return
                     }
                     if (res is String && ::webView.isInitialized) {
+                        // CI-003: mutate host chrome/back-intercept ONLY after Dart validates and returns ok:true.
+                        applyHostStateFromValidatedResponse(method, res)
                         deliverJsBridgeCallback("__onNativeResponse", res, "response")
                     }
                 }
@@ -923,21 +955,25 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
-    private fun setupTiltMessagePort(resetAttempts: Boolean = true) {
+    private fun handleTiltPortAction(action: TiltPortAction) {
+        when (action) {
+            TiltPortAction.START_PORT_ATTEMPT -> startTiltMessagePortAttempt()
+            TiltPortAction.FALLBACK_TO_EVAL -> closeTiltPort(notifyJs = true)
+            TiltPortAction.NONE -> Unit
+        }
+    }
+
+    private fun startTiltMessagePortAttempt() {
         closeTiltPort(notifyJs = false)
         if (!::webView.isInitialized || !isTrustedOrigin(currentPageUrl)) return
-        if (resetAttempts) {
-            tiltPortAttempts = 0
-        }
         val canUseChannel =
             WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL) &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
         if (!canUseChannel) {
-            tiltEvalFallbackActive = true
+            tiltPortFsm.onChannelUnsupported()
             Log.w(TILT_TAG, "web_message_channel_unsupported action=eval_fallback")
             return
         }
-        tiltPortAttempts += 1
         runCatching {
             val ports = WebViewCompat.createWebMessageChannel(webView)
             if (ports.size < 2) {
@@ -945,7 +981,6 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             }
             val hostPort = ports[0]
             tiltHostPort = hostPort
-            tiltPortReady = false
             hostPort.setWebMessageCallback(
                 mainHandler,
                 object : WebMessagePortCompat.WebMessageCallbackCompat() {
@@ -956,9 +991,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
                         if (hostPort !== tiltHostPort) return
                         if (message?.data == "piq:tilt-ack") {
                             mainHandler.removeCallbacks(tiltAckTimeoutRunnable)
-                            tiltPortReady = true
-                            tiltEvalFallbackActive = false
-                            tiltPortAttempts = 0
+                            tiltPortFsm.onAckReceived()
                             Log.i(TILT_TAG, "tilt_port_ack ready=true")
                         }
                     }
@@ -971,11 +1004,11 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
             )
             mainHandler.removeCallbacks(tiltAckTimeoutRunnable)
             mainHandler.postDelayed(tiltAckTimeoutRunnable, TILT_ACK_TIMEOUT_MS)
-            Log.i(TILT_TAG, "tilt_port_sent attempt=$tiltPortAttempts")
+            Log.i(TILT_TAG, "tilt_port_sent attempt=${tiltPortFsm.attempts}")
         }.onFailure { err ->
             Log.w(TILT_TAG, "tilt_port_setup_failed err=${err.message} action=eval_fallback")
+            tiltPortFsm.onSetupOrPostFailed()
             closeTiltPort(notifyJs = true)
-            tiltEvalFallbackActive = true
         }
     }
 
@@ -983,7 +1016,6 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         mainHandler.removeCallbacks(tiltAckTimeoutRunnable)
         val port = tiltHostPort
         tiltHostPort = null
-        tiltPortReady = false
         if (port != null) {
             runCatching { port.close() }
         }
@@ -1018,17 +1050,17 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     private fun emitTiltOnMain(x: Double, y: Double) {
         if (!::webView.isInitialized || !pageLoaded) return
         val port = tiltHostPort
-        if (port != null && !tiltEvalFallbackActive) {
+        if (port != null && !tiltPortFsm.evalFallbackActive) {
             val msg = String.format(Locale.US, "%.3f,%.3f", x, y)
             val result = runCatching { port.postMessage(WebMessageCompat(msg)) }
             if (result.isSuccess) {
                 return
             }
             Log.w(TILT_TAG, "tilt_port_post_failed err=${result.exceptionOrNull()?.message} action=eval_fallback")
+            tiltPortFsm.onSetupOrPostFailed()
             closeTiltPort(notifyJs = true)
-            tiltEvalFallbackActive = true
         }
-        if (!tiltEvalFallbackActive) return
+        if (!tiltPortFsm.evalFallbackActive) return
         val isZeroReset = (x == 0.0 && y == 0.0)
         val nowMs = android.os.SystemClock.elapsedRealtime()
         if (!isZeroReset && lastTiltEvalElapsedMs > 0L && nowMs - lastTiltEvalElapsedMs < TILT_EVAL_MIN_INTERVAL_MS) {
@@ -1107,13 +1139,7 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         return out.toByteArray()
     }
 
-    private fun normalizeThemeId(raw: String): String? = when (raw) {
-        "dark" -> "astral_night"
-        "light" -> "astral_day"
-        else -> {
-            if (raw !in RESERVED_THEME_SLUGS && VALID_THEME_SLUG.matches(raw)) raw else null
-        }
-    }
+    private fun normalizeThemeId(raw: String): String? = HostChromeSyncHelper.normalizeThemeId(raw)
 
     private fun resolveDarkTheme(themeId: String, systemDark: Boolean): Boolean = when (themeId) {
         "astral_day" -> false
@@ -1165,6 +1191,52 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
     private fun isFaviconUri(uri: Uri): Boolean {
         return isTrustedOriginUri(uri) && uri.path == PATH_FAVICON
+    }
+
+    private fun isLegacyTokenScriptUri(uri: Uri): Boolean {
+        return isTrustedOriginUri(uri) && uri.path == LEGACY_TOKEN_SCRIPT_PATH
+    }
+
+    private fun isIndexHtmlUri(uri: Uri): Boolean {
+        return isTrustedOriginUri(uri) && (uri.path == "${PATH_WWW}index.html" || uri.path == PATH_WWW)
+    }
+
+    private fun serveLegacyInjectedIndexHtml(): WebResourceResponse {
+        val assetPath = "flutter_assets/web_frontend/index.html"
+        return try {
+            val rawBytes = assets.open(assetPath).use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    if (n == 0) continue
+                    total += n
+                    if (total > MAX_LEGACY_INDEX_HTML_BYTES) {
+                        return textResponse(500, "Internal Error", "")
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+            legacyBootTokenGate.armForPageLoad()
+            val injected = LegacyBootBootstrap.injectIntoIndexHtml(String(rawBytes, Charsets.UTF_8))
+            WebResourceResponse(
+                "text/html",
+                "utf-8",
+                200,
+                "OK",
+                SECURITY_HEADERS,
+                ByteArrayInputStream(injected.toByteArray(Charsets.UTF_8)),
+            )
+        } catch (_: FileNotFoundException) {
+            Log.w(TAG, "asset_404=$assetPath")
+            textResponse(404, "Not Found", "")
+        } catch (ex: IOException) {
+            Log.e(TAG, "asset_500=$assetPath err=${ex.message}")
+            textResponse(500, "Internal Error", "")
+        }
     }
 
     private fun isTrustedUri(uri: Uri): Boolean {
@@ -1227,10 +1299,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         if (::privacyCurtainView.isInitialized) {
             privacyCurtainView.visibility = View.GONE
         }
-        if (tiltDirectEnabled && pageLoaded && isTrustedOrigin(currentPageUrl) && (tiltHostPort == null || !tiltPortReady)) {
-            tiltEvalFallbackActive = false
-            setupTiltMessagePort(resetAttempts = true)
-        }
+        handleTiltPortAction(
+            tiltPortFsm.onSyncRequested(pageLoaded && isTrustedOrigin(currentPageUrl)),
+        )
         tiltSensorHandler?.onHostStart()
     }
 
@@ -1244,8 +1315,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
     }
 
     override fun onPause() {
-        // AND-001: show monochrome privacy curtain synchronously on pause (and FLAG_SECURE on API 26–32).
-        if (!isChangingConfigurations && !isFinishing) {
+        // AND-001 / AND-007: show monochrome privacy curtain synchronously on pause
+        // (and FLAG_SECURE on API 26–32), including Back-exit (isFinishing == true).
+        if (!isChangingConfigurations) {
             if (::privacyCurtainView.isInitialized) {
                 privacyCurtainView.setBackgroundColor(if (currentIsDark) Color.BLACK else Color.WHITE)
                 privacyCurtainView.visibility = View.VISIBLE
@@ -1268,9 +1340,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         }
         tiltSensorHandler?.onHostStop()
         pushTilt(0.0, 0.0)
-        tiltEvalFallbackActive = false
-        tiltPortAttempts = 0
         closeTiltPort(notifyJs = true)
+        // Preserve EVAL_FALLBACK across onStop()/onResume() once fallen back for this page.
+        tiltPortFsm.onHostStop()
         if (::webView.isInitialized) {
             webView.pauseTimers()
             webView.onPause()
@@ -1291,20 +1363,27 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // AND-008: re-sync display refresh rate, rootView insets (NEVER webView per L-12), and bar contrast.
+        requestHighRefreshRate()
+        if (::rootView.isInitialized) {
+            ViewCompat.requestApplyInsets(rootView)
+        }
         val nightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
         if (nightMode != lastNightMode) {
             lastNightMode = nightMode
             val dark = nightMode == Configuration.UI_MODE_NIGHT_YES
             if (currentThemeMode == "system") {
                 currentIsDark = dark
-                applyHostThemeSurface(dark)
             }
+            applyHostThemeSurface(currentIsDark)
             if (::webView.isInitialized && pageLoaded) {
                 webView.evaluateJavascript(
                     "document.dispatchEvent(new CustomEvent('piq-system-theme',{detail:{dark:$dark}}));",
                     null,
                 )
             }
+        } else {
+            applyHostThemeSurface(currentIsDark)
         }
     }
 
@@ -1328,9 +1407,9 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         mainHandler.removeCallbacksAndMessages(null)
         tiltDispatchPending.set(false)
         tiltDirectEnabled = false
-        tiltEvalFallbackActive = false
-        tiltPortAttempts = 0
-        closeTiltPort(notifyJs = false)
+        legacyBootTokenGate.clear()
+        legacyBootScript = ""
+        tiltPortFsm.disable(emitZero = {}, closePort = { closeTiltPort(notifyJs = false) })
         pendingRpcQueue.clear()
         bridgeReady = false
         pageLoaded = false
@@ -1371,5 +1450,234 @@ class MainActivity : ComponentActivity(), MethodChannel.MethodCallHandler {
         flutterEngine?.destroy()
         flutterEngine = null
         super.onDestroy()
+    }
+}
+
+internal enum class TiltPortState {
+    IDLE,
+    HANDSHAKING,
+    PORT_READY,
+    EVAL_FALLBACK,
+}
+
+internal enum class TiltPortAction {
+    NONE,
+    START_PORT_ATTEMPT,
+    FALLBACK_TO_EVAL,
+}
+
+/**
+ * Pure-Kotlin state machine for Android tilt `WebMessagePort` handshake (`AND-001`, `AND-005`).
+ * Zero Android framework imports so it is directly testable on the JVM.
+ */
+internal class TiltPortStateMachine(
+    private val maxAttempts: Int = MAX_PORT_ATTEMPTS,
+) {
+    companion object {
+        const val ACK_TIMEOUT_MS = 800L
+        const val MAX_PORT_ATTEMPTS = 2
+    }
+
+    var state: TiltPortState = TiltPortState.IDLE
+        private set
+    var attempts: Int = 0
+        private set
+    var enabled: Boolean = false
+        private set
+
+    val portReady: Boolean
+        get() = state == TiltPortState.PORT_READY
+    val evalFallbackActive: Boolean
+        get() = state == TiltPortState.EVAL_FALLBACK
+
+    fun onPageStarted() {
+        state = TiltPortState.IDLE
+        attempts = 0
+    }
+
+    fun onPageFinished(canHandshake: Boolean): TiltPortAction =
+        onSyncRequested(canHandshake)
+
+    fun onSetEnabled(newEnabled: Boolean, canHandshake: Boolean): TiltPortAction {
+        enabled = newEnabled
+        if (!newEnabled) {
+            return TiltPortAction.NONE
+        }
+        return onSyncRequested(canHandshake)
+    }
+
+    /**
+     * Disables tilt and guarantees [emitZero] executes BEFORE [state] leaves
+     * [TiltPortState.EVAL_FALLBACK] so eval-fallback sky recentering is never dropped.
+     */
+    fun disable(emitZero: () -> Unit, closePort: () -> Unit) {
+        enabled = false
+        if (state != TiltPortState.IDLE) {
+            emitZero()
+        }
+        state = TiltPortState.IDLE
+        attempts = 0
+        closePort()
+    }
+
+    fun onSyncRequested(canHandshake: Boolean): TiltPortAction {
+        if (!enabled || !canHandshake) return TiltPortAction.NONE
+        return when (state) {
+            TiltPortState.PORT_READY,
+            TiltPortState.EVAL_FALLBACK,
+            TiltPortState.HANDSHAKING,
+            -> TiltPortAction.NONE
+            TiltPortState.IDLE -> {
+                attempts = 1
+                state = TiltPortState.HANDSHAKING
+                TiltPortAction.START_PORT_ATTEMPT
+            }
+        }
+    }
+
+    fun onAckTimeout(canHandshake: Boolean): TiltPortAction {
+        if (!enabled || !canHandshake || state != TiltPortState.HANDSHAKING) {
+            return TiltPortAction.NONE
+        }
+        return if (attempts < maxAttempts) {
+            attempts += 1
+            TiltPortAction.START_PORT_ATTEMPT
+        } else {
+            state = TiltPortState.EVAL_FALLBACK
+            TiltPortAction.FALLBACK_TO_EVAL
+        }
+    }
+
+    fun onAckReceived() {
+        state = TiltPortState.PORT_READY
+        attempts = 0
+    }
+
+    fun onChannelUnsupported(): TiltPortAction {
+        state = TiltPortState.EVAL_FALLBACK
+        return TiltPortAction.FALLBACK_TO_EVAL
+    }
+
+    fun onSetupOrPostFailed(): TiltPortAction {
+        state = TiltPortState.EVAL_FALLBACK
+        return TiltPortAction.FALLBACK_TO_EVAL
+    }
+
+    fun onHostStop() {
+        if (state == TiltPortState.EVAL_FALLBACK) {
+            return
+        }
+        state = TiltPortState.IDLE
+        attempts = 0
+    }
+}
+
+/**
+ * Pure-Kotlin helper for API 26-29 stock WebView `< 79` virtual token script injection (`AND-002`).
+ */
+internal object LegacyBootBootstrap {
+    const val SCRIPT_PATH = "/assets/piq-bridge-token.js"
+    const val SCRIPT_TAG = "<script src=\"$SCRIPT_PATH\"></script>"
+
+    private val BOOT_SCRIPT_REGEX = Regex(
+        """<script\b[^>]*\bsrc\s*=\s*["'](?:\./)?js/core/boot\.js["'][^>]*>\s*</script>""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val BRIDGE_SCRIPT_REGEX = Regex(
+        """<script\b[^>]*\bsrc\s*=\s*["'](?:\./)?js/(?:core/)?bridge\.js["'][^>]*>\s*</script>""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun injectIntoIndexHtml(html: String): String {
+        if (html.contains(SCRIPT_PATH)) return html
+        val bridgeMatch = BRIDGE_SCRIPT_REGEX.find(html)
+        val bootMatch = BOOT_SCRIPT_REGEX.find(html)
+        // Prefer before boot.js so both __piqBootPrefs and __piqBridgeToken exist
+        // before boot.js and js/core/bridge.js execute; fall back to before bridge.js.
+        val target = bootMatch ?: bridgeMatch ?: return html
+        return html.substring(0, target.range.first) +
+            SCRIPT_TAG + "\n" +
+            html.substring(target.range.first)
+    }
+}
+
+/**
+ * One-shot per-page-load token gate for the legacy virtual bootstrap script (`AND-002`).
+ */
+internal class LegacyBootTokenGate(
+    val documentStartSupported: Boolean,
+) {
+    private val armed = AtomicBoolean(false)
+
+    fun shouldInjectHtml(): Boolean = !documentStartSupported
+
+    fun armForPageLoad() {
+        if (!documentStartSupported) {
+            armed.set(true)
+        }
+    }
+
+    fun consumeScriptOrEmpty(isMainFrame: Boolean, scriptProvider: () -> String): String {
+        if (documentStartSupported || isMainFrame) {
+            return ""
+        }
+        return if (armed.compareAndSet(true, false)) scriptProvider() else ""
+    }
+
+    fun clear() {
+        armed.set(false)
+    }
+}
+
+internal sealed class HostChromeMutation {
+    data object None : HostChromeMutation()
+    data class ThemeId(val themeId: String) : HostChromeMutation()
+    data class DarkAppearance(val isDark: Boolean) : HostChromeMutation()
+    data class BackIntercept(val enabled: Boolean) : HostChromeMutation()
+}
+
+/**
+ * Pure-Kotlin gate ensuring Android host chrome/back-intercept mutations only fire
+ * after Dart validates the RPC and responds with `ok: true` (`CI-003`).
+ */
+internal object HostChromeSyncHelper {
+    private val VALID_THEME_SLUG = Regex("^[a-z0-9_-]{1,32}$")
+    private val RESERVED_THEME_SLUGS = setOf("__proto__", "constructor", "prototype")
+
+    fun normalizeThemeId(raw: String): String? = when (raw) {
+        "dark" -> "astral_night"
+        "light" -> "astral_day"
+        else -> {
+            if (raw !in RESERVED_THEME_SLUGS && VALID_THEME_SLUG.matches(raw)) raw else null
+        }
+    }
+
+    fun resolveValidatedMutation(
+        method: String,
+        ok: Boolean,
+        rawThemeId: String?,
+        rawIsDark: Boolean?,
+        rawBackInterceptEnabled: Boolean?,
+        windowChannelHandledBackIntercept: Boolean,
+    ): HostChromeMutation {
+        if (!ok) return HostChromeMutation.None
+        return when (method) {
+            "prefs.setUi" -> {
+                val normalized = rawThemeId?.let(::normalizeThemeId) ?: return HostChromeMutation.None
+                HostChromeMutation.ThemeId(normalized)
+            }
+            "window.setDarkAppearance" -> {
+                if (rawIsDark == null) HostChromeMutation.None
+                else HostChromeMutation.DarkAppearance(rawIsDark)
+            }
+            "window.setBackInterceptEnabled" -> {
+                if (windowChannelHandledBackIntercept || rawBackInterceptEnabled == null) {
+                    HostChromeMutation.None
+                } else {
+                    HostChromeMutation.BackIntercept(rawBackInterceptEnabled)
+                }
+            }
+            else -> HostChromeMutation.None
+        }
     }
 }

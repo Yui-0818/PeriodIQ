@@ -21,7 +21,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -108,7 +107,7 @@ class FileIoHandler(
             "saveExportFile" -> handleSaveExportFile(call, result)
             "shareExportFile" -> handleShareExportFile(call, result)
             "clearShareCache" -> {
-                val scheduled = runBackground {
+                val scheduled = runBackground(runEvenIfDisposed = true) {
                     clearShareCacheSync()
                     postResult { result.success(null) }
                 }
@@ -129,7 +128,8 @@ class FileIoHandler(
             current
         }
         dangling?.result?.success(mapOf("status" to "cancelled"))
-        executor.shutdownNow()
+        // AND-010: drain queued share-cache wipes instead of aborting via shutdownNow().
+        executor.shutdown()
     }
 
     private fun handleActivityResult(resultCode: Int, data: Intent?, expectPick: Boolean) {
@@ -337,7 +337,8 @@ class FileIoHandler(
                             ),
                         )
                     } catch (ex: Exception) {
-                        clearShareCacheSync()
+                        // AND-010: never run synchronous random-access overwrite on Main thread.
+                        runBackground(runEvenIfDisposed = true) { clearShareCacheSync() }
                         result.success(
                             mapOf(
                                 "status" to "failed",
@@ -382,44 +383,51 @@ class FileIoHandler(
                     return@runBackground
                 }
 
-                val out = ByteArrayOutputStream()
+                val out = ZeroingByteBuffer()
                 var totalRead = 0L
-                val stream = appContext.contentResolver.openInputStream(uri)
-                    ?: throw IllegalStateException("Unable to open selected document.")
-                stream.use { input ->
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        if (n == 0) continue
-                        totalRead += n.toLong()
-                        if (totalRead > request.maxBytes.toLong()) {
-                            postResult {
-                                request.result.success(
-                                    mapOf(
-                                        "status" to "tooLarge",
-                                        "sizeBytes" to totalRead,
-                                    ),
-                                )
+                val payload: ByteArray
+                try {
+                    val stream = appContext.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Unable to open selected document.")
+                    stream.use { input ->
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            totalRead += n.toLong()
+                            if (totalRead > request.maxBytes.toLong()) {
+                                postResult {
+                                    request.result.success(
+                                        mapOf(
+                                            "status" to "tooLarge",
+                                            "sizeBytes" to totalRead,
+                                        ),
+                                    )
+                                }
+                                return@runBackground
                             }
-                            return@runBackground
+                            out.write(buffer, 0, n)
                         }
-                        out.write(buffer, 0, n)
                     }
+                    payload = out.toByteArray()
+                } finally {
+                    out.wipe()
                 }
-
-                val payload = out.toByteArray()
                 val fileName = meta.first?.takeIf { it.isNotBlank() }
                     ?: "backup.${request.format}"
-                postResult {
+                // AND-010: guarantee payload.fill(0) runs even if Activity destroys before Main post executes.
+                mainHandler.post {
                     try {
-                        request.result.success(
-                            mapOf(
-                                "status" to "ok",
-                                "fileName" to fileName,
-                                "sizeBytes" to payload.size.toLong(),
-                                "bytes" to payload,
-                            ),
-                        )
+                        if (!disposed) {
+                            request.result.success(
+                                mapOf(
+                                    "status" to "ok",
+                                    "fileName" to fileName,
+                                    "sizeBytes" to payload.size.toLong(),
+                                    "bytes" to payload,
+                                ),
+                            )
+                        }
                     } finally {
                         payload.fill(0)
                     }
@@ -573,8 +581,8 @@ class FileIoHandler(
         }
     }
 
-    private fun runBackground(task: () -> Unit): Boolean {
-        if (disposed || executor.isShutdown) {
+    private fun runBackground(runEvenIfDisposed: Boolean = false, task: () -> Unit): Boolean {
+        if ((disposed && !runEvenIfDisposed) || executor.isShutdown) {
             return false
         }
         return try {
@@ -591,5 +599,40 @@ class FileIoHandler(
                 action()
             }
         }
+    }
+}
+
+/**
+ * Pure-Kotlin growable byte buffer that zeroes superseded backing arrays on
+ * growth and zeroes active storage on [wipe] (`AND-010`).
+ */
+internal class ZeroingByteBuffer(initialCapacity: Int = 16 * 1024) {
+    private var buf: ByteArray = ByteArray(maxOf(initialCapacity, 64))
+    private var count: Int = 0
+
+    fun write(src: ByteArray, offset: Int, length: Int) {
+        if (length <= 0) return
+        ensureCapacity(count + length)
+        src.copyInto(buf, destinationOffset = count, startIndex = offset, endIndex = offset + length)
+        count += length
+    }
+
+    fun toByteArray(): ByteArray = buf.copyOfRange(0, count)
+
+    internal fun backingArrayForTest(): ByteArray = buf
+
+    fun wipe() {
+        buf.fill(0)
+        count = 0
+    }
+
+    private fun ensureCapacity(minCapacity: Int) {
+        if (minCapacity <= buf.size) return
+        var newCap = buf.size * 2
+        if (newCap < minCapacity) newCap = minCapacity
+        val next = ByteArray(newCap)
+        buf.copyInto(next, destinationOffset = 0, startIndex = 0, endIndex = count)
+        buf.fill(0)
+        buf = next
     }
 }

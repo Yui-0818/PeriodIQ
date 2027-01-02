@@ -333,4 +333,28 @@ class TiltSensorMathTest {
             assertFalse(selector.recordRawSample(tier, valid = false))
         }
     }
+
+    @Test
+    fun shortRotationVectorAndAccelArraysRejectedWithoutCrashAndTriggerFallback() {
+        assertFalse(TiltSensorMath.isValidRotationVector(null))
+        assertFalse(TiltSensorMath.isValidRotationVector(FloatArray(0)))
+        assertFalse(TiltSensorMath.isValidRotationVector(FloatArray(1)))
+        assertFalse(TiltSensorMath.isValidRotationVector(FloatArray(2)))
+        assertTrue(TiltSensorMath.isValidRotationVector(floatArrayOf(0f, 0f, 0f)))
+        assertTrue(TiltSensorMath.isValidRotationVector(floatArrayOf(0f, 0f, 0f, 1f)))
+
+        assertFalse(TiltSensorMath.isValidAccel(null))
+        assertFalse(TiltSensorMath.isValidAccel(FloatArray(0)))
+        assertFalse(TiltSensorMath.isValidAccel(FloatArray(2)))
+
+        val selector = TiltSensorTierSelector(maxConsecutiveInvalid = 6)
+        val tier = TiltSensorMath.SENSOR_TYPE_GAME_ROTATION_VECTOR
+        selector.onTierRegistered(tier, 1_000L)
+        repeat(5) {
+            val valid = TiltSensorMath.isValidRotationVector(FloatArray(2))
+            assertFalse(selector.recordRawSample(tier, valid = valid))
+        }
+        val finalValid = TiltSensorMath.isValidRotationVector(FloatArray(1))
+        assertTrue(selector.recordRawSample(tier, valid = finalValid))
+    }
 }

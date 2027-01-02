@@ -65,6 +65,9 @@ object TiltSensorMath {
         SENSOR_TYPE_ACCELEROMETER,
     )
 
+    fun isValidRotationVector(values: FloatArray?): Boolean =
+        values != null && values.size >= 3
+
     fun isValidQuaternion(q: FloatArray): Boolean {
         if (q.size < 4) return false
         for (i in 0..3) {
@@ -74,8 +77,8 @@ object TiltSensorMath {
         return normSq.isFinite() && normSq >= 1e-6f
     }
 
-    fun isValidAccel(values: FloatArray): Boolean {
-        if (values.size < 3) return false
+    fun isValidAccel(values: FloatArray?): Boolean {
+        if (values == null || values.size < 3) return false
         for (i in 0..2) {
             if (!values[i].isFinite()) return false
         }
@@ -552,7 +555,8 @@ class TiltSensorHandler(
     private var activeSensor: Sensor? = null
     private var listeningRequested: Boolean = false
     private var directEnabled: Boolean = false
-    private var hostForeground: Boolean = true
+    // AND-006: default false until onHostStart() runs in Activity onResume().
+    private var hostForeground: Boolean = false
     private var listenerRegistered: Boolean = false
     private var firstValidLogged: Boolean = false
 
@@ -683,12 +687,18 @@ class TiltSensorHandler(
             Sensor.TYPE_GAME_ROTATION_VECTOR,
             Sensor.TYPE_ROTATION_VECTOR,
             -> {
-                SensorManager.getQuaternionFromVector(quatScratch, event.values)
-                rawValid = TiltSensorMath.isValidQuaternion(quatScratch)
-                emitted = if (rawValid) {
-                    filterEngine.processQuaternion(quatScratch, event.timestamp, rotation, nowMs, outScratch)
+                val values = event.values
+                if (TiltSensorMath.isValidRotationVector(values)) {
+                    SensorManager.getQuaternionFromVector(quatScratch, values)
+                    rawValid = TiltSensorMath.isValidQuaternion(quatScratch)
+                    emitted = if (rawValid) {
+                        filterEngine.processQuaternion(quatScratch, event.timestamp, rotation, nowMs, outScratch)
+                    } else {
+                        false
+                    }
                 } else {
-                    false
+                    rawValid = false
+                    emitted = false
                 }
             }
             Sensor.TYPE_ACCELEROMETER -> {
@@ -782,7 +792,8 @@ class TiltSensorHandler(
             firstValidLogged = false
             tierSelector.onTierRegistered(nextTier, SystemClock.elapsedRealtime())
             val registered = try {
-                mgr.registerListener(this, candidate, SAMPLING_PERIOD_US, 0)
+                // AND-006: explicitly bind mainHandler so single-thread state ownership is guaranteed.
+                mgr.registerListener(this, candidate, SAMPLING_PERIOD_US, 0, mainHandler)
             } catch (_: Throwable) {
                 false
             }
