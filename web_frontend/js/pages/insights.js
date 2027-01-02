@@ -137,6 +137,17 @@ function boot_ins(core, PG) {
   const isMob =
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
     !document.body.classList.contains('piq-shell');
+  const isAuthed = () =>
+    !(core.api && core.api.auth && typeof core.api.auth.state === 'function' && !core.api.auth.state().authed);
+  const wipeRoll = el => {
+    if (!el) return;
+    if (typeof core.clearRoll === 'function') core.clearRoll(el);
+    else if (core._data && typeof core._data.clearRoll === 'function') core._data.clearRoll(el);
+    else {
+      el.textContent = '';
+      delete el._h;
+    }
+  };
   if (isMob) {
     py = 0.5;
     spy = 0.5;
@@ -199,19 +210,29 @@ function boot_ins(core, PG) {
       ok = a => (Array.isArray(a) ? a.filter(fin) : []),
       iv = ok(S.iv),
       st = ok(S.starts),
-      validIntervals = Array.isArray(S.validIntervals) ? S.validIntervals : [],
+      validIntervals = Array.isArray(S.validIntervals)
+        ? S.validIntervals
+            .filter(v => v && fin(v.start) && fin(v.len))
+            .map(v => (fin(v.end) ? v : { ...v, end: v.start + v.len }))
+        : [],
       tot = Math.max(0, nz(S.total) ?? st.length),
       cn = Math.max(0, nz(S.complete) ?? iv.length),
       has = cn > 0,
       mn = iv.length ? Math.min(...iv) : null,
       mx = iv.length ? Math.max(...iv) : null;
+    if (!validIntervals.length && iv.length && st.length > iv.length) {
+      for (let i = 1; i < st.length; i++) {
+        const len = st[i] - st[i - 1];
+        if (len >= 7 && len <= 90) validIntervals.push({ start: st[i - 1], end: st[i], len });
+      }
+    }
     return {
       iv,
       validIntervals,
       starts: st,
       total: tot,
       complete: cn,
-      ni: Math.min(iv.length, Math.max(0, st.length - 1)),
+      ni: validIntervals.length,
       avg: has ? nz(S.avg) ?? (iv.length ? Math.round(iv.reduce((a, b) => a + b, 0) / iv.length) : null) : null,
       avgPer: tot ? nz(S.avgPer) : null,
       shortest: has ? nz(S.shortest) ?? mn : null,
@@ -392,10 +413,15 @@ function boot_ins(core, PG) {
         },
         du = young ? 200 : 760;
       o.animate(
-        [
-          { transform: 'none', opacity: 1, filter: 'blur(0)' },
-          { transform: `translateY(${-dir * 38}%) scale(.92)`, opacity: 0, filter: 'blur(9px)' }
-        ],
+        isMob
+          ? [
+              { transform: 'translate3d(0,0,0) scale(1)', opacity: 1 },
+              { transform: `translate3d(0,${-dir * 28}%,0) scale(.94)`, opacity: 0 }
+            ]
+          : [
+              { transform: 'none', opacity: 1, filter: 'blur(0)' },
+              { transform: `translateY(${-dir * 38}%) scale(.92)`, opacity: 0, filter: 'blur(9px)' }
+            ],
         { duration: du, easing: 'cubic-bezier(.22,.72,.24,1)', fill: 'forwards' }
       ).onfinish = kill;
       setTimeout(kill, du + 140);
@@ -403,10 +429,15 @@ function boot_ins(core, PG) {
     el.append(n);
     if (had && !reduce) {
       n.animate(
-        [
-          { transform: `translateY(${dir * 38}%) scale(1.08)`, opacity: 0, filter: 'blur(12px)' },
-          { transform: 'none', opacity: 1, filter: 'blur(0)' }
-        ],
+        isMob
+          ? [
+              { transform: `translate3d(0,${dir * 28}%,0) scale(1.04)`, opacity: 0 },
+              { transform: 'translate3d(0,0,0) scale(1)', opacity: 1 }
+            ]
+          : [
+              { transform: `translateY(${dir * 38}%) scale(1.08)`, opacity: 0, filter: 'blur(12px)' },
+              { transform: 'none', opacity: 1, filter: 'blur(0)' }
+            ],
         { duration: 1050, easing: 'cubic-bezier(.18,.92,.26,1)' }
       );
     }
@@ -2081,6 +2112,7 @@ function boot_ins(core, PG) {
       tt = Q.total,
       ni = Q.ni,
       iv = Q.iv,
+      vi = Q.validIntervals,
       st = Q.starts,
       f = fd,
       AV = Q.avg,
@@ -2089,7 +2121,7 @@ function boot_ins(core, PG) {
       ns = nz(c.ns),
       ln = fin(c.len) && c.len > 0 ? c.len : cs != null && ns != null && ns > cs ? ns - cs : 0,
       k0c = Math.max(0, ni - 5),
-      base = ni ? st[k0c] : 0,
+      base = ni ? vi[k0c].start : 0,
       plot = n > 1 && ni > 1,
       pn = cw(n, 'ui.cycleW'),
       spd = Q.shortest != null && Q.longest != null ? Math.max(0, Q.longest - Q.shortest) : 0,
@@ -2242,7 +2274,10 @@ function boot_ins(core, PG) {
     }
 
     state.CH = [];
-    for (let k = k0c + 1; k <= ni; k++) state.CH.push({ d: st[k] - base, n: k, len: iv[k - 1] });
+    for (let k = k0c; k < ni; k++) {
+      const v = vi[k];
+      state.CH.push({ d: v.end - base, n: k + 1, len: v.len });
+    }
     state.TD = fin(m.TODAY) ? m.TODAY - base : 0;
     state.DOM = Math.max(1, state.CH[state.CH.length - 1].d, state.TD);
     state.RECD = [0, ...state.CH.map(p => p.d)].filter((v, i, a) => a.indexOf(v) == i);
@@ -2501,6 +2536,7 @@ function boot_ins(core, PG) {
   document.fonts && document.fonts.ready.then(size);
 
   core.on('model', e => {
+    if (!isAuthed()) return;
     if (e && e.src === 'api' && core.isCur(PGID)) {
       syncAll(false, false);
       rectDirty = true;
@@ -2509,6 +2545,7 @@ function boot_ins(core, PG) {
   });
 
   core.on('lang', () => {
+    if (!isAuthed()) return;
     orbit.setAttribute('aria-label', t('ins.orbitAria'));
     syncAll(false, true);
     rectDirty = true;
@@ -2549,6 +2586,7 @@ function boot_ins(core, PG) {
   });
 
   function resetView() {
+    const authed = isAuthed();
     scrollY = 0;
     lsy = 0;
     sv = 0;
@@ -2572,7 +2610,7 @@ function boot_ins(core, PG) {
     scrubTraceDrawer();
     closeRhrPop(true);
     closeV2Notes(true);
-    const rawRhr = core.m.SIGNALS && core.m.SIGNALS.ppg_rhr ? core.m.SIGNALS.ppg_rhr : null;
+    const rawRhr = authed && core.m.SIGNALS && core.m.SIGNALS.ppg_rhr ? core.m.SIGNALS.ppg_rhr : null;
     const keepRhr = !!(
       rawRhr &&
       Object.keys(rawRhr).some(k => {
@@ -2592,13 +2630,21 @@ function boot_ins(core, PG) {
         rhrSec.classList.remove('is-rhr-on');
       }
       if (obsSw) obsSw.hidden = true;
-      $('#rhr-ht').textContent = '';
-      $('#rhr-strip').textContent = '';
-      $('#rhr-t1').textContent = '';
-      $('#rhr-t2').textContent = '';
-      $('#rhr-cap').textContent = '';
+      ['#rhr-ht', '#rhr-strip', '#rhr-t1', '#rhr-t2', '#rhr-cap'].forEach(sel => {
+        const el = PG.querySelector(sel);
+        if (el) wipeRoll(el);
+      });
     }
-    setObsMode('cycle', { force: true, instant: true });
+    if (authed) {
+      setObsMode('cycle', { force: true, instant: true });
+    } else {
+      cw$.dataset.lens = 'cycle';
+      const capEl = PG.querySelector('#cap');
+      if (capEl) capEl.classList.remove('is-rhr-hide');
+      if (capFold) capFold.classList.remove('is-rhr-hide');
+      if (obsTabCyc) obsTabCyc.setAttribute('aria-selected', 'true');
+      if (obsTabRhr) obsTabRhr.setAttribute('aria-selected', 'false');
+    }
     lensFadeUntil = 0;
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('ins');
     _hpStr = '0';
@@ -2614,6 +2660,9 @@ function boot_ins(core, PG) {
     state.CH = [];
     state.RHR.pts = [];
     state.rhrMiniKey = '';
+    hasRhr = false;
+    cycHead = { eb: '', h: '', lede: '', cap: '' };
+    rhrHead = { eb: '', h: '', lede: '' };
     scrubTraceDrawer();
     closeRhrPop(true);
     closeV2Notes(true);
@@ -2625,9 +2674,11 @@ function boot_ins(core, PG) {
       sixBox.querySelectorAll('.nd').forEach(el => el.remove());
       sixBox.dataset.stars = '0';
     }
-    PG.querySelectorAll('#big,#capt,#h1t,#h1s,#h1k,#cet,#cht,#cap,#nxl,#nxt,#mkt,#ntk,#nl1,#nl2,#srct,#rhr-ht,#rhr-strip,#rhr-t1,#rhr-t2,#rhr-cap,#x-trace-body,#ins-v2-notes').forEach(el => {
-      el.textContent = '';
+    PG.querySelectorAll('#big,#capt,#h1t,#h1s,#h1k,#cet,#cht,#obs-lede,#t1,#t2,#cap,#nxl,#nxt,#mkt,#ntk,#nl1,#nl2,#srct,#rhr-ht,#rhr-strip,#rhr-t1,#rhr-t2,#rhr-cap,#x-trace-body,#ins-v2-notes').forEach(el => {
+      wipeRoll(el);
     });
+    if (tip) tip.classList.add('x-off');
+    if (rhrTip) rhrTip.classList.add('x-off');
     PG.querySelectorAll(
       '#x-forecast [data-fc=mode], #x-forecast [data-fc=next-date], #x-forecast [data-fc=next-window], #x-forecast [data-fc=confidence], #x-forecast [data-fc=confidence-reason], #x-forecast [data-fc=scored], #x-forecast [data-fc=median-error], #x-forecast [data-fc=hit], #x-forecast [data-fc=status], #x-forecast [data-fc=dots]'
     ).forEach(el => {
@@ -2677,6 +2728,7 @@ function boot_ins(core, PG) {
     wave,
     resetView,
     refresh: () => {
+      orbit.setAttribute('aria-label', t('ins.orbitAria'));
       syncAll(false, false);
       res = 1;
       rectDirty = true;

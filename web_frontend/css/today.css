@@ -10,7 +10,7 @@
  * 4 禁止改动项：不得改 class/id 名；不得引入外链字体或图片；不得在消费点直接写 env(safe-area-inset-*)（必须走 --sai-*）；
  *                不得改 base.css 的共享变量与字体栈。W1-1R：桌面规则只写在 body.piq-shell 之下；不得重命名或隐藏任何既有元素，不改文案与数字。
  */
-#pg-today{min-height:100dvh;overflow-x:clip;background:radial-gradient(120% 55% at 50% 22%,rgba(var(--ink),.1),transparent 62%),radial-gradient(70% 40% at 8% 72%,rgba(var(--ink),.05),transparent 60%),rgb(var(--bg));-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+#pg-today{min-height:100vh;min-height:100dvh;overflow-x:clip;background:radial-gradient(120% 55% at 50% 22%,rgba(var(--ink),.1),transparent 62%),radial-gradient(70% 40% at 8% 72%,rgba(var(--ink),.05),transparent 60%),rgb(var(--bg));-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 #pg-today #sky{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
 #pg-today main{position:relative;z-index:1;max-width:430px;margin:0 auto;padding:max(10px,var(--sai-top)) 18px calc(112px + var(--sai-bottom))}
 #pg-today header{display:flex;justify-content:space-between;align-items:center;height:60px}
@@ -59,14 +59,14 @@ body:not(.piq-shell) #pg-today #home.chip::after{display:none}
 #pg-today .chips:not(:has(.arc-node)){min-height:18px}
 #pg-today .arc-cursor{position:absolute;left:0;top:0;width:20px;height:1.8px;border-radius:2px;background:rgb(var(--ink));box-shadow:0 0 10px rgba(var(--ink),.78),0 0 3px rgb(var(--ink));pointer-events:none;opacity:0;transform:translate3d(var(--cx,50%),var(--cy,0px),0) translateX(-50%) scaleX(.3);transition:transform .68s cubic-bezier(.16,1,.3,1),opacity .58s cubic-bezier(.16,1,.3,1)}
 #pg-today .arc-cursor.on{opacity:1;transform:translate3d(var(--cx,0px),var(--cy,0px),0) translateX(-50%) scaleX(1)}
-#pg-today .chips .arc-node{flex:1 1 0;max-width:78px;min-width:44px;min-height:50px;box-sizing:border-box;padding:5px 2px 4px;border:0;border-radius:14px;background:none;box-shadow:none;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:5px;font-family:inherit;color:rgb(var(--ink));cursor:pointer;-webkit-tap-highlight-color:transparent;transform:translate3d(0,var(--arc-y,0px),0);transition:transform .68s cubic-bezier(.16,1,.3,1),opacity .58s cubic-bezier(.16,1,.3,1)}
+#pg-today .chips .arc-node{flex:1 1 0;max-width:84px;min-width:44px;min-height:50px;box-sizing:border-box;padding:5px 2px 4px;border:0;border-radius:14px;background:none;box-shadow:none;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:5px;font-family:inherit;color:rgb(var(--ink));cursor:pointer;-webkit-tap-highlight-color:transparent;transform:translate3d(0,var(--arc-y,0px),0);transition:transform .68s cubic-bezier(.16,1,.3,1),opacity .58s cubic-bezier(.16,1,.3,1)}
 #pg-today .chips .arc-node:active{transform:translate3d(0,var(--arc-y,0px),0) scale(.93)}
 #pg-today .chips .arc-node:focus-visible{outline:1.5px solid rgb(var(--ink));outline-offset:2px}
 #pg-today .chips.has-focus .arc-node:not([aria-pressed=true]){opacity:.42}
 #pg-today .chips .arc-dot{position:relative;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:radial-gradient(circle,rgba(var(--bg),.72) 55%,transparent 100%);transition:transform .62s cubic-bezier(.16,1,.3,1),box-shadow .62s cubic-bezier(.16,1,.3,1),background .62s cubic-bezier(.16,1,.3,1)}
 #pg-today .chips .arc-node:hover .arc-dot{background:rgba(var(--ink),.08)}
 #pg-today .chips .arc-node[aria-pressed=true] .arc-dot{transform:scale(1.14);background:rgba(var(--ink),.12);box-shadow:0 0 0 1px rgba(var(--ink),.56),0 0 14px rgba(var(--ink),.34)}
-#pg-today .chips .arc-lbl{display:block;max-width:100%;font-size:10px;font-weight:var(--fw-semi);line-height:1.15;letter-spacing:.01em;opacity:.58;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 12px rgba(var(--bg),.68);transition:opacity .58s cubic-bezier(.16,1,.3,1)}
+#pg-today .chips .arc-lbl{display:block;max-width:100%;font-size:10px;font-weight:var(--fw-semi);line-height:1.15;letter-spacing:.01em;opacity:.58;text-align:center;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;text-wrap:balance;text-shadow:0 0 12px rgba(var(--bg),.68);transition:opacity .58s cubic-bezier(.16,1,.3,1)}
 #pg-today .chips .arc-node:hover .arc-lbl,#pg-today .chips .arc-node[aria-pressed=true] .arc-lbl{opacity:1;font-weight:700}
 #pg-today .mk{display:inline-block;background:currentColor;width:10px;height:10px}
 #pg-today .arc-dot .mk{flex:none}
@@ -155,7 +155,7 @@ body:not(.piq-shell) #pg-today .card.is-linked{box-shadow:inset 0 0 0 1px rgba(v
 
 /* ===== W1-1R Win desktop Today: everything below is scoped to body.piq-shell ===== */
 /* One hero: the orbit. Editorial head top-left, orbit centred in the wide zone with the number as its star body, switch and legend on the orbit's axis. The three cards become observation notes in a quiet right column: no glass, a hairline with a node, and a leader pointing back at the orbit. Below 960px everything stacks and the notes follow the orbit. */
-body.piq-shell #pg-today{--shell-col:1560px;--x-pad:clamp(20px,2.8vw,40px);--x-gap:clamp(28px,4vw,64px);--x-nw:clamp(236px,24vw,320px);--x-sh:clamp(250px,calc(100dvh - 240px),480px);
+body.piq-shell #pg-today{--shell-col:1560px;--x-pad:clamp(20px,2.8vw,40px);--x-gap:clamp(28px,4vw,64px);--x-nw:clamp(236px,24vw,320px);--x-sh:clamp(250px,calc(100vh - 240px),480px);
 background:radial-gradient(52% 50% at calc(var(--rail-w) + (100% - var(--rail-w))*.36) 44%,rgba(var(--ink),.085),transparent 70%),radial-gradient(40% 40% at 92% 96%,rgba(var(--ink),.04),transparent 62%),rgb(var(--bg))}
 body.piq-shell #pg-today main{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto auto var(--x-sh) auto auto auto auto;grid-template-areas:"hd" "tz" "ttl" "sub" "stage" "sw" "chips" "notes" "hint";max-width:none;margin:0;padding:4px var(--x-pad) 16px}
 body.piq-shell #pg-today header{grid-area:hd;height:32px;align-self:center}
@@ -202,13 +202,21 @@ body.piq-shell #pg-today .card:hover .src{opacity:.58}
 @media (min-width:960px){
 body.piq-shell #pg-today .card h2::before{content:"";position:absolute;right:100%;top:.6em;width:calc(22px + var(--lead));height:1px;background:linear-gradient(90deg,transparent,rgba(var(--ink),.55));pointer-events:none}
 body.piq-shell #pg-today #k1 h2::before{background:repeating-linear-gradient(90deg,rgba(var(--ink),.6) 0 3px,transparent 3px 6px);-webkit-mask-image:linear-gradient(90deg,transparent,#000);mask-image:linear-gradient(90deg,transparent,#000)}
-body.piq-shell #pg-today{--x-sh:clamp(240px,calc(100dvh - 392px),540px)}
+body.piq-shell #pg-today{--x-sh:clamp(240px,calc(100vh - 392px),540px)}
 body.piq-shell #pg-today header{height:36px}
 body.piq-shell #pg-today main{grid-template-columns:minmax(0,1fr) var(--x-nw);column-gap:var(--x-gap);grid-template-rows:auto auto auto auto var(--x-sh) auto auto 1fr;grid-template-areas:"hd hint" "tz notes" "ttl notes" "sub notes" "stage notes" "sw notes" "chips notes" ". notes"}
 body.piq-shell #pg-today main>p.eb{margin:0!important;align-self:center;justify-self:start;text-align:left!important;padding-left:22px}
-body.piq-shell #pg-today .grid{grid-area:2/2/-1/3;display:flex;flex-direction:column;justify-content:flex-start;align-self:stretch;gap:20px;margin:-12px -12px -16px -108px;padding:12px 12px 16px 108px;max-height:calc(100dvh - var(--shell-h) - 76px);overflow-y:auto;scrollbar-width:none;pointer-events:none}
+body.piq-shell #pg-today .grid{grid-area:2/2/-1/3;display:flex;flex-direction:column;justify-content:flex-start;align-self:stretch;gap:20px;margin:-12px -12px -16px -108px;padding:12px 12px 16px 108px;max-height:calc(100vh - var(--shell-h) - 76px);max-height:calc(100dvh - var(--shell-h) - 76px);overflow-y:auto;scrollbar-width:none;pointer-events:none}
 body.piq-shell #pg-today .grid::-webkit-scrollbar{display:none}
 body.piq-shell #pg-today .grid .card{flex:none;margin-block:auto;pointer-events:auto}
+}
+@supports (height:100dvh){
+body.piq-shell #pg-today{--x-sh:clamp(250px,calc(100dvh - 240px),480px)}
+}
+@supports (height:100dvh){
+@media (min-width:960px){
+body.piq-shell #pg-today{--x-sh:clamp(240px,calc(100dvh - 392px),540px)}
+}
 }
 /* ---- progressive disclosure (.info-btn + de-boxed hairline .src-pop & #k2-ov) ---- */
 #pg-today .card-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}

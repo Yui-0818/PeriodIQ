@@ -44,6 +44,12 @@ function boot_you(core, PG) {
     };
   const isMob =
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || !document.body.classList.contains('piq-shell');
+  const isAuthed = () =>
+    !(core.api && core.api.auth && typeof core.api.auth.state === 'function' && !core.api.auth.state().authed);
+  const captureGuard = () =>
+    core._data && typeof core._data.captureAuthGuard === 'function'
+      ? core._data.captureAuthGuard()
+      : isAuthed;
   const setGlassLight = (el, px, py, ang, w, h) => {
     if (core.glassLight) {
       core.glassLight(el, px, py, ang, w, h);
@@ -401,10 +407,15 @@ function boot_you(core, PG) {
     el.textContent = msg;
     if (el.animate && !reduce) {
       el.animate(
-        [
-          { opacity: 0, filter: 'blur(6px)' },
-          { opacity: 1, filter: 'blur(0)' }
-        ],
+        isMob
+          ? [
+              { opacity: 0, transform: 'translate3d(0,4px,0) scale(.98)' },
+              { opacity: 1, transform: 'translate3d(0,0,0) scale(1)' }
+            ]
+          : [
+              { opacity: 0, filter: 'blur(6px)' },
+              { opacity: 1, filter: 'blur(0)' }
+            ],
         { duration: 560, easing: 'cubic-bezier(.2,.9,.1,1)' }
       );
     }
@@ -1841,7 +1852,9 @@ function boot_you(core, PG) {
     core.buzz(8);
   };
   async function doSave(payload) {
+    const isValid = captureGuard();
     const r = await core.api.auth.updateProfile(payload);
+    if (!isValid()) return;
     if (!r || !r.ok) {
       flick(ncnt, (r && r.message) || core.errors.text('INTERNAL_ERROR'));
       return;
@@ -2137,6 +2150,7 @@ function boot_you(core, PG) {
       }
     }
     preview();
+    ebtn.textContent = editOpen ? t('ui.cancel') : t('you.edit');
     state.ST = core.api.settings().data;
     state.settings.paintSettings(false);
     paintVersion();
@@ -2147,10 +2161,12 @@ function boot_you(core, PG) {
     skyOnce = true;
   }
   core.on('model', () => {
+    if (!isAuthed()) return;
     if (core.isCur(PGID)) refresh();
     else syncVaultZone();
   });
   core.on('profile', () => {
+    if (!isAuthed()) return;
     if (!editOpen) {
       if (bday) bday.value = prof.birthday || '';
       syncBdayEmpty();
@@ -2204,6 +2220,7 @@ function boot_you(core, PG) {
   }
 
   async function pickCloseAction(act, btn) {
+    const isValid = captureGuard();
     const prev = core.api.devicePrefs().windowCloseAction === 'tray' ? 'tray' : 'exit';
     if (caExit) caExit.setAttribute('aria-checked', act === 'exit' ? 'true' : 'false');
     if (caTray) caTray.setAttribute('aria-checked', act === 'tray' ? 'true' : 'false');
@@ -2212,6 +2229,7 @@ function boot_you(core, PG) {
     pulseAt(p.x, p.y, 0.6);
     core.buzz(6);
     const r = await core.api.prefs.setDevice({ windowCloseAction: act });
+    if (!isValid()) return;
     if (!r || !r.ok) {
       if (caExit) caExit.setAttribute('aria-checked', prev === 'exit' ? 'true' : 'false');
       if (caTray) caTray.setAttribute('aria-checked', prev === 'tray' ? 'true' : 'false');
@@ -2232,7 +2250,9 @@ function boot_you(core, PG) {
   // Dual-step no-passphrase enable / immediate disable
   al.onclick = async () => {
     if (al.getAttribute('aria-checked') === 'true') {
+      const isValid = captureGuard();
       const r = await core.api.auth.disableNoPassphrase();
+      if (!isValid()) return;
       if (!r || !r.ok) {
         say('#prs', (r && r.message) || core.errors.text('INTERNAL_ERROR'));
         return;
@@ -2289,10 +2309,12 @@ function boot_you(core, PG) {
             },
             onOk: pw => {
               if (!pw) return { ok: false, message: t('you.needPw') };
+              const ackSnap = typedAck;
+              typedAck = '';
               return core.api.auth
                 .enableNoPassphrase(pw, {
                   understoodLocalDiskExposure: true,
-                  acknowledgedPhrase: typedAck,
+                  acknowledgedPhrase: ackSnap,
                   locale: core.i18n.locale()
                 })
                 .then(r =>
@@ -2305,10 +2327,25 @@ function boot_you(core, PG) {
                         }
                       }
                     : { ok: false, message: needPw(r) }
-                );
+                )
+                .finally(() => {
+                  typedAck = '';
+                });
+            },
+            onNo: () => {
+              typedAck = '';
+            },
+            onScrub: () => {
+              typedAck = '';
             }
           })
         };
+      },
+      onNo: () => {
+        typedAck = '';
+      },
+      onScrub: () => {
+        typedAck = '';
       }
     });
   };
@@ -2381,11 +2418,20 @@ function boot_you(core, PG) {
                 .finally(() => {
                   cur = '';
                 });
+            },
+            onNo: () => {
+              cur = '';
+            },
+            onScrub: () => {
+              cur = '';
             }
           })
         };
       },
       onNo: () => {
+        cur = '';
+      },
+      onScrub: () => {
         cur = '';
       }
     });
@@ -2393,16 +2439,15 @@ function boot_you(core, PG) {
   $('#pwb').onclick = e => changePassphrase(e.currentTarget);
 
   $('#lo').onclick = async () => {
+    const isValid = captureGuard();
     const p = pos($('#lo'));
     wave(p.x, p.y);
     pulseAt(p.x, p.y, 0.9);
     const r = await core.api.auth.lock();
     if (!r || !r.ok) {
-      say('#prs', (r && r.message) || core.errors.text('INTERNAL_ERROR'));
+      if (isValid()) say('#prs', (r && r.message) || core.errors.text('INTERNAL_ERROR'));
       return;
     }
-    setNoPassUI(false);
-    say('#prs', t('you.loDone'));
   };
 
   $('#del').onclick = e =>
@@ -3379,6 +3424,7 @@ function boot_you(core, PG) {
   document.fonts && document.fonts.ready.then(size);
 
   core.on('lang', () => {
+    if (!isAuthed()) return;
     preview();
     stamp();
     paintVersion();
@@ -3602,8 +3648,10 @@ function boot_you(core, PG) {
     srDirty = true;
     if (!PG.classList.contains('entering')) syncStageRects();
     if (typeof PIQPerf !== 'undefined') PIQPerf.clearOcclusion('you');
-    state.scene.drawSky(state.now);
-    state.scene.drawAv(state.now, 0);
+    if (isAuthed()) {
+      state.scene.drawSky(state.now);
+      state.scene.drawAv(state.now, 0);
+    }
     skyT = state.now;
     skyOnce = false;
   }

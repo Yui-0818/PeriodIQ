@@ -130,6 +130,7 @@ body.piq-shell #pg-journal .jhero{position:relative;align-items:end;margin-top:2
 body.piq-shell #pg-journal .jhero::after{content:"";position:absolute;left:var(--x-sx);right:0;bottom:0;height:1px;transform-origin:0 50%;background:linear-gradient(90deg,rgba(var(--ink),.55),rgba(var(--ink),.05))}
 body.piq-shell #pg-journal .eb{grid-column:1;grid-row:1;padding-bottom:12px;text-align:right}
 body.piq-shell #pg-journal h1{grid-column:3/-1;grid-row:1;margin:0;font-size:clamp(60px,7.6vw,88px);line-height:.95;font-weight:200;letter-spacing:-.06em}
+body.piq-shell:lang(zh) #pg-journal h1{font-weight:400}
 body.piq-shell #pg-journal #jmeta{grid-column:3/-1;grid-row:2;max-width:60ch;margin:12px 0 0}
 
 /* the spine: starts on the horizon, runs through today, fades into memory */

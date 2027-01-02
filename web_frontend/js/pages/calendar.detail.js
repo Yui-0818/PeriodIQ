@@ -6,6 +6,12 @@
 const CalendarDetail = (core, PG, state) => {
   const { typeOf, softOf, info, endOf, cycAt, tierOf } = core.m,
     api = core.api;
+  const isAuthed = () =>
+    !(core.api && core.api.auth && typeof core.api.auth.state === 'function' && !core.api.auth.state().authed);
+  const captureGuard = () =>
+    core._data && typeof core._data.captureAuthGuard === 'function'
+      ? core._data.captureAuthGuard()
+      : isAuthed;
   const dpw = state.$('#dpw');
   const cf = state.$('#cf'),
     cfi = cf ? cf.querySelector('.x-cfi') : null,
@@ -336,6 +342,7 @@ const CalendarDetail = (core, PG, state) => {
   };
 
   function closeP() {
+    if (!ntComp && isAuthed()) flushPendingSave();
     cancelQlTimer();
     const isMobView = !document.body.classList.contains('piq-shell');
     state.pOpen = false;
@@ -609,6 +616,7 @@ const CalendarDetail = (core, PG, state) => {
       btn.addEventListener('click', async e => {
         const c = cycAt(state.sel);
         if (!c || !core.api.cycles || typeof core.api.cycles.setDisruptors !== 'function') return;
+        const isValid = captureGuard();
         const bit = Number(btn.dataset.flag) | 0;
         const curFlags = c.disruptorFlags | 0;
         const nextFlags = curFlags ^ bit;
@@ -618,6 +626,7 @@ const CalendarDetail = (core, PG, state) => {
         state.wave(r.left + r.width / 2, r.top + r.height / 2);
         state.buzz(6);
         const r_ = await core.api.cycles.setDisruptors(c.id, nextFlags);
+        if (!isValid()) return;
         if (!r_ || !r_.ok) {
           c.disruptorFlags = curFlags;
           const curC = state.sel != null ? cycAt(state.sel) : null;
@@ -699,6 +708,7 @@ const CalendarDetail = (core, PG, state) => {
       state.wave(r.left + r.width / 2, r.top + r.height / 2);
       state.buzz(6);
       if (!nextOpen && cur != null && core.api.signals && typeof core.api.signals.upsertMucus === 'function') {
+        const isValid = captureGuard();
         const targetN = state.sel;
         const dateIso = core._data.iso(targetN);
         if (mucusBox) {
@@ -707,6 +717,7 @@ const CalendarDetail = (core, PG, state) => {
         if (mucusVal) mucusVal.textContent = '—';
         if (mucusSub) mucusSub.textContent = core.i18n.t('mucus.none');
         const res = await core.api.signals.upsertMucus(null, dateIso);
+        if (!isValid()) return;
         if (!res || !res.ok) {
           if (state.sel === targetN) syncMucus(targetN);
         }
@@ -731,7 +742,9 @@ const CalendarDetail = (core, PG, state) => {
         const r = e.currentTarget.getBoundingClientRect();
         state.wave(r.left + r.width / 2, r.top + r.height / 2);
         state.buzz(6);
+        const isValid = captureGuard();
         const res = await core.api.signals.upsertMucus(next, dateIso);
+        if (!isValid()) return;
         if (!res || !res.ok) syncMucus(state.sel);
       });
     });
@@ -1475,6 +1488,24 @@ const CalendarDetail = (core, PG, state) => {
     saveSnap = null;
     ntComp = false;
     mucusOpen = false;
+    D = BLANK();
+    legacyTags = [];
+    state.sel = null;
+    cfOpen = false;
+    cfRun = null;
+    cfBack = null;
+    if (cf) {
+      if (typeof PIQMotion !== 'undefined' && typeof PIQMotion.modal === 'function' && !cf.hidden) {
+        try {
+          PIQMotion.modal(cf, cfi, false, { durClose: 0 });
+        } catch (_) {}
+      }
+      cf.hidden = true;
+      cf.setAttribute('aria-hidden', 'true');
+    }
+    document.body.classList.remove('cf-open');
+    if (cfm) cfm.textContent = '';
+    if (cft) cft.textContent = '';
     clearSvTimer();
     closeMucusInfo(1);
     closeCalOvPop(1);
@@ -1566,6 +1597,7 @@ const CalendarDetail = (core, PG, state) => {
   }
 
   function flushPendingSave() {
+    if (ntComp || !isAuthed()) return;
     if (!saveT && !saveSnap) return;
     clearTimeout(saveT);
     saveT = 0;
@@ -1577,9 +1609,10 @@ const CalendarDetail = (core, PG, state) => {
   }
 
   async function save(target) {
+    const isValid = captureGuard();
     const isOverride = !!(target && typeof target === 'object' && target.n != null);
     const n = isOverride ? target.n : state.sel;
-    if (n == null) return;
+    if (n == null || !isValid()) return;
     const rawNote = isOverride && typeof target.note === 'string' ? target.note : nt.value;
     const note = api.journal.truncate(rawNote),
       period = api.gate(n).ok;
@@ -1594,6 +1627,7 @@ const CalendarDetail = (core, PG, state) => {
         if (n === state.sel) say(core.i18n.t('cal.pickMood'));
       } else {
         const r = await api.putDaily(n, dObj);
+        if (!isValid()) return;
         if (r && r.ok) {
           saved = true;
           if (n === state.sel) state.roll(state.$('#ds'), subOf(n, cycAt(n)), 0);
@@ -1606,13 +1640,14 @@ const CalendarDetail = (core, PG, state) => {
     let journalFailed = false;
     if (api.journal.writable(n) && note !== api.journal.get(n).note) {
       const jr = await api.journal.put(n, note);
+      if (!isValid()) return;
       if (jr && jr.ok) saved = true;
       else {
         journalFailed = true;
         fail = fail || (jr && jr.code ? core.errors.text(jr.code) : (jr && jr.message) || core.errors.text('INTERNAL_ERROR'));
       }
     }
-    if (n !== state.sel) return;
+    if (!isValid() || n !== state.sel) return;
     if (dailyFailed && !journalFailed) det();
     if (fail) say(fail);
     else if (saved && !skip) {
@@ -1629,8 +1664,10 @@ const CalendarDetail = (core, PG, state) => {
   }
 
   async function doEdit(op) {
+    const isValid = captureGuard();
     const n = state.sel,
       res = await core.edit(op, n);
+    if (!isValid() || (res && res.stale)) return;
     if (!res.ok) {
       bsay(res.msg);
       return;
@@ -1761,6 +1798,9 @@ const CalendarDetail = (core, PG, state) => {
   nt.oninput = syncNoteInput;
   nt.addEventListener('focus', () => {
     if (state.cancelCalScrollGlide) state.cancelCalScrollGlide();
+  });
+  nt.addEventListener('blur', () => {
+    if (!ntComp) flushPendingSave();
   });
   nt.addEventListener('compositionstart', () => {
     ntComp = true;
