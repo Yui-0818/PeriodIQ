@@ -209,6 +209,7 @@ try {
     Write-Host ("Layer B4 report: " + ($report | ConvertTo-Json -Compress))
     if (-not $report.ok -or -not $report.inPrivate -or -not $report.settingsLocked -or
         -not $report.cspHeaderEmitted -or -not $report.bridgeReady -or
+        ($null -eq $report.blockedExternalCount) -or ($report.blockedExternalCount -ne 0) -or
         -not $report.dom.tokenUndefined -or -not $report.dom.hasCspMeta -or
         -not $report.dom.hasPiqCore -or
         -not $report.dom.vaultSetupOk -or -not $report.dom.vaultLockOk -or

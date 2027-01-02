@@ -20,6 +20,8 @@
 #include "core/win_frame_calc.h"
 #include "core/win_path_security.h"
 #include "core/win_utf.h"
+#define PIQ_WEBVIEW2_PURE_HELPERS_ONLY
+#include "webview2_window.h"
 
 namespace {
 
@@ -38,9 +40,17 @@ void Check(bool cond, const char* expr, int line) {
 #define CHECK(expr) Check((expr), #expr, __LINE__)
 
 std::wstring GetTempRootW() {
-  wchar_t buf[MAX_PATH + 1]{};
-  const DWORD n = ::GetTempPathW(ARRAYSIZE(buf), buf);
-  return (n > 0 && n < ARRAYSIZE(buf)) ? std::wstring(buf, n) : std::wstring();
+  const DWORD needed = ::GetTempPathW(0, nullptr);
+  if (needed == 0 || needed > 32768) {
+    return std::wstring();
+  }
+  std::wstring buf(needed, L'\0');
+  const DWORD n = ::GetTempPathW(needed, buf.data());
+  if (n == 0 || n >= needed) {
+    return std::wstring();
+  }
+  buf.resize(n);
+  return buf;
 }
 
 void RemoveDirectoryRecursiveBestEffort(const std::wstring& dir) {
@@ -508,6 +518,278 @@ void TestFrameCalcAutoHideMargins() {
   CHECK(r.left <= r.right && r.top <= r.bottom);
 }
 
+void TestProcessFailedPolicyAndErrorMessages() {
+  using piq_win_runner::DecideProcessFailedAction;
+  using piq_win_runner::FormatInitErrorMessageForStage;
+  using piq_win_runner::NextReloadCountAfterNavigation;
+  using piq_win_runner::ProcessFailedAction;
+  using piq_win_runner::ProcessFailedKind;
+
+  // Browser process exit is ALWAYS fatal, locks vault, and clears queue.
+  {
+    const auto d = DecideProcessFailedAction(
+        static_cast<int>(ProcessFailedKind::kBrowserProcessExited), 0);
+    CHECK(d.action == ProcessFailedAction::kFatal);
+    CHECK(d.lock_vault);
+    CHECK(d.clear_bridge_queue);
+  }
+
+  // Recoverable kinds reload within bounded budget [0, 1] and fail closed at 2.
+  const ProcessFailedKind recoverable[] = {
+      ProcessFailedKind::kRenderProcessExited,
+      ProcessFailedKind::kRenderProcessUnresponsive,
+      ProcessFailedKind::kFrameRenderProcessExited,
+      ProcessFailedKind::kUtilityProcessExited,
+      ProcessFailedKind::kGpuProcessExited,
+  };
+  for (ProcessFailedKind k : recoverable) {
+    const auto d0 = DecideProcessFailedAction(static_cast<int>(k), 0);
+    CHECK(d0.action == ProcessFailedAction::kReload);
+    CHECK(d0.lock_vault && d0.clear_bridge_queue);
+    CHECK(d0.next_reload_count == 1);
+
+    const auto d1 = DecideProcessFailedAction(static_cast<int>(k), 1);
+    CHECK(d1.action == ProcessFailedAction::kReload);
+    CHECK(d1.next_reload_count == 2);
+
+    const auto d2 = DecideProcessFailedAction(static_cast<int>(k), 2);
+    CHECK(d2.action == ProcessFailedAction::kFatal);
+    CHECK(d2.next_reload_count == 2);
+  }
+
+  // Unrecoverable / unknown kinds fail closed immediately even at 0 reloads.
+  const int fatal_kinds[] = {
+      static_cast<int>(ProcessFailedKind::kSandboxHelperProcessExited),
+      static_cast<int>(ProcessFailedKind::kPpapiPluginProcessExited),
+      static_cast<int>(ProcessFailedKind::kPpapiBrokerProcessExited),
+      static_cast<int>(ProcessFailedKind::kUnknownProcessExited),
+      999,
+  };
+  for (int k : fatal_kinds) {
+    const auto d = DecideProcessFailedAction(k, 0);
+    CHECK(d.action == ProcessFailedAction::kFatal);
+    CHECK(d.lock_vault && d.clear_bridge_queue);
+  }
+
+  // NavigationCompleted resets reload counter ONLY when IsSuccess == TRUE.
+  CHECK(NextReloadCountAfterNavigation(2, true) == 0);
+  CHECK(NextReloadCountAfterNavigation(2, false) == 2);
+  CHECK(NextReloadCountAfterNavigation(1, false) == 1);
+
+  // Stage-accurate trilingual error dialog text: never blame missing WebView2
+  // Runtime on process_failed or flutter_engine crashes.
+  for (const std::string& lang :
+       std::vector<std::string>{"en", "zh-CN", "es"}) {
+    const std::wstring proc_msg =
+        FormatInitErrorMessageForStage("process_failed", lang);
+    CHECK(!proc_msg.empty());
+    CHECK(proc_msg.find(L"WebView2") == std::wstring::npos);
+    CHECK(proc_msg.find(L"Runtime") == std::wstring::npos);
+
+    const std::wstring eng_msg =
+        FormatInitErrorMessageForStage("flutter_engine", lang);
+    CHECK(!eng_msg.empty());
+    CHECK(eng_msg.find(L"WebView2") == std::wstring::npos);
+    CHECK(eng_msg.find(L"Runtime") == std::wstring::npos);
+
+    const std::wstring init_msg =
+        FormatInitErrorMessageForStage("create_env", lang);
+    CHECK(init_msg.find(L"WebView2") != std::wstring::npos);
+  }
+}
+
+void TestWebViewSettingsFailClosed() {
+  using piq_win_runner::AreCriticalWebViewSettingsLocked;
+  using piq_win_runner::WebViewSettingsCheck;
+
+  WebViewSettingsCheck healthy_debug;
+  healthy_debug.core_settings_ok = true;
+  healthy_debug.autofill_off = true;
+  healthy_debug.reputation_off = true;
+  healthy_debug.live_in_private = true;
+  healthy_debug.is_release_build = false;
+  healthy_debug.release_devtools_locked = false;
+  CHECK(AreCriticalWebViewSettingsLocked(healthy_debug));
+
+  // Any single missing critical flag MUST fail closed.
+  {
+    auto c = healthy_debug;
+    c.core_settings_ok = false;
+    CHECK(!AreCriticalWebViewSettingsLocked(c));
+  }
+  {
+    auto c = healthy_debug;
+    c.autofill_off = false;
+    CHECK(!AreCriticalWebViewSettingsLocked(c));
+  }
+  {
+    auto c = healthy_debug;
+    c.reputation_off = false;
+    CHECK(!AreCriticalWebViewSettingsLocked(c));
+  }
+  {
+    auto c = healthy_debug;
+    c.live_in_private = false;
+    CHECK(!AreCriticalWebViewSettingsLocked(c));
+  }
+
+  // Release build additionally requires DevTools + accelerator keys locked.
+  WebViewSettingsCheck release = healthy_debug;
+  release.is_release_build = true;
+  release.release_devtools_locked = false;
+  CHECK(!AreCriticalWebViewSettingsLocked(release));
+  release.release_devtools_locked = true;
+  CHECK(AreCriticalWebViewSettingsLocked(release));
+}
+
+void TestEndSessionShutdownPolicy() {
+  using piq_win_runner::ShouldPerformEndSessionShutdown;
+
+  // NEVER tear down in WM_QUERYENDSESSION or cancelled WM_ENDSESSION.
+  CHECK(!ShouldPerformEndSessionShutdown(WM_QUERYENDSESSION, TRUE));
+  CHECK(!ShouldPerformEndSessionShutdown(WM_QUERYENDSESSION, FALSE));
+  CHECK(!ShouldPerformEndSessionShutdown(WM_ENDSESSION, FALSE));
+  CHECK(!ShouldPerformEndSessionShutdown(WM_CLOSE, TRUE));
+  // Teardown strictly in confirmed WM_ENDSESSION (wparam != FALSE).
+  CHECK(ShouldPerformEndSessionShutdown(WM_ENDSESSION, TRUE));
+}
+
+void TestDynamicLongPathAndSiblingDll() {
+  using piq_win_runner::BuildSiblingDllPath;
+  using piq_win_runner::ResolveCurrentExecutablePath;
+  using piq_win_runner::ResolveDynamicWidePath;
+
+  // Simulate a 310-char (> MAX_PATH) executable path requiring buffer growth.
+  std::wstring deep_dir = L"C:\\";
+  for (int i = 0; i < 15; ++i) {
+    deep_dir += L"segment_0123456789\\";
+  }
+  const std::wstring fake_exe = deep_dir + L"periodiq.exe";
+  CHECK(fake_exe.size() > MAX_PATH);
+
+  int attempts = 0;
+  const std::wstring resolved = ResolveDynamicWidePath(
+      [&](wchar_t* buf, DWORD cap) -> DWORD {
+        ++attempts;
+        if (cap <= fake_exe.size()) {
+          std::wmemcpy(buf, fake_exe.c_str(), cap - 1);
+          buf[cap - 1] = L'\0';
+          ::SetLastError(ERROR_INSUFFICIENT_BUFFER);
+          return cap;
+        }
+        std::wmemcpy(buf, fake_exe.c_str(), fake_exe.size() + 1);
+        return static_cast<DWORD>(fake_exe.size());
+      },
+      MAX_PATH, 32768);
+  CHECK(attempts >= 2);
+  CHECK(resolved == fake_exe);
+
+  const std::wstring dll_path = BuildSiblingDllPath(resolved, L"sqlite3mc.dll");
+  CHECK(dll_path == deep_dir + L"sqlite3mc.dll");
+  CHECK(dll_path.size() > MAX_PATH);
+
+  CHECK(BuildSiblingDllPath(L"", L"sqlite3mc.dll").empty());
+  CHECK(BuildSiblingDllPath(L"no_slash.exe", L"sqlite3mc.dll").empty());
+
+  // Live executable path resolution on this CTest binary succeeds.
+  const std::wstring live_exe = ResolveCurrentExecutablePath();
+  CHECK(!live_exe.empty());
+  CHECK(!BuildSiblingDllPath(live_exe, L"sqlite3mc.dll").empty());
+}
+
+void TestSecureZeroGuards() {
+  using piq_win_runner::CoTaskMemWStringZeroGuard;
+  using piq_win_runner::JsonFieldMapZeroGuard;
+  using piq_win_runner::SecureZeroWideBuffer;
+  using piq_win_runner::WStringZeroGuard;
+
+  // Direct buffer scrub proof (UB-free verification that every wchar_t is 0).
+  wchar_t raw_buf[16] = L"SecretPass#2026";
+  SecureZeroWideBuffer(raw_buf, 15);
+  bool all_zero = true;
+  for (size_t i = 0; i < 15; ++i) {
+    if (raw_buf[i] != L'\0') all_zero = false;
+  }
+  CHECK(all_zero);
+
+  // WStringZeroGuard clears wide string on scope exit.
+  std::wstring secret_w = L"bridge-token-and-passphrase-payload-0123456789";
+  {
+    WStringZeroGuard guard(&secret_w);
+    CHECK(!secret_w.empty());
+  }
+  CHECK(secret_w.empty());
+
+  // CoTaskMemWStringZeroGuard zeroes, frees, and nulls out COM string pointer.
+  const wchar_t kSample[] = L"{\"passphrase\":\"Luna#Smoke2026!\"}";
+  const size_t bytes = sizeof(kSample);
+  LPWSTR co_str = static_cast<LPWSTR>(::CoTaskMemAlloc(bytes));
+  CHECK(co_str != nullptr);
+  if (co_str != nullptr) {
+    std::memcpy(co_str, kSample, bytes);
+    {
+      CoTaskMemWStringZeroGuard co_guard(&co_str);
+      CHECK(co_str != nullptr);
+    }
+    CHECK(co_str == nullptr);
+  }
+
+  // JsonFieldMapZeroGuard scrubs every parsed field's raw_slice & string_value.
+  std::map<std::string, piq_win::JsonTopLevelField> fields;
+  CHECK(piq_win::ParseTopLevelJsonObject(
+      "{\"id\":\"r1\",\"bridgeToken\":\"tok-secret\",\"params\":{\"p\":\"pw\"}}",
+      &fields));
+  CHECK(fields.size() == 3);
+  {
+    JsonFieldMapZeroGuard<decltype(fields)> map_guard(&fields);
+    CHECK(fields["bridgeToken"].string_value == "tok-secret");
+  }
+  CHECK(fields.empty());
+}
+
+void TestMinTrackSizeWorkAreaClamp() {
+  using piq_win_runner::ComputeClampedMinTrackSize;
+
+  // 1366x768 @ 150% DPI (work height 720 < scaled 900) MUST clamp Y to 720.
+  {
+    const RECT work{0, 0, 1366, 720};
+    const POINT pt = ComputeClampedMinTrackSize(420, 600, 144, &work);
+    CHECK(pt.x == 630);
+    CHECK(pt.y == 720);
+  }
+
+  // 1920x1080 @ 200% DPI (work height 1000 < scaled 1200) MUST clamp Y to 1000.
+  {
+    const RECT work{0, 0, 1920, 1000};
+    const POINT pt = ComputeClampedMinTrackSize(420, 600, 192, &work);
+    CHECK(pt.x == 840);
+    CHECK(pt.y == 1000);
+  }
+
+  // 1920x1080 @ 100% DPI (work 1920x1040) keeps exact (420, 600).
+  {
+    const RECT work{0, 0, 1920, 1040};
+    const POINT pt = ComputeClampedMinTrackSize(420, 600, 96, &work);
+    CHECK(pt.x == 420);
+    CHECK(pt.y == 600);
+  }
+
+  // Tiny monitor (320x480 @ 100%) clamps both X and Y.
+  {
+    const RECT work{100, 50, 420, 530};
+    const POINT pt = ComputeClampedMinTrackSize(420, 600, 96, &work);
+    CHECK(pt.x == 320);
+    CHECK(pt.y == 480);
+  }
+
+  // Null work rect and zero DPI degrade safely to 96 DPI unclamped.
+  {
+    const POINT pt = ComputeClampedMinTrackSize(420, 600, 0, nullptr);
+    CHECK(pt.x == 420);
+    CHECK(pt.y == 600);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -520,6 +802,12 @@ int main() {
   TestDpapiEntropyFallbackAndRaii();
   TestModalGuardReentrancy();
   TestFrameCalcAutoHideMargins();
+  TestProcessFailedPolicyAndErrorMessages();
+  TestWebViewSettingsFailClosed();
+  TestEndSessionShutdownPolicy();
+  TestDynamicLongPathAndSiblingDll();
+  TestSecureZeroGuards();
+  TestMinTrackSizeWorkAreaClamp();
 
   std::printf("periodiq_win_native_tests: %d checks passed, %d failed\n",
               g_passed, g_failed);
