@@ -1,7 +1,7 @@
 name: periodiq
 description: Local-first, zero-network cycle timepiece.
 publish_to: 'none'
-version: 4.1.3+44
+version: 4.1.4+45
 
 environment:
   sdk: ^3.14.0

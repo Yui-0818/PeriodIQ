@@ -262,7 +262,7 @@ void main() {
     });
   });
 
-  group('v4.1.4 PPG DSP hardening (ALGO-001, ALGO-002, ALGO-003, ALGO-010)', () {
+  group('M1 PPG DSP hardening (ALGO-001, ALGO-002, ALGO-003, ALGO-010)', () {
     test('ALGO-001: red[0]=NaN or Inf paired with clean Green fails closed with non_finite', () {
       const double fs = 30.0;
       const int n = 540;
