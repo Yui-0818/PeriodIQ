@@ -6,12 +6,28 @@
 import '../app/i18n/app_locale.dart';
 import '../app/state/vault_session_notifier.dart';
 import '../core/calendar_date.dart';
+import '../core/py_math.dart';
 import '../domain/entities/entities.dart';
 import '../domain/reminder/reminder_models.dart';
 import '../domain/repositories/repositories.dart';
 import '../domain/rules/cycle_boundary_planner.dart';
 import '../domain/vault/vault_models.dart';
 import 'bridge_protocol.dart';
+
+/// Maximum allowed Unicode code points for user-supplied nicknames on write
+/// entry points (`BRG-013`, `DEC-06`). Legacy SQLite reads remain lossless.
+const int kMaxNicknameCodePoints = 64;
+
+/// Validates [nickname] code-point length strictly on write entry points.
+void validateNicknameLength(String nickname) {
+  if (PyMath.unicodeCodePointLength(nickname) > kMaxNicknameCodePoints) {
+    throw const DomainError(
+      code: DomainErrorCode.validationError,
+      message: 'Nickname exceeds $kMaxNicknameCodePoints characters.',
+      field: 'nickname',
+    );
+  }
+}
 
 /// Parses a strict ISO `YYYY-MM-DD` [CalendarDate], throwing
 /// [DomainErrorCode.validationError] on invalid or missing input.
@@ -78,6 +94,7 @@ VaultProfile parseVaultProfileUpdate(
       );
     }
     nickname = rawNick;
+    validateNicknameLength(nickname);
   } else {
     nickname = current.nickname;
   }

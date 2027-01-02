@@ -355,11 +355,17 @@ class DevicePrefsNotifier extends Notifier<DevicePrefs> {
 
   /// Toggles offline reminders, rolling back automatically if Android API 33+
   /// `POST_NOTIFICATIONS` permission is declined.
+  ///
+  /// Captures `_reminderEpoch` across the interactive `requestPermission()`
+  /// await and aborts if wiped, disabled, or locked mid-flight (`BRG-011`).
   Future<bool> setReminderEnabled(bool enabled) async {
+    final int epoch = _reminderEpoch;
     if (enabled) {
       final ReminderPermissionStatus perm =
           await ref.read(reminderServiceProvider).requestPermission();
-      if (!ref.mounted) {
+      if (!ref.mounted ||
+          epoch != _reminderEpoch ||
+          !ref.read(vaultSessionProvider).isUnlocked) {
         return false;
       }
       if (perm == ReminderPermissionStatus.denied) {
@@ -384,7 +390,14 @@ class DevicePrefsNotifier extends Notifier<DevicePrefs> {
     );
     state = next;
     await _persist(next);
+    if (!ref.mounted) {
+      return false;
+    }
     if (enabled) {
+      if (epoch != _reminderEpoch ||
+          !ref.read(vaultSessionProvider).isUnlocked) {
+        return false;
+      }
       await rescheduleReminders();
     } else {
       await _runReminderSerialized(

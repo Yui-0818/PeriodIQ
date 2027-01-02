@@ -71,28 +71,36 @@ final class JsonDevicePrefsRepository implements DevicePrefsRepository {
 
   /// Rewrites `device_prefs.json` at [currentSchemaVersion] (`3`) with any
   /// legacy `dismissedTzPromptCycleStart` token permanently removed (`CRV-001`).
+  ///
+  /// Returns `false` cleanly on missing, oversized, symlinked, corrupt JSON,
+  /// or I/O errors so non-critical prefs corruption never bricks vault hydration
+  /// (`BRG-007`).
   Future<bool> clearLegacyDismissedTzToken() async {
-    final AppStorageLocations locations = await _storagePaths.resolve();
-    final String filePath = _joinPath(locations.dataDirPath, _fileName);
-    if (FileSystemEntity.isLinkSync(filePath)) {
+    try {
+      final AppStorageLocations locations = await _storagePaths.resolve();
+      final String filePath = _joinPath(locations.dataDirPath, _fileName);
+      if (FileSystemEntity.isLinkSync(filePath)) {
+        return false;
+      }
+      final File file = File(filePath);
+      if (!file.existsSync()) {
+        return false;
+      }
+      final int length = file.lengthSync();
+      if (length <= 0 || length > maxPrefsFileBytes) {
+        return false;
+      }
+      final Object? decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is! Map<Object?, Object?> ||
+          !decoded.containsKey('dismissedTzPromptCycleStart')) {
+        return false;
+      }
+      final DevicePrefs current = await load();
+      await save(current.copyWith(clearDismissedTzPromptCycleStart: true));
+      return true;
+    } catch (_) {
       return false;
     }
-    final File file = File(filePath);
-    if (!file.existsSync()) {
-      return false;
-    }
-    final int length = file.lengthSync();
-    if (length <= 0 || length > maxPrefsFileBytes) {
-      return false;
-    }
-    final Object? decoded = jsonDecode(file.readAsStringSync());
-    if (decoded is! Map<Object?, Object?> ||
-        !decoded.containsKey('dismissedTzPromptCycleStart')) {
-      return false;
-    }
-    final DevicePrefs current = await load();
-    await save(current.copyWith(clearDismissedTzPromptCycleStart: true));
-    return true;
   }
 
   @override
