@@ -188,6 +188,26 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pub-${{ steps.fvmrc.outputs.flutter }}-
 
+      - name: Read Gradle version from gradle-wrapper.properties
+        id: gradle_ver
+        run: |
+          VER="$(sed -n 's/.*gradle-\([0-9][0-9.]*\)-.*\.zip.*/\1/p' android/gradle/wrapper/gradle-wrapper.properties | head -n 1)"
+          if [[ -z "${VER}" ]]; then
+            echo "Failed to parse Gradle version from android/gradle/wrapper/gradle-wrapper.properties" >&2
+            exit 1
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Gradle distribution & caches
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/ci-dist
+            ~/.gradle/caches
+          key: ${{ runner.os }}-gradle-${{ steps.gradle_ver.outputs.version }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-${{ steps.gradle_ver.outputs.version }}-
+
       - name: Prepare Android local.properties, SDK licenses & pub dependencies
         run: |
           flutter pub get
@@ -208,13 +228,23 @@ jobs:
 
       - name: Run Android JVM unit tests & Privacy Gate Debug
         run: |
-          if [[ -n "${JAVA_HOME_17_X64:-}" ]]; then
+          if [[ -n "${JAVA_HOME_21_X64:-}" ]]; then
+            export JAVA_HOME="${JAVA_HOME_21_X64}"
+            export PATH="${JAVA_HOME}/bin:${PATH}"
+          elif [[ -n "${JAVA_HOME_17_X64:-}" ]]; then
             export JAVA_HOME="${JAVA_HOME_17_X64}"
             export PATH="${JAVA_HOME}/bin:${PATH}"
           fi
+          GRADLE_VER="${{ steps.gradle_ver.outputs.version }}"
+          GRADLE_HOME="${HOME}/.gradle/ci-dist/gradle-${GRADLE_VER}"
+          if [[ ! -x "${GRADLE_HOME}/bin/gradle" ]]; then
+            mkdir -p "${HOME}/.gradle/ci-dist"
+            curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip" -o "/tmp/gradle-${GRADLE_VER}-bin.zip"
+            unzip -q "/tmp/gradle-${GRADLE_VER}-bin.zip" -d "${HOME}/.gradle/ci-dist"
+            rm -f "/tmp/gradle-${GRADLE_VER}-bin.zip"
+          fi
           cd android
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest privacyGateDebug --no-daemon
+          "${GRADLE_HOME}/bin/gradle" testDebugUnitTest privacyGateDebug --no-daemon
 
   windows-native-ctest:
     name: Gate 5B-A — Windows Layer-A CTest (Pure C++ Core)
