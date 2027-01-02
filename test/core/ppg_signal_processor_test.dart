@@ -261,4 +261,226 @@ void main() {
       expect(motionRes.accepted, isFalse);
     });
   });
+
+  group('v4.1.4 PPG DSP hardening (ALGO-001, ALGO-002, ALGO-003, ALGO-010)', () {
+    test('ALGO-001: red[0]=NaN or Inf paired with clean Green fails closed with non_finite', () {
+      const double fs = 30.0;
+      const int n = 540;
+      final cleanGreen = List<double>.generate(
+        n,
+        (int i) => 132.0 + 2.6 * math.sin(2.0 * math.pi * (72.0 / 60.0) * i / fs),
+      );
+
+      for (final double badVal in const <double>[
+        double.nan,
+        double.infinity,
+        double.negativeInfinity,
+      ]) {
+        for (final int badIdx in const <int>[0, 50, n - 1]) {
+          final badRed = List<double>.generate(
+            n,
+            (int i) => 180.0 + 3.0 * math.sin(2.0 * math.pi * (72.0 / 60.0) * i / fs),
+          );
+          badRed[badIdx] = badVal;
+
+          final res = PpgSignalProcessor.processLiveCapture(
+            badRed,
+            greenSamples: cleanGreen,
+            fsHz: fs,
+          );
+          expect(
+            res.accepted,
+            isFalse,
+            reason: 'red[$badIdx]=$badVal must never accept Green fallback',
+          );
+          expect(res.rejectReason, equals('non_finite'));
+          expect(res.bpm, isNull);
+          expect(res.sqi, equals(0.0));
+        }
+      }
+
+      // Also fail closed when Green contains NaN at index 0 alongside clean Red.
+      final cleanRed = List<double>.generate(
+        n,
+        (int i) => 180.0 + 3.0 * math.sin(2.0 * math.pi * (72.0 / 60.0) * i / fs),
+      );
+      final badGreen = List<double>.of(cleanGreen)..[0] = double.nan;
+      final greenNanRes = PpgSignalProcessor.processLiveCapture(
+        cleanRed,
+        greenSamples: badGreen,
+        fsHz: fs,
+      );
+      expect(greenNanRes.accepted, isFalse);
+      expect(greenNanRes.rejectReason, equals('non_finite'));
+    });
+
+    test('ALGO-002: rejects < 10.0 Hz live sampling rate and 5 FPS timestamp aliasing', () {
+      // 1. Direct fsHz = 5.0 Hz with 240 BPM (4.0 Hz -> aliases to 1.0 Hz = 60 BPM)
+      const double lowFs = 5.0;
+      const int nLow = 90; // 18s at 5 Hz
+      final aliasedWave = List<double>.generate(
+        nLow,
+        (int i) => 180.0 + 3.0 * math.sin(2.0 * math.pi * (240.0 / 60.0) * i / lowFs),
+      );
+      final directRes = PpgSignalProcessor.processLiveCapture(
+        aliasedWave,
+        fsHz: lowFs,
+      );
+      expect(directRes.accepted, isFalse);
+      expect(directRes.rejectReason, equals('low_sampling_rate'));
+
+      // 2. Stalled camera timestamps at 200 ms spacing (5 FPS)
+      final slowTs = List<int>.generate(nLow, (int i) => 1000 + i * 200);
+      final tsRes = PpgSignalProcessor.processLiveCapture(
+        aliasedWave,
+        timestampsMs: slowTs,
+        fsHz: 30.0,
+      );
+      expect(tsRes.accepted, isFalse);
+      expect(tsRes.rejectReason, equals('low_sampling_rate'));
+
+      // 3. Heavy frame drops dragging average sampling rate below 10.0 Hz even if median dt is 33 ms
+      final mixedTs = <int>[1000];
+      for (var i = 1; i < 120; i++) {
+        final dt = i < 70 ? 33 : 450; // 70 fast frames + 50 stalled frames (~5 Hz avg)
+        mixedTs.add(mixedTs.last + dt);
+      }
+      final mixedWave = List<double>.generate(
+        mixedTs.length,
+        (int i) {
+          final tSec = (mixedTs[i] - mixedTs[0]) / 1000.0;
+          return 180.0 + 3.0 * math.sin(2.0 * math.pi * (72.0 / 60.0) * tSec);
+        },
+      );
+      final mixedRes = PpgSignalProcessor.processLiveCapture(
+        mixedWave,
+        timestampsMs: mixedTs,
+        fsHz: 30.0,
+      );
+      expect(mixedRes.accepted, isFalse);
+      expect(mixedRes.rejectReason, equals('low_sampling_rate'));
+
+      // 4. Boundary positive check: exact 10.0 Hz clean 72 BPM trace is accepted.
+      const double boundaryFs = 10.0;
+      const int nBoundary = 180; // 18s at 10 Hz
+      final clean10Hz = List<double>.generate(
+        nBoundary,
+        (int i) => 180.0 + 3.0 * math.sin(2.0 * math.pi * (72.0 / 60.0) * i / boundaryFs),
+      );
+      final boundaryRes = PpgSignalProcessor.processLiveCapture(
+        clean10Hz,
+        fsHz: boundaryFs,
+      );
+      expect(boundaryRes.accepted, isTrue, reason: 'reason=${boundaryRes.rejectReason}');
+      expect(boundaryRes.bpm, isNotNull);
+      expect((boundaryRes.bpm! - 72.0).abs(), lessThanOrEqualTo(1.5));
+    });
+
+    test('ALGO-003: dark 8-bit Green channel does not falsely trigger saturated_clipping', () {
+      const double fs = 30.0;
+      const int n = 540; // 18s
+      const double freqHz = 68.0 / 60.0;
+      final darkGreen8Bit = List<double>.generate(
+        n,
+        (int i) => 1.0 + 0.3 * math.sin(2.0 * math.pi * freqHz * i / fs),
+      );
+
+      // 1. Explicit assume8BitScale: true on dark 8-bit Green alone.
+      final greenOnly = PpgSignalProcessor.processLiveCapture(
+        darkGreen8Bit,
+        fsHz: fs,
+        assume8BitScale: true,
+      );
+      expect(
+        greenOnly.accepted,
+        isTrue,
+        reason: 'reason=${greenOnly.rejectReason}, clip=${greenOnly.clipFraction}',
+      );
+      expect(greenOnly.clipFraction, equals(0.0));
+      expect((greenOnly.bpm! - 68.0).abs(), lessThanOrEqualTo(1.5));
+
+      // 2. Shared Red+Green 8-bit scale inference without explicit assume8BitScale.
+      final redClipped = List<double>.generate(n, (int i) {
+        final raw = 253.0 + 5.0 * math.sin(2.0 * math.pi * freqHz * i / fs);
+        return raw > 255.0 ? 255.0 : raw;
+      });
+      final dualRes = PpgSignalProcessor.processLiveCapture(
+        redClipped,
+        greenSamples: darkGreen8Bit,
+        fsHz: fs,
+      );
+      expect(
+        dualRes.accepted,
+        isTrue,
+        reason: 'reason=${dualRes.rejectReason}, clip=${dualRes.clipFraction}',
+      );
+      expect(dualRes.clipFraction, equals(0.0));
+      expect((dualRes.bpm! - 68.0).abs(), lessThanOrEqualTo(1.5));
+
+      // 3. True zero-pegged black clipping still fails closed under assume8BitScale: true.
+      final blackClipped = List<double>.generate(n, (int i) {
+        final v = 0.3 * math.sin(2.0 * math.pi * freqHz * i / fs);
+        return v <= 0.0 ? 0.0 : 0.8 + v;
+      });
+      final blackRes = PpgSignalProcessor.processLiveCapture(
+        blackClipped,
+        fsHz: fs,
+        assume8BitScale: true,
+      );
+      expect(blackRes.accepted, isFalse);
+      expect(blackRes.rejectReason, equals('saturated_clipping'));
+    });
+
+    test('ALGO-010: consensusResult.nSamples matches total input length and 0.03 redClip does not bypass bpm_out_of_range', () {
+      const double fs = 30.0;
+
+      // 1. Consensus path reports full input nSamples (not sum of 2 sub-windows).
+      const int nConsensus = 630; // 21s
+      final glitchTrace = List<double>.generate(
+        nConsensus,
+        (int i) => 182.0 + 3.2 * math.sin(2.0 * math.pi * (72.0 / 60.0) * i / fs),
+      );
+      final rng = math.Random(99);
+      for (var i = 270; i < 360; i++) {
+        glitchTrace[i] = 182.0 + (rng.nextDouble() - 0.5) * 70.0;
+      }
+      final consensusRes = PpgSignalProcessor.processLiveCapture(
+        glitchTrace,
+        fsHz: fs,
+      );
+      expect(consensusRes.accepted, isTrue);
+      expect(consensusRes.nSamples, equals(nConsensus));
+
+      // 2. Red at 125 BPM (bpm_out_of_range) with redClip == 0.03 (0.02 < 0.03 <= 0.05)
+      // must NOT bypass bpm_out_of_range to accept a clean 72 BPM Green channel.
+      const int n = 540;
+      final redOutOfRange = List<double>.generate(
+        n,
+        (int i) => 180.0 + 3.5 * math.sin(2.0 * math.pi * (125.0 / 60.0) * i / fs),
+      );
+      final sat003 = List<double>.filled(n, 0.03);
+      final cleanGreen72 = List<double>.generate(
+        n,
+        (int i) => 132.0 + 2.8 * math.sin(2.0 * math.pi * (72.0 / 60.0) * i / fs),
+      );
+
+      final redAlone = PpgSignalProcessor.processLiveCapture(
+        redOutOfRange,
+        saturatedRatios: sat003,
+        fsHz: fs,
+      );
+      expect(redAlone.accepted, isFalse);
+      expect(redAlone.rejectReason, equals('bpm_out_of_range'));
+      expect(redAlone.clipFraction, closeTo(0.03, 1e-9));
+
+      final dual = PpgSignalProcessor.processLiveCapture(
+        redOutOfRange,
+        greenSamples: cleanGreen72,
+        saturatedRatios: sat003,
+        fsHz: fs,
+      );
+      expect(dual.accepted, isFalse);
+      expect(dual.rejectReason, equals('bpm_out_of_range'));
+    });
+  });
 }

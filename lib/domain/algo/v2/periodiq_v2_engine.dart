@@ -30,6 +30,7 @@ import 'package:periodiq/domain/entities/cycle.dart';
 import 'package:periodiq/domain/entities/cycle_signal.dart';
 import 'package:periodiq/domain/entities/daily_record.dart';
 import 'package:periodiq/domain/entities/ovulation_window.dart';
+import 'package:periodiq/domain/entities/vault_profile.dart';
 import 'package:periodiq/domain/entities/weight_log.dart';
 
 /// Configuration for the PeriodIQ v2.0.0 / App v4.1.0 Dual-Regime Multi-Modal Engine.
@@ -73,12 +74,29 @@ final class V2DualRegimeConfig {
       );
 }
 
+double _requireCalibratorDouble(
+  Map<String, Object?> map,
+  String key,
+  String context,
+) {
+  final raw = map[key];
+  if (raw is! num) {
+    throw PiqbVerificationException(
+      'calibrator_schema_invalid',
+      '$context.$key must be a number',
+    );
+  }
+  return raw.toDouble();
+}
+
 /// Parses a `calibrator_v2.json` payload into a validated pure-Dart [CalibrationCqr].
 CalibrationCqr parseCalibratorV2Json(String rawJson) {
-  if (rawJson.length > kDefaultMaxManifestBytes) {
-    throw PiqbVerificationException(
+  if (rawJson.length > kDefaultMaxManifestBytes ||
+      (rawJson.length > kDefaultMaxManifestBytes ~/ 3 &&
+          utf8.encode(rawJson).length > kDefaultMaxManifestBytes)) {
+    throw const PiqbVerificationException(
       'calibrator_size_out_of_bounds',
-      'calibrator JSON size ${rawJson.length} > $kDefaultMaxManifestBytes',
+      'calibrator JSON size exceeds $kDefaultMaxManifestBytes bytes',
     );
   }
   final Object? decoded;
@@ -93,118 +111,178 @@ CalibrationCqr parseCalibratorV2Json(String rawJson) {
       'Top-level calibrator JSON must be an object',
     );
   }
-  final rawBuckets = decoded['buckets'];
-  final rawGlobals = decoded['globals'];
-  if (rawBuckets is! List<Object?> || rawBuckets.isEmpty) {
-    throw const PiqbVerificationException(
-      'calibrator_schema_invalid',
-      'calibrator_v2.json buckets must be a non-empty array',
-    );
-  }
-  if (rawGlobals is! Map<String, Object?>) {
-    throw const PiqbVerificationException(
-      'calibrator_schema_invalid',
-      'calibrator_v2.json globals must be an object',
-    );
-  }
-  final bList = <CalibrationBucket>[];
-  var prevCenter = double.negativeInfinity;
-  for (var i = 0; i < rawBuckets.length; i++) {
-    final item = rawBuckets[i];
-    if (item is! Map<String, Object?>) {
-      throw PiqbVerificationException(
+  try {
+    final rawBuckets = decoded['buckets'];
+    final rawGlobals = decoded['globals'];
+    if (rawBuckets is! List<Object?> || rawBuckets.isEmpty) {
+      throw const PiqbVerificationException(
         'calibrator_schema_invalid',
-        'calibrator bucket[$i] must be an object',
+        'calibrator_v2.json buckets must be a non-empty array',
       );
     }
-    final center = (item['center'] as num).toDouble();
-    final cScale = (item['c_scale'] as num).toDouble();
-    final qLo = (item['q_lo'] as num).toDouble();
-    final qHi = (item['q_hi'] as num).toDouble();
-    if (!center.isFinite || !cScale.isFinite || !qLo.isFinite || !qHi.isFinite) {
-      throw PiqbVerificationException(
+    if (rawGlobals is! Map<String, Object?>) {
+      throw const PiqbVerificationException(
+        'calibrator_schema_invalid',
+        'calibrator_v2.json globals must be an object',
+      );
+    }
+    final bList = <CalibrationBucket>[];
+    var prevCenter = double.negativeInfinity;
+    for (var i = 0; i < rawBuckets.length; i++) {
+      final item = rawBuckets[i];
+      if (item is! Map<String, Object?>) {
+        throw PiqbVerificationException(
+          'calibrator_schema_invalid',
+          'calibrator bucket[$i] must be an object',
+        );
+      }
+      final ctx = 'calibrator bucket[$i]';
+      final center = _requireCalibratorDouble(item, 'center', ctx);
+      final cScale = _requireCalibratorDouble(item, 'c_scale', ctx);
+      final qLo = _requireCalibratorDouble(item, 'q_lo', ctx);
+      final qHi = _requireCalibratorDouble(item, 'q_hi', ctx);
+      if (!center.isFinite ||
+          !cScale.isFinite ||
+          !qLo.isFinite ||
+          !qHi.isFinite) {
+        throw PiqbVerificationException(
+          'piqb_non_finite',
+          'Non-finite calibrator bucket[$i]',
+        );
+      }
+      if (cScale <= 0.0) {
+        throw PiqbVerificationException(
+          'piqb_format_invalid',
+          'calibrator bucket[$i].c_scale=$cScale must be > 0',
+        );
+      }
+      if (qLo.abs() > CalibrationCqr.maxAbsQuantileShift ||
+          qHi.abs() > CalibrationCqr.maxAbsQuantileShift) {
+        throw PiqbVerificationException(
+          'piqb_format_invalid',
+          'calibrator bucket[$i] q_lo=$qLo/q_hi=$qHi exceeds sanity bound '
+              '+/-${CalibrationCqr.maxAbsQuantileShift}',
+        );
+      }
+      if (center <= prevCenter) {
+        throw PiqbVerificationException(
+          'piqb_bucket_non_monotonic',
+          'calibrator bucket centers must be strictly increasing at index $i',
+        );
+      }
+      prevCenter = center;
+      bList.add(
+        CalibrationBucket(
+          center: center,
+          cScale: cScale,
+          qLo: qLo,
+          qHi: qHi,
+        ),
+      );
+    }
+    final csObj = decoded['coldstart_cqr'];
+    if (csObj != null && csObj is! Map<String, Object?>) {
+      throw const PiqbVerificationException(
+        'calibrator_schema_invalid',
+        'calibrator_v2.json coldstart_cqr must be an object or null',
+      );
+    }
+    final cs = csObj as Map<String, Object?>?;
+    final lambdaVar = _requireCalibratorDouble(rawGlobals, 'lambda_var', 'globals');
+    final sigmaFloorRatio =
+        _requireCalibratorDouble(rawGlobals, 'sigma_floor_ratio', 'globals');
+    final clampSigmaMult =
+        _requireCalibratorDouble(rawGlobals, 'clamp_sigma_mult', 'globals');
+    final nLow = _requireCalibratorDouble(rawGlobals, 'n_low', 'globals');
+    final nHigh = _requireCalibratorDouble(rawGlobals, 'n_high', 'globals');
+    final zAlpha = _requireCalibratorDouble(rawGlobals, 'z_alpha', 'globals');
+    final gatingMode =
+        _requireCalibratorDouble(rawGlobals, 'gating_mode', 'globals');
+    final reserved = _requireCalibratorDouble(rawGlobals, 'reserved', 'globals');
+
+    var hasColdstartCqr = false;
+    var qLoCold = 0.0;
+    var qHiCold = 0.0;
+    if (cs != null) {
+      final rawEnabled = cs['enabled'];
+      if (rawEnabled != null && rawEnabled is! bool) {
+        throw const PiqbVerificationException(
+          'calibrator_schema_invalid',
+          'coldstart_cqr.enabled must be a boolean',
+        );
+      }
+      hasColdstartCqr = (rawEnabled as bool?) ?? false;
+      final rawQLoCold = cs['q_lo_cold'];
+      if (rawQLoCold != null && rawQLoCold is! num) {
+        throw const PiqbVerificationException(
+          'calibrator_schema_invalid',
+          'coldstart_cqr.q_lo_cold must be a number',
+        );
+      }
+      final rawQHiCold = cs['q_hi_cold'];
+      if (rawQHiCold != null && rawQHiCold is! num) {
+        throw const PiqbVerificationException(
+          'calibrator_schema_invalid',
+          'coldstart_cqr.q_hi_cold must be a number',
+        );
+      }
+      qLoCold = (rawQLoCold as num?)?.toDouble() ?? 0.0;
+      qHiCold = (rawQHiCold as num?)?.toDouble() ?? 0.0;
+    }
+    if (!lambdaVar.isFinite ||
+        !sigmaFloorRatio.isFinite ||
+        !clampSigmaMult.isFinite ||
+        !nLow.isFinite ||
+        !nHigh.isFinite ||
+        !zAlpha.isFinite ||
+        !gatingMode.isFinite ||
+        !reserved.isFinite ||
+        !qLoCold.isFinite ||
+        !qHiCold.isFinite) {
+      throw const PiqbVerificationException(
         'piqb_non_finite',
-        'Non-finite calibrator bucket[$i]',
+        'Non-finite calibrator global hyperparameters',
       );
     }
-    if (cScale <= 0.0) {
-      throw PiqbVerificationException(
+    if (lambdaVar < 0.0 ||
+        lambdaVar > 1.0 ||
+        sigmaFloorRatio < 0.0 ||
+        sigmaFloorRatio > 2.0 ||
+        clampSigmaMult <= 0.0 ||
+        nLow < 0.0 ||
+        nHigh < nLow ||
+        zAlpha <= 0.0 ||
+        qLoCold.abs() > CalibrationCqr.maxAbsQuantileShift ||
+        qHiCold.abs() > CalibrationCqr.maxAbsQuantileShift) {
+      throw const PiqbVerificationException(
         'piqb_format_invalid',
-        'calibrator bucket[$i].c_scale=$cScale must be > 0',
+        'Out-of-range calibrator global hyperparameters',
       );
     }
-    if (center <= prevCenter) {
-      throw PiqbVerificationException(
-        'piqb_bucket_non_monotonic',
-        'calibrator bucket centers must be strictly increasing at index $i',
-      );
-    }
-    prevCenter = center;
-    bList.add(
-      CalibrationBucket(
-        center: center,
-        cScale: cScale,
-        qLo: qLo,
-        qHi: qHi,
-      ),
+    final cal = CalibrationCqr(
+      buckets: bList,
+      lambdaVar: lambdaVar,
+      sigmaFloorRatio: sigmaFloorRatio,
+      clampSigmaMult: clampSigmaMult,
+      nLow: nLow,
+      nHigh: nHigh,
+      zAlpha: zAlpha,
+      gatingMode: gatingMode,
+      reserved: reserved,
+      hasColdstartCqr: hasColdstartCqr,
+      qLoCold: qLoCold,
+      qHiCold: qHiCold,
+    );
+    PiqbV1Reader.validateCalibrationCqr(cal);
+    return cal;
+  } on PiqbVerificationException {
+    rethrow;
+  } on Object catch (e) {
+    throw PiqbVerificationException(
+      'calibrator_schema_invalid',
+      'Malformed calibrator fields: $e',
     );
   }
-  final csObj = decoded['coldstart_cqr'];
-  final cs = csObj is Map<String, Object?> ? csObj : null;
-  final lambdaVar = (rawGlobals['lambda_var'] as num).toDouble();
-  final sigmaFloorRatio = (rawGlobals['sigma_floor_ratio'] as num).toDouble();
-  final clampSigmaMult = (rawGlobals['clamp_sigma_mult'] as num).toDouble();
-  final nLow = (rawGlobals['n_low'] as num).toDouble();
-  final nHigh = (rawGlobals['n_high'] as num).toDouble();
-  final zAlpha = (rawGlobals['z_alpha'] as num).toDouble();
-  final gatingMode = (rawGlobals['gating_mode'] as num).toDouble();
-  final reserved = (rawGlobals['reserved'] as num).toDouble();
-  final qLoCold = (cs?['q_lo_cold'] as num?)?.toDouble() ?? 0.0;
-  final qHiCold = (cs?['q_hi_cold'] as num?)?.toDouble() ?? 0.0;
-  if (!lambdaVar.isFinite ||
-      !sigmaFloorRatio.isFinite ||
-      !clampSigmaMult.isFinite ||
-      !nLow.isFinite ||
-      !nHigh.isFinite ||
-      !zAlpha.isFinite ||
-      !gatingMode.isFinite ||
-      !reserved.isFinite ||
-      !qLoCold.isFinite ||
-      !qHiCold.isFinite) {
-    throw const PiqbVerificationException(
-      'piqb_non_finite',
-      'Non-finite calibrator global hyperparameters',
-    );
-  }
-  if (lambdaVar < 0.0 ||
-      lambdaVar > 1.0 ||
-      sigmaFloorRatio < 0.0 ||
-      sigmaFloorRatio > 2.0 ||
-      clampSigmaMult <= 0.0 ||
-      nLow < 0.0 ||
-      nHigh < nLow ||
-      zAlpha <= 0.0) {
-    throw const PiqbVerificationException(
-      'piqb_format_invalid',
-      'Out-of-range calibrator global hyperparameters',
-    );
-  }
-  final cal = CalibrationCqr(
-    buckets: bList,
-    lambdaVar: lambdaVar,
-    sigmaFloorRatio: sigmaFloorRatio,
-    clampSigmaMult: clampSigmaMult,
-    nLow: nLow,
-    nHigh: nHigh,
-    zAlpha: zAlpha,
-    gatingMode: gatingMode,
-    reserved: reserved,
-    hasColdstartCqr: (cs?['enabled'] as bool?) ?? false,
-    qLoCold: qLoCold,
-    qHiCold: qHiCold,
-  );
-  PiqbV1Reader.validateCalibrationCqr(cal);
-  return cal;
 }
 
 /// Single ergonomic facade for **PeriodIQ ML v2.0.0 / App v4.1.0**.
@@ -474,6 +552,31 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
     );
   }
 
+  /// Sanitizes optional S1 self-report prior fields individually (`ALGO-006`).
+  ///
+  /// Drops malformed/out-of-range fields rather than throwing so a single bad
+  /// persisted profile column cannot downgrade the entire v2 engine to L3
+  /// `bayesian_v1` in Release AOT builds (where `VaultProfile` asserts are
+  /// stripped).
+  static OnboardingPrior? sanitizeOnboardingPrior({
+    double? typicalCycleDays,
+    String? selfRegularity,
+  }) {
+    final double? safeTypical = VaultProfile.sanitizeTypicalCycleDays(
+      typicalCycleDays,
+    );
+    final String? safeReg = VaultProfile.sanitizeSelfRegularity(
+      selfRegularity,
+    );
+    if (safeTypical == null && safeReg == null) {
+      return null;
+    }
+    return OnboardingPrior(
+      typicalCycleDays: safeTypical,
+      selfRegularity: safeReg,
+    );
+  }
+
   /// Strategy interface entry point consuming standard [PredictionContext].
   ///
   /// Populates `ovulationWindow`, `ovulationEstimate`, `trace`, and v4.1
@@ -499,6 +602,9 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
       CalendarDate? prevStart;
       for (final c in sorted) {
         double? effLen = c.cycleLength;
+        if (effLen != null && !effLen.isFinite) {
+          effLen = null;
+        }
         if (effLen == null && prevStart != null) {
           final gap = PyMath.daysBetween(prevStart, c.periodStart);
           if (gap >= LogNigWelford.minCycleDays &&
@@ -507,29 +613,36 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
           }
         }
         prevStart = c.periodStart;
+        // ALGO-006: Sanitize optional cycle fields per row so a single
+        // malformed row never collapses the entire v2 engine to L3 bayesian_v1.
+        final CalendarDate? sanitizedEnd =
+            (c.periodEnd != null && !(c.periodEnd! < c.periodStart))
+                ? c.periodEnd
+                : null;
+        final int? sanitizedPeriodDays =
+            (sanitizedEnd != null && c.periodDays != null && c.periodDays! >= 1)
+                ? c.periodDays
+                : null;
+        final int sanitizedDisruptorFlags =
+            c.disruptorFlags < 0 ? kDisruptorNone : c.disruptorFlags;
         normalizedCycles.add(
           CycleV2(
             id: c.id,
             periodStart: c.periodStart,
-            periodEnd: c.periodEnd,
+            periodEnd: sanitizedEnd,
             cycleLength: effLen,
-            periodDays: c.periodDays,
+            periodDays: sanitizedPeriodDays,
             isAnomalous: c.isAnomalous,
-            disruptorFlags: c.disruptorFlags,
+            disruptorFlags: sanitizedDisruptorFlags,
           ),
         );
       }
 
       final profile = safe.profile;
-      OnboardingPrior? onboarding;
-      if (profile != null &&
-          (profile.typicalCycleDays != null ||
-              profile.selfRegularity != null)) {
-        onboarding = OnboardingPrior(
-          typicalCycleDays: profile.typicalCycleDays,
-          selfRegularity: profile.selfRegularity,
-        );
-      }
+      final OnboardingPrior? onboarding = sanitizeOnboardingPrior(
+        typicalCycleDays: profile?.typicalCycleDays,
+        selfRegularity: profile?.selfRegularity,
+      );
 
       final tzObs = <TimezoneObservation>[];
       final mucusLogs = <CervicalMucusLog>[];
@@ -541,12 +654,15 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
             case CycleSignal.typeTzOffsetMin:
               final numVal = sig.valueNum;
               if (numVal != null && numVal.isFinite) {
-                tzObs.add(
-                  TimezoneObservation(
-                    observedDate: sig.recordedDate,
-                    utcOffsetMinutes: numVal.round(),
-                  ),
-                );
+                final int offsetMin = numVal.round();
+                if (offsetMin >= -720 && offsetMin <= 840) {
+                  tzObs.add(
+                    TimezoneObservation(
+                      observedDate: sig.recordedDate,
+                      utcOffsetMinutes: offsetMin,
+                    ),
+                  );
+                }
               }
             case CycleSignal.typeCervicalMucus:
               final tier = sig.valueText;
@@ -561,13 +677,21 @@ final class PeriodiqV2Engine implements CyclePredictionEngine {
             case CycleSignal.typePpgRhr:
               final bpm = sig.valueNum;
               final sqi = sig.sqi;
-              if (bpm != null && sqi != null && sig.accepted) {
+              if (bpm != null &&
+                  sqi != null &&
+                  sig.accepted &&
+                  bpm.isFinite &&
+                  sqi.isFinite &&
+                  sqi >= kPpgSqiMinAccepted &&
+                  sqi <= 1.0 &&
+                  bpm >= kPpgBpmMinAccepted &&
+                  bpm <= kPpgBpmMaxAccepted) {
                 ppgReadings.add(
                   PpgRhrReading(
                     recordedDate: sig.recordedDate,
                     bpm: bpm,
                     sqi: sqi,
-                    accepted: sig.accepted,
+                    accepted: true,
                   ),
                 );
               }

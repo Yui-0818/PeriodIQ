@@ -46,15 +46,33 @@ final class VaultProfile {
           'selfRegularity must be null or regular|moderate|irregular',
         );
 
+  /// Returns [typicalCycleDays] if finite and within `[18.0, 60.0]`, else `null`.
+  static double? sanitizeTypicalCycleDays(double? typicalCycleDays) {
+    if (typicalCycleDays == null ||
+        !typicalCycleDays.isFinite ||
+        typicalCycleDays < minTypicalCycleDays ||
+        typicalCycleDays > maxTypicalCycleDays) {
+      return null;
+    }
+    return typicalCycleDays;
+  }
+
+  /// Returns [selfRegularity] if in [allowedRegularities], else `null`.
+  static String? sanitizeSelfRegularity(String? selfRegularity) {
+    if (selfRegularity == null ||
+        !allowedRegularities.contains(selfRegularity)) {
+      return null;
+    }
+    return selfRegularity;
+  }
+
   /// Validates S1 cold-start self-report priors at runtime boundaries.
   static void validatePrior({
     double? typicalCycleDays,
     String? selfRegularity,
   }) {
     if (typicalCycleDays != null &&
-        (!typicalCycleDays.isFinite ||
-            typicalCycleDays < minTypicalCycleDays ||
-            typicalCycleDays > maxTypicalCycleDays)) {
+        sanitizeTypicalCycleDays(typicalCycleDays) == null) {
       throw ArgumentError.value(
         typicalCycleDays,
         'typicalCycleDays',
@@ -62,7 +80,7 @@ final class VaultProfile {
       );
     }
     if (selfRegularity != null &&
-        !allowedRegularities.contains(selfRegularity)) {
+        sanitizeSelfRegularity(selfRegularity) == null) {
       throw ArgumentError.value(
         selfRegularity,
         'selfRegularity',
